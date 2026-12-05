@@ -31,6 +31,15 @@ fn inputs(p: &Principled) -> Vec<(&'static str, [f64; 3])> {
         .collect()
 }
 
+#[test]
+fn coat_darkening_reaches_the_principled_surface() {
+    let m = MaterialChannels::default();
+    assert_eq!(principled(&m).coat_darkening, 1.0);
+    let mut m = MaterialChannels::default();
+    m.openpbr.coat_darkening = 0.3;
+    assert_eq!(principled(&m).coat_darkening, 0.3);
+}
+
 fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() < 1e-9)
 }

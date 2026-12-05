@@ -49,6 +49,11 @@ fn a_new_scene_starts_with_the_render_item_defaults() {
     assert_eq!(r.caustics, Caustics::RefractionOnly);
     // RI-Q05: Final Color's Denoising (the one switch) starts on.
     assert!(e.scene.render_denoise());
+    // tetopath's kernel extras keep their own defaults.
+    assert_eq!(r.film_scale, 1);
+    assert_eq!(r.path_termination_power, 0.0);
+    assert_eq!(r.adaptive_min_samples, 16);
+    assert!(!r.ray_cone_filtering);
 }
 
 #[test]
@@ -87,6 +92,10 @@ fn every_row_saves_and_reopens() {
         direct_caustics: Default::default(),
         preview_convergence: 0.5,
         preview_time_limit: 0.25,
+        film_scale: 2,
+        path_termination_power: 3.5,
+        adaptive_min_samples: 48,
+        ray_cone_filtering: true,
         post: Default::default(),
         renderer: "cycles".into(),
         renderer_settings: Default::default(),
@@ -94,7 +103,7 @@ fn every_row_saves_and_reopens() {
     e.dispatch(Command::SetRenderSettings(settings.clone()))
         .unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();
-    assert_eq!(version(&bytes), 36);
+    assert_eq!(version(&bytes), 93);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(back.render, settings);
     assert_eq!(back, e.scene);
@@ -120,6 +129,42 @@ fn only_old_rows_keep_an_older_version_and_new_rows_need_36() {
     assert_eq!(version(&bytes), 36);
     let err = persistence::decode(&as_version(&bytes, 35)).unwrap_err();
     assert!(err.contains("version 36"), "{err}");
+    // A tetopath kernel row is newer than the Render item rows.
+    e.scene.render.film_scale = 2;
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 93);
+    let err = persistence::decode(&as_version(&bytes, 92)).unwrap_err();
+    assert!(err.contains("version 93"), "{err}");
+    e.scene.render.film_scale = 1;
+    e.scene.render.ray_cone_filtering = true;
+    assert_eq!(version(&persistence::encode(&e.scene).unwrap()), 93);
+}
+
+#[test]
+fn tetopath_kernel_rows_stay_out_of_files_at_their_defaults() {
+    let mut e = new_scene();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let render = &doc["scene"]["render"];
+    for key in [
+        "film_scale",
+        "path_termination_power",
+        "adaptive_min_samples",
+        "ray_cone_filtering",
+    ] {
+        assert!(
+            render.get(key).is_none(),
+            "{key} is written at its default: {render}"
+        );
+    }
+    // Elsewhere in the Render item, a plain old-style scene still saves at
+    // the older number and reopens with the tetopath defaults.
+    assert!(version(&bytes) < 93);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, e.scene.render);
+    e.scene.render.adaptive_min_samples = 24;
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["scene"]["render"]["adaptive_min_samples"], 24);
 }
 
 #[test]
@@ -158,6 +203,18 @@ fn invalid_values_are_refused_and_leave_the_scene() {
         },
         RenderSettings {
             preview_time_limit: -1.0,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            film_scale: 3,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            path_termination_power: 4.5,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            adaptive_min_samples: 1,
             ..e.scene.render.clone()
         },
     ] {

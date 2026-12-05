@@ -9,6 +9,8 @@ pub(super) enum Glyph {
     Maximize,
     Restore,
     Gear,
+    /// The Render popover: an aperture, drawn like the other glyphs.
+    Render,
     Transparency(TransparencyMode),
     Weights,
     Distortion,
@@ -115,6 +117,16 @@ pub(super) fn paint_glyph(painter: &Painter, c: Pos2, glyph: Glyph, color: Color
             }
             painter.circle_stroke(c, 4., stroke);
             painter.circle_stroke(c, 1.5, stroke);
+        }
+        // Render: a camera aperture, six blades round a ring.
+        Glyph::Render => {
+            painter.circle_stroke(c, 5.5, stroke);
+            for i in 0..6 {
+                let a = i as f32 * std::f32::consts::TAU / 6.;
+                let dir = vec2(a.cos(), a.sin());
+                let tangent = vec2(-dir.y, dir.x);
+                painter.line_segment([c + dir * 1.4, c + dir * 5.2 + tangent * 2.4], stroke);
+            }
         }
         Glyph::Maximize => {
             painter.rect_stroke(

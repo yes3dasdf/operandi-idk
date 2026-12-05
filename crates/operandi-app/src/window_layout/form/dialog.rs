@@ -239,7 +239,7 @@ impl Dialog {
         if !focused {
             self.p.fields.edited = false;
         }
-        let typing = focused && self.p.fields.typed();
+        let typing = focused && (self.p.fields.typed() || self.p.fields.code_focused);
         self.p.fields.text_ids.clear();
         let first = self.p.frames == 0;
         self.p.frames = self.p.frames.saturating_add(1);
@@ -325,11 +325,11 @@ impl Dialog {
                         0.
                     },
                     field,
-                    height: if spans {
-                        widgets::message_height(ui, &row.label, field.max(1.))
-                    } else {
+                    height: match &row.kind {
+                        Kind::Message => widgets::message_height(ui, &row.label, field.max(1.)),
+                        Kind::Code { rows } => widgets::code_height(ui, *rows),
                         // Min/max labels sit under the field.
-                        ROW_HEIGHT + row.label_extra()
+                        _ => ROW_HEIGHT + row.label_extra(),
                     },
                     spans,
                 }
@@ -397,9 +397,10 @@ impl Dialog {
         for (i, row) in self.rows.iter().enumerate() {
             let top = layout.row_tops[i];
             let height = sizes[i].height.max(ROW_HEIGHT);
-            // A message fills its height; other rows keep their label and
-            // field in the top ROW_HEIGHT (min/max labels go below).
-            let cell = if row.kind == Kind::Message {
+            // A message fills its height; a code field does too. Other rows
+            // keep their label and field in the top ROW_HEIGHT (min/max
+            // labels go below).
+            let cell = if matches!(row.kind, Kind::Message | Kind::Code { .. }) {
                 height
             } else {
                 ROW_HEIGHT

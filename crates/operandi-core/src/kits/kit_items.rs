@@ -234,6 +234,7 @@ impl Scene {
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             falloff: None,
             environment: None,
             common: Default::default(),

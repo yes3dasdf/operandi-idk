@@ -11,6 +11,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -54,6 +55,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -97,6 +99,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -140,6 +143,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -183,6 +187,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -226,6 +231,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging
@@ -269,6 +275,7 @@ Clear Layout (greyed: Finish the open dialog, menu or drag first)
   [x] Model (greyed: Finish the open dialog, menu or drag first)
   UV (greyed: Finish the open dialog, menu or drag first)
   Animate (greyed: Finish the open dialog, menu or drag first)
+  Render (greyed: Finish the open dialog, menu or drag first)
 Recent Layouts… (greyed: Finish the open dialog, menu or drag first)
 ---
 Lock Divider Dragging (greyed: Finish the open dialog, menu or drag first)
@@ -312,6 +319,7 @@ Clear Layout
   [x] Model
   UV
   Animate
+  Render
 Recent Layouts…
 ---
 Lock Divider Dragging

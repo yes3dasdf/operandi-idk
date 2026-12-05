@@ -28,6 +28,18 @@ pub(crate) fn item_catalog() -> crate::add_browser::Catalog {
         icon: crate::icons::Icon::from_slug(match kind {
             AddItemKind::Light(_) => "tree-light",
             AddItemKind::GroupLocator => "tree-group",
+            // Provisional until the icon studio renders SDF icons.
+            AddItemKind::Mandelbulb
+            | AddItemKind::MengerSponge
+            | AddItemKind::Julia
+            | AddItemKind::Mandelbox
+            | AddItemKind::Quaternion
+            | AddItemKind::Sierpinski
+            | AddItemKind::Bicomplex
+            | AddItemKind::BulbJulia
+            | AddItemKind::BurningShip
+            | AddItemKind::Celtic
+            | AddItemKind::Mandelbar => "tree-mesh",
             // Placeholder icon: tree-group (Locator).
             AddItemKind::Locator => "tree-group",
             AddItemKind::Environment => "tree-environment",
@@ -77,7 +89,7 @@ pub(crate) const TOP: [Entry; 3] = [
 
 /// IL-02 categories that have something Operandi can make, in the spec's
 /// order (alphabetical).
-pub(crate) const CATEGORIES: [(&str, &[Entry]); 5] = [
+pub(crate) const CATEGORIES: [(&str, &[Entry]); 6] = [
     // MU-16: Muscle is Operandi's own entry in this IL-02 category.
     ("Deformers", &[("Muscle", AddItemKind::Muscle)]),
     (
@@ -105,6 +117,22 @@ pub(crate) const CATEGORIES: [(&str, &[Entry]); 5] = [
     // Issue #134: an empty Instancer (Replicator), as in Modo's Add Item.
     // The category is provisional (IL-Q5).
     ("Particles", &[("Instancer", AddItemKind::Replicator)]),
+    (
+        "SDF",
+        &[
+            ("Bicomplex", AddItemKind::Bicomplex),
+            ("Burning Ship", AddItemKind::BurningShip),
+            ("Celtic", AddItemKind::Celtic),
+            ("Julia", AddItemKind::Julia),
+            ("Mandelbar", AddItemKind::Mandelbar),
+            ("Mandelbox", AddItemKind::Mandelbox),
+            ("Mandelbulb", AddItemKind::Mandelbulb),
+            ("Mandelbulb Julia", AddItemKind::BulbJulia),
+            ("Menger Sponge", AddItemKind::MengerSponge),
+            ("Quaternion", AddItemKind::Quaternion),
+            ("Sierpinski", AddItemKind::Sierpinski),
+        ],
+    ),
     (
         "Volumes",
         &[
@@ -556,7 +584,14 @@ mod tests {
         // when Operandi can make its type).
         assert_eq!(
             names,
-            ["Deformers", "Lights", "Locators", "Particles", "Volumes"]
+            [
+                "Deformers",
+                "Lights",
+                "Locators",
+                "Particles",
+                "SDF",
+                "Volumes"
+            ]
         );
         // Entries in each category are alphabetical (IL-02).
         for (name, entries) in CATEGORIES {

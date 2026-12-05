@@ -244,13 +244,39 @@ fn shipped_layouts_are_files_model_and_uv() {
         "{names:?}"
     );
     let layouts = Layouts::read(SHIPPED, None);
-    assert_eq!(layouts.names(), ["Model", "UV", "Animate"]);
+    assert_eq!(layouts.names(), ["Model", "UV", "Animate", "Render"]);
     for entry in &layouts.list {
         let doc = entry.doc();
         assert!(doc.starred, "LAY-21: {} is starred", doc.name);
         assert!(doc.open_command.is_some());
         assert!(doc.key_context.is_none(), "LAY-20 is reserved");
     }
+}
+
+#[test]
+fn render_layout_docks_the_node_view_and_opens_the_preview() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut a = box_app();
+    a.execute("layout.restore Render");
+    assert_eq!(a.layouts.current, "Render", "{}", a.status);
+    assert!(
+        a.preview.open,
+        "the layout's open_command starts the Preview"
+    );
+    assert_eq!(
+        a.upper_frame.tabs,
+        [
+            PanelKind::ShaderTree,
+            PanelKind::NodeView,
+            PanelKind::Items,
+            PanelKind::Groups
+        ],
+        "materials and their nodes sit together"
+    );
+    assert!(a.lower_frame.tabs.contains(&PanelKind::Properties));
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.layouts.current, "Render");
 }
 
 #[test]
@@ -367,7 +393,7 @@ fn every_way_in_runs_layout_restore() {
         .find(|m| m.title == "Layout")
         .expect("a Layout menu");
     let leaves = layouts_submenu(layout).leaves();
-    assert_eq!(leaves.len(), 3);
+    assert_eq!(leaves.len(), 4);
     a.menu_action(
         &ctx,
         app_menu::line_action(&Operandi::restore_line(&a.layouts.names()[1])),
@@ -427,7 +453,10 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     files.push(("third.json", THIRD));
     a.layouts = Layouts::read(&files, None);
     frames(&mut a, &ctx, 2);
-    assert_eq!(a.layouts.names(), ["Model", "UV", "Animate", "Third"]);
+    assert_eq!(
+        a.layouts.names(),
+        ["Model", "UV", "Animate", "Render", "Third"]
+    );
     assert!(
         a.layouts_pie()
             .entries
@@ -440,7 +469,7 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     let layout = menus.iter().find(|m| m.title == "Layout").unwrap();
     assert_eq!(
         layouts_submenu(layout).leaves().len(),
-        4,
+        5,
         "and a menu entry"
     );
     a.execute("layout.restore Third");
@@ -465,7 +494,10 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     std::fs::write(root.join("Layouts/Third.json"), THIRD).unwrap();
     let ctx2 = Context::default();
     let b = launch(&root, &ctx2);
-    assert_eq!(b.layouts.names(), ["Model", "UV", "Animate", "Third"]);
+    assert_eq!(
+        b.layouts.names(),
+        ["Model", "UV", "Animate", "Render", "Third"]
+    );
 }
 
 #[test]

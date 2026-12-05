@@ -221,6 +221,9 @@ impl Operandi {
     /// under the view's gear.
     pub(crate) fn toggle_view_properties(&mut self, view: u32, pointer: Option<Pos2>) {
         // UIC-181: one unpinned popover at a time.
+        if self.corner.render_popover.is_some() {
+            self.corner.render_popover = None;
+        }
         if self.snapping_options.is_some() && !self.snapping_pinned {
             self.close_snapping_options();
         }

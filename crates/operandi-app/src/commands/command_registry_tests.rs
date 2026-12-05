@@ -1568,6 +1568,15 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
     {
         return Some("item.channel".to_owned());
     }
+    // Camera Properties rows that run a channel (camera_props_ui::
+    // camera_edit): the lens-shape switches go through item.channel, the
+    // same route as the light rows.
+    let camera_tab = surface
+        .strip_prefix("properties/")
+        .is_some_and(|t| t == "Camera View" || t == "Camera Effects");
+    if camera_tab && ["Perspective Correction", "Seidel Aberrations"].contains(&label) {
+        return Some("item.channel".to_owned());
+    }
     // Display / Assembly rows and Set Target run item.channel through
     // run_common_on (item_common_rows_round_trip_through_item_channel).
     let common_tab = surface

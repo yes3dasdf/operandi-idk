@@ -354,6 +354,14 @@ Wired so far:
   default|on|off), `radius` (distance), `dissolve` (percent 0–1),
   `lpeLabel` (text), `prototype` (item, Mesh Light), `volumetric` (bool),
   `volSamples` (int).
+- **Cameras:** `focalLength`, `focusDistance`, `targetDistance`, `fStop`
+  (keyable since the animation phase) and the lens-shape switches
+  `perspectiveCorrection`, `seidelAberrations` (their Camera rows run these
+  lines, UIC-164).
+- **Cameras:** `focalLength`, `focusDistance`, `targetDistance`, `fStop`
+  (keyable since the animation phase) and the lens-shape switches
+  `perspectiveCorrection`, `seidelAberrations` (their Camera rows run these
+  lines, UIC-164).
 - **Kit items** (kit_item.rs, KIT-1): their kit's values read by name
   (`count`, nested ones dotted: `source.file`); setting one is refused
   while the kit is missing. Every-item channels still set.

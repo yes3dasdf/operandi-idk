@@ -178,6 +178,39 @@ impl Editor {
                     AddItemKind::GroupLocator => {
                         self.scene.add_group_locator()?;
                     }
+                    AddItemKind::Mandelbulb => {
+                        self.scene.add_mandelbulb(None)?;
+                    }
+                    AddItemKind::MengerSponge => {
+                        self.scene.add_menger_sponge(None)?;
+                    }
+                    AddItemKind::Julia => {
+                        self.scene.add_julia(None)?;
+                    }
+                    AddItemKind::Mandelbox => {
+                        self.scene.add_mandelbox(None)?;
+                    }
+                    AddItemKind::Quaternion => {
+                        self.scene.add_quaternion(None)?;
+                    }
+                    AddItemKind::Sierpinski => {
+                        self.scene.add_sierpinski(None)?;
+                    }
+                    AddItemKind::Bicomplex => {
+                        self.scene.add_bicomplex(None)?;
+                    }
+                    AddItemKind::BulbJulia => {
+                        self.scene.add_bulb_julia(None)?;
+                    }
+                    AddItemKind::BurningShip => {
+                        self.scene.add_burning_ship(None)?;
+                    }
+                    AddItemKind::Celtic => {
+                        self.scene.add_celtic(None)?;
+                    }
+                    AddItemKind::Mandelbar => {
+                        self.scene.add_mandelbar(None)?;
+                    }
                     AddItemKind::Locator => {
                         self.scene.add_locator()?;
                     }
@@ -212,6 +245,17 @@ impl Editor {
                     AddItemKind::Camera => "New Camera",
                     AddItemKind::Light(_) => "New Light",
                     AddItemKind::GroupLocator => "New Group Locator",
+                    AddItemKind::Mandelbulb => "New Mandelbulb",
+                    AddItemKind::MengerSponge => "New Menger Sponge",
+                    AddItemKind::Julia => "New Julia",
+                    AddItemKind::Mandelbox => "New Mandelbox",
+                    AddItemKind::Quaternion => "New Quaternion",
+                    AddItemKind::Sierpinski => "New Sierpinski",
+                    AddItemKind::Bicomplex => "New Bicomplex",
+                    AddItemKind::BulbJulia => "New Mandelbulb Julia",
+                    AddItemKind::BurningShip => "New Burning Ship",
+                    AddItemKind::Celtic => "New Celtic",
+                    AddItemKind::Mandelbar => "New Mandelbar",
                     AddItemKind::Locator => "New Locator",
                     AddItemKind::Environment => "New Environment",
                     AddItemKind::Volume => "New VDB Volume",
@@ -378,6 +422,18 @@ impl Editor {
                 } else {
                     "New Light"
                 }
+            }
+            Command::EditSdf { item, edit } => {
+                let label = edit.label();
+                let sdf = self
+                    .scene
+                    .item_mut(item)
+                    .ok_or("Select an SDF item")?
+                    .sdf
+                    .as_mut()
+                    .ok_or("Select an SDF item")?;
+                sdf.apply(&edit)?;
+                label
             }
             cmd => self.item_command_cameras_and_lights(cmd)?,
         })

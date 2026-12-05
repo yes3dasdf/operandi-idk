@@ -3028,6 +3028,7 @@ dependencies = [
  "operandi-layout",
  "operandi-mcp",
  "operandi-python",
+ "operandi-tetopath",
  "operandi-usd",
  "rayon",
  "resvg",
@@ -3161,6 +3162,16 @@ name = "operandi-remesh"
 version = "0.1.0"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "operandi-tetopath"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "operandi-core",
+ "operandi-cycles",
+ "serde_json",
 ]
 
 [[package]]

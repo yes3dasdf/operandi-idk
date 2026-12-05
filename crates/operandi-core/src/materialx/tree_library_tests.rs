@@ -541,6 +541,7 @@ fn implementations_match_the_tree_at_shading_points() {
             coat_bump: 0.,
             see_through: None,
             rounded_edge: None,
+            coat_darkening: 1.0,
             absorption: None,
             scatter: None,
             thin_walled: false,

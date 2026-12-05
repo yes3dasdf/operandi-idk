@@ -19,7 +19,50 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = STATIC_MESH_VERSION;
+const CURRENT_VERSION: u32 = CAMERA_SHAPE_VERSION;
+/// Version 94: the camera's render-only lens shape (aperture aspect,
+/// roundedness, edge, central obstruction, pixel aspect, perspective
+/// correction, optical vignette and Seidel aberrations). A v93 build would
+/// refuse the unknown fields; a camera at their defaults keeps its older
+/// number.
+const CAMERA_SHAPE_VERSION: u32 = 94;
+fn has_v94_camera_shape(scene: &Scene) -> bool {
+    let base = crate::camera_light::CameraSettings::default();
+    scene
+        .items
+        .iter()
+        .filter_map(|i| i.camera.as_ref())
+        .any(|c| {
+            c.aperture_aspect != base.aperture_aspect
+                || c.aperture_roundedness != base.aperture_roundedness
+                || c.aperture_edge != base.aperture_edge
+                || c.central_obstruction != base.central_obstruction
+                || c.pixel_aspect != base.pixel_aspect
+                || c.perspective_correction != base.perspective_correction
+                || c.optical_vignette_distance != base.optical_vignette_distance
+                || c.optical_vignette_scale != base.optical_vignette_scale
+                || c.seidel_aberrations != base.seidel_aberrations
+                || c.spherical_aberration != base.spherical_aberration
+                || c.coma != base.coma
+                || c.astigmatism != base.astigmatism
+                || c.field_curvature != base.field_curvature
+        })
+}
+/// Version 93: tetopath-only kernel rows on the Render item (film scale,
+/// path termination power, adaptive minimum samples, ray-cone filtering).
+/// Cycles has no notion of them; a scene at their defaults keeps its older
+/// number.
+const TETOPATH_KERNEL_VERSION: u32 = 93;
+fn has_v93_tetopath_kernel(scene: &Scene) -> bool {
+    scene.render.has_tetopath_kernel_rows()
+}
+/// Version 92: procedural SDF items (`Item::sdf`, sdf.rs). A v91 build
+/// would refuse the unknown field; a scene without one keeps its older
+/// number.
+const SDF_VERSION: u32 = 92;
+fn has_v92_sdf(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| i.sdf.is_some())
+}
 /// Version 91: Static Mesh items (`ItemCommon::static_mesh`,
 /// static_mesh.rs, HS-14). A v90 build would refuse the unknown field; a
 /// scene with none keeps its older number.
@@ -871,7 +914,13 @@ fn native_version(
     preset: Option<&crate::preset::PresetHeader>,
     has_graphs: bool,
 ) -> u32 {
-    if has_v91_static_mesh(scene) {
+    if has_v94_camera_shape(scene) {
+        CAMERA_SHAPE_VERSION
+    } else if has_v93_tetopath_kernel(scene) {
+        TETOPATH_KERNEL_VERSION
+    } else if has_v92_sdf(scene) {
+        SDF_VERSION
+    } else if has_v91_static_mesh(scene) {
         STATIC_MESH_VERSION
     } else if has_v90_locator_shapes(scene) {
         LOCATOR_SHAPE_VERSION
@@ -1414,6 +1463,15 @@ fn check_newer_features(doc: &Document) -> Result<()> {
     }
     if doc.version < RENDER_OUTPUTS_D_VERSION && has_v55_outputs(&doc.scene) {
         return Err("These Render Outputs require native version 55".into());
+    }
+    if doc.version < CAMERA_SHAPE_VERSION && has_v94_camera_shape(&doc.scene) {
+        return Err("Camera lens shape settings require native version 94".into());
+    }
+    if doc.version < TETOPATH_KERNEL_VERSION && has_v93_tetopath_kernel(&doc.scene) {
+        return Err("tetopath kernel settings require native version 93".into());
+    }
+    if doc.version < SDF_VERSION && has_v92_sdf(&doc.scene) {
+        return Err("SDF items require native version 92".into());
     }
     if doc.version < STATIC_MESH_VERSION && has_v91_static_mesh(&doc.scene) {
         return Err("Static Mesh items require native version 91".into());

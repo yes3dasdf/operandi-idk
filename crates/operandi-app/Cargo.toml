@@ -14,6 +14,9 @@ operandi-layout = { path = "../operandi-layout" }
 operandi-mcp = { path = "../operandi-mcp" }
 # File > Render Viewport (Cycles); links Cycles only with the `cycles` feature.
 operandi-cycles = { path = "../operandi-cycles" }
+# The Preview's optional tetopath engine; links only with the `tetopath`
+# feature (scripts/build-tetopath.sh).
+operandi-tetopath = { path = "../operandi-tetopath" }
 # Python scripting; embeds CPython only with the `python` feature (on by default).
 operandi-python = { path = "../operandi-python" }
 # File > Export ▸ USD; links OpenUSD only with the `usd` feature. Import
@@ -74,6 +77,9 @@ version = "=0.8.9"
 qa = []
 # Include the Cycles renderer (run scripts/build-cycles.sh first).
 cycles = ["operandi-cycles/cycles"]
+# Include the tetopath live-preview engine (run scripts/build-tetopath.sh
+# first; macOS only).
+tetopath = ["operandi-tetopath/tetopath"]
 # Python scripting: embed CPython. On by default (Jason, 2026-11-30):
 # scripts/bundle-dev.sh and release-macos.sh link and carry the pinned
 # CPython (scripts/fetch-python.sh); a plain `cargo build` links the Python

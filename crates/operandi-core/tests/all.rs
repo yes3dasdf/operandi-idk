@@ -902,6 +902,8 @@ mod sculpt_brush_engine;
 mod sculpt_feel_cases;
 #[path = "sculpt_selection.rs"]
 mod sculpt_selection;
+#[path = "sdf_items.rs"]
+mod sdf_items;
 #[path = "select_ops_keep_tool.rs"]
 mod select_ops_keep_tool;
 #[path = "select_tools.rs"]

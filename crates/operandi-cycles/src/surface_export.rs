@@ -198,6 +198,9 @@ impl SurfaceExport<'_> {
     fn group_for(&self, ctx: &Context, cage: &ItemCage, groups: &mut Vec<SurfaceGroup>) -> usize {
         let scene = self.scene;
         let item = cage.item;
+        // OSL lives on the material tag, not on the tree surface: the tag
+        // is the stable name the tetopath packet links by.
+        let osl = scene.material(ctx.material).and_then(|m| m.osl.clone());
         // The saved graph where one is pinned (materials stage 4).
         let mut surface = operandi_core::materialx::saved::surface(
             scene,
@@ -215,16 +218,22 @@ impl SurfaceExport<'_> {
         // swapped for the clay, whose shader writes no values.
         let principled = (!self.clay.contains(&surface.normalized())
             || bits != 0
-            || !self.wanted_values.is_empty())
+            || !self.wanted_values.is_empty()
+            || osl.is_some())
         .then_some(surface);
         if let Some(g) = groups.iter().position(|(p, r)| {
-            *p == principled && r.shader.as_ref().map_or(0, |s| s.output_groups) == bits
+            *p == principled
+                && r.shader.as_ref().map_or(0, |s| s.output_groups) == bits
+                // Two tags can evaluate to the same surface; their OSL
+                // programs are still different.
+                && r.shader.as_ref().and_then(|s| s.osl.as_ref()) == osl.as_ref()
         }) {
             return g;
         }
         let shader = principled.as_ref().map(|p| {
             let mut shader = RenderShader::compile_through_graph(p, scene);
             shader.output_groups = bits;
+            shader.osl = osl;
             shader
         });
         let kept = principled.clone().map(std::sync::Arc::new);

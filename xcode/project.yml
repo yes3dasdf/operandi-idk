@@ -1,0 +1,42 @@
+# XcodeGen spec for a thin wrapper around Operandi's cargo build.
+#
+# Regenerate from this directory (do NOT pass --project; xcodegen 2.49.0 has
+# a bug in that flag):
+#     cd xcode && xcodegen generate
+#
+# Building target "Operandi" runs ../../scripts/rebuild-app.sh (through
+# build-app.sh) and stages the resulting .app as Xcode's product, so Xcode's
+# own signing and debugging settings apply to the real app.
+name: Operandi
+options:
+  deploymentTarget: macOS 12.0
+  bundleIdPrefix: org.operandi.dev
+targets:
+  Operandi:
+    type: application
+    platform: macOS
+    settings:
+      PRODUCT_NAME: Operandi
+      PRODUCT_BUNDLE_IDENTIFIER: org.operandi.dev.xcode
+      EXECUTABLE_NAME: operandi-app
+      INFOPLIST_FILE: Info.plist
+      CODE_SIGN_STYLE: Manual
+      CODE_SIGN_IDENTITY: "-"
+      SKIP_INSTALL: NO
+    sources: []
+    postBuildScripts:
+      - name: Build Operandi and stage the .app
+        script: /bin/sh "$SRCROOT/build-app.sh"
+schemes:
+  Operandi:
+    build:
+      targets:
+        Operandi: [launch, profile, analyze, archive]
+    run:
+      config: Debug
+      # wgpu uses Metal on macOS; enable the GPU Frame Debugger and Metal API
+      # validation explicitly instead of relying on Xcode's "auto" default.
+      enableGPUFrameCaptureMode: metal
+      enableGPUValidationMode: true
+      environmentVariables:
+        OPERANDI_DEV_TITLE: "Operandi (Xcode)"

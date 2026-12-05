@@ -10937,3 +10937,7 @@ Emboss press (SF-25). 75 of the 146 reference cases match
 - **HS-Q7** `item.setType` on a mesh item takes `staticMesh` and `mesh` (on a light it still takes light types). What words does the name map use for these two types? *Provisional.*
 - **HS-Q8** HS-11's lower memory isn't there yet: a static mesh is stored as any mesh is. The compact triangle store can follow without changing files' meaning (the flag is what's saved).
 - **HS-Q9** Preferences > File I/O > Import as Static Mesh starts off (the OBJ dialog's row does too, OI-05). The OI spec notes the reference ships its preference on. Which should Operandi's be?
+
+## tetopath additions (2026-12-03, branch m2-osl-authoring)
+
+- TET-Q01 CP-V16 Lens Distortion is stored only, so no sign convention is recorded. tetopath's positive value is barrel and its range is -1..1; the packet sends the camera's value unchanged (clamped to -1..1 and reported outside) and so reads positive as barrel. Provisional.

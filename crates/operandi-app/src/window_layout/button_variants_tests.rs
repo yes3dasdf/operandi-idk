@@ -98,8 +98,12 @@ fn mb_01_to_05_labels_swap_app_wide_and_come_back() {
     let (mut a, ctx) = boxed();
     let base = frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     assert_eq!(texts(&base, "Convert"), 0);
-    let edges = texts(&base, "Edges");
-    assert!(edges >= 1);
+    // The mode bar is icon-only (Jason, 2026-12-04): the label lives in
+    // the tooltip, and the hovered chip names a held variant in a bubble.
+    assert!(
+        a.variant_tooltip(ButtonId::Vertices)
+            .starts_with("Vertices")
+    );
     // MB-01: the mouse is nowhere near the buttons; all three still swap.
     let alt = frame(
         &mut a,
@@ -107,36 +111,52 @@ fn mb_01_to_05_labels_swap_app_wide_and_come_back() {
         Modifiers::ALT,
         vec![Event::PointerMoved(pos2(700., 450.))],
     );
-    assert_eq!(texts(&alt, "Convert"), 3);
     assert_eq!(
         texts(&alt, "Set Part..."),
         2,
         "Set Material row and the Set Part row"
     );
+    assert!(a.variant_tooltip(ButtonId::Vertices).starts_with("Convert"));
+    let p = a.button_variants.rects[&ButtonId::Vertices].center();
+    let bubble = frame(&mut a, &ctx, Modifiers::ALT, vec![Event::PointerMoved(p)]);
+    assert_eq!(texts(&bubble, "Convert"), 1, "bubble names the variant");
     // MB-02: back at once.
     let up = frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     assert_eq!(texts(&up, "Convert"), 0);
-    assert_eq!(texts(&up, "Edges"), edges);
+    assert!(
+        a.variant_tooltip(ButtonId::Vertices)
+            .starts_with("Vertices")
+    );
     assert_eq!(texts(&up, "Set Material..."), 1);
     // MB-03 / MB-04: only Edges changes.
-    let shift = frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
-    assert_eq!(texts(&shift, "Bounds"), 1);
-    assert_eq!(texts(&shift, "Vertices"), texts(&base, "Vertices"));
-    let ctrl = frame(&mut a, &ctx, Modifiers::CTRL, vec![]);
-    assert_eq!(texts(&ctrl, "Boundary"), 1);
-    assert_eq!(texts(&ctrl, "Polygons"), texts(&base, "Polygons"));
+    frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
+    assert!(a.variant_tooltip(ButtonId::Edges).starts_with("Bounds"));
+    assert!(
+        a.variant_tooltip(ButtonId::Vertices)
+            .starts_with("Vertices")
+    );
+    frame(&mut a, &ctx, Modifiers::CTRL, vec![]);
+    assert!(a.variant_tooltip(ButtonId::Edges).starts_with("Boundary"));
+    assert!(
+        a.variant_tooltip(ButtonId::Polygons)
+            .starts_with("Polygons")
+    );
     // MB-05: Cmd changes nothing.
     let cmd = frame(&mut a, &ctx, cmd(), vec![]);
-    for label in [
-        "Vertices",
-        "Edges",
-        "Polygons",
-        "Set Material...",
-        "Convert",
-        "Bounds",
+    for (button, label) in [
+        (ButtonId::Vertices, "Vertices"),
+        (ButtonId::Edges, "Edges"),
+        (ButtonId::Polygons, "Polygons"),
     ] {
-        assert_eq!(texts(&cmd, label), texts(&base, label), "{label}");
+        assert!(
+            a.variant_tooltip(button).starts_with(label),
+            "{button:?} stays {label}"
+        );
     }
+    assert_eq!(
+        texts(&cmd, "Set Material..."),
+        texts(&base, "Set Material...")
+    );
 }
 
 #[test]
@@ -144,13 +164,15 @@ fn mb_02_mb_07_shortcut_hint_belongs_to_the_base() {
     let (mut a, ctx) = boxed();
     a.bindings.insert("Edges".into(), "2".into());
     frame(&mut a, &ctx, Modifiers::NONE, vec![]);
-    let base = frame(&mut a, &ctx, Modifiers::NONE, vec![]);
-    assert_eq!(texts(&base, "Edges  [2]"), 1);
-    let shift = frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
-    assert_eq!(texts(&shift, "Edges  [2]"), 0);
-    assert_eq!(texts(&shift, "Bounds  [2]"), 0);
-    // Width is the base's, whatever is shown.
+    let tooltip = a.variant_tooltip(ButtonId::Edges);
+    assert!(tooltip.starts_with("Edges  [2]"), "{tooltip}");
+    frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
+    let tooltip = a.variant_tooltip(ButtonId::Edges);
+    assert!(tooltip.starts_with("Bounds"), "{tooltip}");
+    assert!(!tooltip.contains("[2]"), "a variant has no base hint");
+    // Width is fixed, whatever is shown, and compact (icon-only chip).
     let width = a.button_variants.rects[&ButtonId::Edges].width();
+    assert!(width <= 24., "compact chip, got {width}");
     frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     assert_eq!(a.button_variants.rects[&ButtonId::Edges].width(), width);
 }
@@ -325,7 +347,10 @@ fn mb_15_buttons_swap_while_a_text_field_has_focus() {
     frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     assert!(a.text_editor_focused(&ctx));
     let out = frame(&mut a, &ctx, Modifiers::ALT, vec![]);
-    assert_eq!(texts(&out, "Convert"), 3);
+    assert_eq!(texts(&out, "Set Part..."), 2);
+    assert_eq!(a.shown(ButtonId::Vertices).label, "Convert");
+    assert_eq!(a.shown(ButtonId::Edges).label, "Convert");
+    assert_eq!(a.shown(ButtonId::Polygons).label, "Convert");
 }
 
 #[test]

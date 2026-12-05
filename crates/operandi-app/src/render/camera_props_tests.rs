@@ -2,7 +2,7 @@
 //! camera's tabs and rows, Sync to View, Resolution Override reaching
 //! renders, the Background Image in Camera view and renders, and saved
 //! Film Back presets.
-use crate::tests::{box_app, draw};
+use crate::tests::{box_app, draw, pointer};
 use crate::*;
 use operandi_core::camera_light::CameraEdit;
 
@@ -115,6 +115,8 @@ fn camera_view_rows_follow_the_spec_order() {
         "Lens Preset",
         "Angle of View",
         "Lens Distortion",
+        "Pixel Aspect",
+        "Perspective Correction",
         "Override Render Resolution",
         "Width",
         "Height",
@@ -147,11 +149,24 @@ fn camera_effects_and_display_rows() {
         "Iris Blades",
         "Iris Rotation",
         "Edge Weighting",
+        "Lens Shape",
+        "Aperture Aspect",
+        "Aperture Roundedness",
+        "Aperture Edge",
+        "Central Obstruction",
+        "Vignette Distance",
+        "Vignette Scale",
+        "Seidel Aberrations",
+        "Spherical Aberration",
+        "Coma",
+        "Astigmatism",
+        "Field Curvature",
         "Clipping Plane",
         "Clipping Distance",
     ];
     for pair in order.windows(2) {
-        assert!(y_of(&t, pair[0]) < y_of(&t, pair[1]), "{pair:?}");
+        let (a, b) = (y_of(&t, pair[0]), y_of(&t, pair[1]));
+        assert!(a < b, "{} ({a}) before {} ({b})", pair[0], pair[1]);
     }
     a.properties_tab = "Display".into();
     let t = properties_texts(&mut a);
@@ -160,6 +175,54 @@ fn camera_effects_and_display_rows() {
     }
     // CP-D08: no Dimensions on a camera.
     assert!(!has(&t, "Add Dimensions"));
+}
+
+#[test]
+fn lens_shape_switches_edit_and_undo_through_item_channel() {
+    let mut a = box_app();
+    let id = new_camera(&mut a);
+    let ctx = Context::default();
+    let click = |a: &mut Operandi, label: &str| {
+        // Lay the panel out, then click the row's field rect.
+        draw(a, &ctx, SIZE, vec![]);
+        crate::ui_inventory::take_rects();
+        draw(a, &ctx, SIZE, vec![]);
+        let rect = crate::ui_inventory::take_rects()
+            .remove(label)
+            .unwrap_or_else(|| panic!("no {label} row"));
+        let at = rect.center();
+        draw(
+            a,
+            &ctx,
+            SIZE,
+            vec![
+                Event::PointerMoved(at),
+                pointer(at, true, Modifiers::NONE),
+                pointer(at, false, Modifiers::NONE),
+            ],
+        );
+        draw(a, &ctx, SIZE, vec![]);
+    };
+
+    a.properties_tab = "Camera View".into();
+    click(&mut a, "Perspective Correction");
+    assert!(camera(&a, id).perspective_correction);
+    assert_eq!(
+        a.editor.history.undo.last().unwrap().label,
+        "Perspective Correction"
+    );
+    a.run(Command::Undo);
+    assert!(!camera(&a, id).perspective_correction);
+
+    a.properties_tab = "Camera Effects".into();
+    click(&mut a, "Seidel Aberrations");
+    assert!(camera(&a, id).seidel_aberrations);
+    assert_eq!(
+        a.editor.history.undo.last().unwrap().label,
+        "Seidel Aberrations"
+    );
+    a.run(Command::Undo);
+    assert!(!camera(&a, id).seidel_aberrations);
 }
 
 #[test]

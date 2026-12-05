@@ -11,6 +11,7 @@ pub mod editor_color;
 pub mod gradient;
 pub mod material;
 pub mod material_values;
+pub mod osl;
 pub mod process_occlusion;
 pub mod shader_eval;
 pub mod shader_func;

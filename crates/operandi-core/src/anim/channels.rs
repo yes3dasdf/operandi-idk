@@ -13,7 +13,8 @@
 //! distances in metres (or with a unit), percents 0–1 (or `50%`), angles
 //! in radians.
 use crate::camera_light::{
-    AreaShape, LightBlend, LightEdit, LightFalloff, LightRender, ShadowType, VolumetricEdit,
+    AreaShape, CameraEdit, LightBlend, LightEdit, LightFalloff, LightRender, ShadowType,
+    VolumetricEdit,
 };
 use crate::shader_tree::{BlendMode, Node, NodeId, ShaderTreeEdit};
 use crate::{Command, Editor, Scene};
@@ -134,6 +135,7 @@ pub static TABLES: &[&[Channel]] = &[
     crate::environment_channels::LAYER,
     crate::scene_time::CHANNELS,
     crate::anim_camera_channels::CAMERA,
+    crate::sdf_channels::SDF,
     crate::render::locator_shape_channels::ITEM,
     crate::volume_channels::ITEM,
     crate::splat_channels::ITEM,
@@ -1167,6 +1169,17 @@ static LAYER: &[Channel] = &[
     },
 ];
 
+/// The typed line that makes `edit` on camera `item` (UIC-164/165): an
+/// `item.channel`. `None` for edits no camera channel covers yet.
+pub fn camera_line(item: u64, edit: &CameraEdit) -> Option<String> {
+    let (name, value) = match edit {
+        CameraEdit::PerspectiveCorrection(b) => ("perspectiveCorrection", b.to_string()),
+        CameraEdit::SeidelAberrations(b) => ("seidelAberrations", b.to_string()),
+        _ => return None,
+    };
+    Some(format!("item.channel {name} {value} item:{item}"))
+}
+
 /// The typed line that makes `edit` on light `item` (UIC-164/165): an
 /// `item.channel`, or the map's own `item.setType` / `light.temperature`
 /// / `light.mesh`. `None` for edits no command covers yet.
@@ -1304,12 +1317,33 @@ mod tests {
         let point = Target::Item(e.scene.selection.item.unwrap());
         round_trip(&mut e, point, "volumetric", "true", "true");
         round_trip(&mut e, point, "volSamples", "12", "12"); // int
+        // A camera's lens-shape switches (render-only; the two camera
+        // checkboxes run these channels).
+        run(&mut e, "item.create", &args(json!({"type": "camera"}))).unwrap();
+        let camera = Target::Item(e.scene.selection.item.unwrap());
+        round_trip(&mut e, camera, "perspectiveCorrection", "true", "true");
+        round_trip(&mut e, camera, "seidelAberrations", "true", "true");
+        round_trip(&mut e, camera, "seidelAberrations", "false", "false");
         // A shader-tree layer's common block.
         let layer = Target::Layer(e.scene.shader_tree.nodes[3].id);
         round_trip(&mut e, layer, "enable", "off", "false");
         round_trip(&mut e, layer, "invert", "true", "true");
         round_trip(&mut e, layer, "blend", "Multiply", "Multiply");
         round_trip(&mut e, layer, "opacity", "40%", "0.4");
+    }
+
+    /// The camera rows' typed lines (UIC-164/165).
+    #[test]
+    fn camera_lines_are_item_channel_lines() {
+        assert_eq!(
+            camera_line(7, &CameraEdit::PerspectiveCorrection(true)).unwrap(),
+            "item.channel perspectiveCorrection true item:7"
+        );
+        assert_eq!(
+            camera_line(7, &CameraEdit::SeidelAberrations(false)).unwrap(),
+            "item.channel seidelAberrations false item:7"
+        );
+        assert!(camera_line(7, &CameraEdit::FStop(2.8)).is_none());
     }
 
     #[test]

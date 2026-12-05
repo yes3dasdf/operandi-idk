@@ -24,7 +24,11 @@ use eframe::egui::{
     pos2, vec2,
 };
 use glam::DVec3;
+use operandi_core::Command;
 use operandi_core::kit_render::KitRenderer;
+use operandi_core::render_settings::{
+    FILM_SCALES, MAX_ADAPTIVE_SAMPLES, MAX_DEPTH, MAX_PATH_TERMINATION_POWER, MIN_ADAPTIVE_SAMPLES,
+};
 use operandi_cycles::{Image, RenderControl, RenderMesh, Settings};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -39,11 +43,132 @@ const SETTLE: Duration = Duration::from_millis(120);
 /// How often the scene is compared with the one being rendered.
 const SCENE_CHECK: Duration = Duration::from_millis(200);
 
+/// Height of the status bar under the picture.
+const STATUS_BAR_H: f32 = 22.;
+/// One row of the render toolbar under the picture.
+const TOOLBAR_ROW_H: f32 = 27.;
+/// Below this width the render controls wrap onto two rows. The tightest
+/// case is tetopath with its capabilities badge: about 810 points.
+const TOOLBAR_ONE_ROW: f32 = 840.;
+
+/// The render toolbar's height for a window `width` points wide.
+fn toolbar_height(width: f32) -> f32 {
+    if width >= TOOLBAR_ONE_ROW {
+        TOOLBAR_ROW_H
+    } else {
+        2.0 * TOOLBAR_ROW_H
+    }
+}
+
+/// What the tetopath engine draws today (the capability panel's positive
+/// half). Keep this in step with `operandi-tetopath/src/packet.rs`.
+const TETOPATH_SUPPORTS: &[&str] = &[
+    "Meshes, SDF items (Mandelbulb, Menger Sponge, Julia, Mandelbox, Quaternion), the scene camera, lens shift, clip, depth of field, lens distortion and the lens shape (aperture, optical vignette, pixel aspect, perspective correction, Seidel)",
+    "Principled constants: base colour, roughness, specular (as F0), IOR, transmission, emission, opacity, coat and sheen",
+    "One image or Checker/Noise texture on Base Color or Roughness",
+    "Procedural displacement: one Checker or Noise height on Displacement, baked into the mesh at plan time",
+    "UV-mapped Bump and Normal images, including clear-coat relief",
+    "Sun, point, spot and area lights, in Cycles' physical units",
+    "Environment layers: HDRI, Constant and 2 Color Gradient, with per-ray visibility",
+    "Inline OSL surface and closure programs (Metal backend only)",
+    "Progressive linear frames; pause, resume, finish and cancel",
+    "Kernel rows: ray depths, Maximum Radiance, path termination, adaptive minimum samples, ray-cone filtering (Metal) and a 1×/2×/4× internal film scale",
+];
+
+/// What tetopath cannot draw yet, in any scene. The scene-specific reasons
+/// are the report above; this is the engine's own limit list.
+const TETOPATH_LIMITS: &[&str] = &[
+    "Arbitrary shader node graphs; the Principled constant or one texture per channel is used",
+    "A Specular Ior Level texture; tetopath's specular is F0, so the constant F0 is used",
+    "Glass and transparency modes; the surface renders opaque",
+    "Image displacement; tetopath loads plan images after dicing the mesh, so a Checker or Noise height is used instead and a reason is reported",
+    "AOVs, Render Output passes and material values",
+    "Denoising",
+    "Region rendering",
+    "Portal lights, IES profiles, light gobos, light groups and light linking",
+    "Environment stacks with more than one image, light probes, and blended, inverted or tilted images",
+    "Panoramic cameras",
+    "OSL pattern programs: a pattern produces outputs, not a shading description",
+    "The CPU oracle has no OSL interpreter; OSL programs need the Metal backend",
+];
+
+/// What Cycles will not draw in `scene`, one entry per item: the capability
+/// panel and its badge name each one, so the picture is never silently
+/// incomplete. tetopath's own reasons arrive with its translation report;
+/// Cycles needs no report for anything else it draws.
+fn cycles_caveats(scene: &operandi_core::Scene) -> Vec<String> {
+    scene
+        .items
+        .iter()
+        .filter(|item| item.sdf.is_some() && scene.shows(item))
+        .map(|item| {
+            format!(
+                "{}: an SDF item is not drawn by Cycles (tetopath raymarches it)",
+                item.name
+            )
+        })
+        .collect()
+}
+
+/// The Preview's renderer choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Engine {
+    Cycles,
+    Tetopath,
+}
+
+/// The backend the tetopath engine renders on. Metal is the product path;
+/// `OPERANDI_TETOPATH_BACKEND=cpu` selects the CPU oracle for QA.
+fn tetopath_backend() -> operandi_tetopath::Backend {
+    match std::env::var("OPERANDI_TETOPATH_BACKEND").as_deref() {
+        Ok("cpu") | Ok("CPU") => operandi_tetopath::Backend::Cpu,
+        _ => operandi_tetopath::Backend::Metal,
+    }
+}
+
+impl Engine {
+    const ALL: [Engine; 2] = [Engine::Cycles, Engine::Tetopath];
+
+    /// Cycles is turned off as a Preview engine for now (the maintainer,
+    /// 2026-12-04): tetopath is the only choice while it is the main
+    /// renderer. The variant and its render path stay so turning Cycles back
+    /// on is one line.
+    const CYCLES_PREVIEW: bool = false;
+
+    fn label(self) -> &'static str {
+        match self {
+            Engine::Cycles => "Cycles",
+            Engine::Tetopath => "tetopath",
+        }
+    }
+
+    /// Whether the engine is offered in the Preview's engine picker.
+    fn offered(self) -> bool {
+        self != Engine::Cycles || Self::CYCLES_PREVIEW
+    }
+
+    /// Whether this build can render with the engine.
+    fn available(self) -> bool {
+        match self {
+            Engine::Cycles => true,
+            Engine::Tetopath => operandi_tetopath::LiveSession::available(),
+        }
+    }
+}
+
 /// What the render thread sends back.
 enum Message {
     /// The coarse pass, to show while the full pass renders.
     Coarse(Image),
+    /// A progressive tetopath frame: full extent, samples accumulating.
+    Frame(Image),
     Done(Result<Image, String>),
+    /// tetopath's translation report: a one-line summary for the warning
+    /// badge and every entry for the capabilities panel.
+    Report {
+        summary: String,
+        entries: Vec<String>,
+    },
 }
 
 struct Job {
@@ -69,6 +194,8 @@ struct Locked {
     view: operandi_cycles::View,
     width: u32,
     height: u32,
+    /// The camera the locked view came from (its lens rides on the request).
+    camera: Option<u64>,
     /// The lock turned on Final Render Quality (Ctrl+click), and unlocking
     /// turns it off again.
     final_quality: bool,
@@ -80,6 +207,15 @@ pub(crate) struct PreviewState {
     saved_changed: Option<Instant>,
     pub(crate) options: Options,
     pub(crate) effect: Effect,
+    /// Which renderer draws the picture (the maintainer chose tetopath as a
+    /// permanent second engine, docs/additions/TRACKER.md).
+    engine: Engine,
+    /// The last tetopath translation report's summary, for the warning badge.
+    note: Option<String>,
+    /// Every entry of the last tetopath report, for the capabilities panel.
+    report: Option<Vec<String>>,
+    /// The capabilities panel is open.
+    capabilities_open: bool,
     pub(crate) lut: Lut,
     pub(crate) shading: Shading,
     /// Camera popup: `None` is "(Render Camera)".
@@ -114,6 +250,11 @@ pub(crate) struct PreviewState {
     image_zoom: Option<f32>,
     image_pan: Vec2,
     settings_open: bool,
+    /// The Kernel palette is open (tetopath's ray budgets and GI clamp).
+    kernel_open: bool,
+    /// The drag gesture that folds the Kernel palette's values into one undo
+    /// step (RI-04), like the Render item's own rows.
+    kernel_gesture: Option<u64>,
     /// Where the picture went last frame, in points (for tests and picks).
     pub(crate) picture_rect: Rect,
     /// The picture area's size in device pixels last frame.
@@ -136,6 +277,10 @@ impl Default for PreviewState {
             saved_changed: None,
             options: Options::default(),
             effect: Effect::Shading,
+            engine: Engine::Tetopath,
+            note: None,
+            report: None,
+            capabilities_open: false,
             lut: Lut::Srgb,
             shading: Shading::Full,
             camera: None,
@@ -158,6 +303,8 @@ impl Default for PreviewState {
             image_zoom: None,
             image_pan: Vec2::ZERO,
             settings_open: false,
+            kernel_open: false,
+            kernel_gesture: None,
             picture_rect: Rect::NOTHING,
             area_pixels: [640, 400],
             error: None,
@@ -261,6 +408,16 @@ impl PreviewState {
             job.control.cancel();
         }
     }
+}
+
+/// The view the Preview looks through before navigation, and the scene
+/// camera that supplied it.
+struct PreviewBase {
+    view: operandi_cycles::View,
+    /// Picture width / height of the camera's render frame.
+    aspect: f64,
+    /// The camera item; `None` for the viewport-camera fallback.
+    camera: Option<u64>,
 }
 
 /// An orbit camera placed at `view`, aimed `distance` ahead.
@@ -459,6 +616,9 @@ impl Operandi {
         p.picture = None;
         p.texture = None;
         p.request = None;
+        p.note = None;
+        p.report = None;
+        p.capabilities_open = false;
         p.pending = None;
         p.finished = false;
         p.stale = false;
@@ -468,6 +628,7 @@ impl Operandi {
         p.image_zoom = None;
         p.image_pan = Vec2::ZERO;
         p.settings_open = false;
+        p.kernel_open = false;
         p.last_scene = None;
         p.elapsed.reset();
         self.save_preview_settings();
@@ -516,12 +677,11 @@ impl Operandi {
         }
     }
 
-    /// The view the preview looks through before navigation, and the
-    /// aspect of its render frame.
-    fn preview_base_view(&self) -> Option<(operandi_cycles::View, f64)> {
+    /// The camera the Preview looks through: the popup's choice while it is
+    /// still a scene camera, else the Render item's camera.
+    fn preview_camera_id(&self) -> Option<u64> {
         let scene = &self.editor.scene;
-        let id = self
-            .preview
+        self.preview
             .camera
             .filter(|id| {
                 scene
@@ -529,13 +689,30 @@ impl Operandi {
                     .iter()
                     .any(|i| i.id == *id && i.camera.is_some())
             })
-            .or_else(|| scene.render_camera());
+            .or_else(|| scene.render_camera())
+    }
+
+    /// Whether the scene (or the Preview's camera popup) names a camera the
+    /// preview can look through.
+    fn preview_has_scene_camera(&self) -> bool {
+        self.preview_camera_id().is_some()
+    }
+
+    /// The view the preview looks through before navigation, and the
+    /// aspect of its render frame.
+    fn preview_base_view(&self) -> Option<PreviewBase> {
+        let scene = &self.editor.scene;
+        let id = self.preview_camera_id();
         let [w, h] = id.map_or(scene.render.frame, |id| {
             crate::camera_light_ui::camera_render_size(scene, id)
         });
         let aspect = f64::from(w) / f64::from(h.max(1));
         if let Some(view) = id.and_then(|id| operandi_cycles::camera_view(scene, id, aspect)) {
-            return Some((view, aspect));
+            return Some(PreviewBase {
+                view,
+                aspect,
+                camera: id,
+            });
         }
         // No camera: the viewport camera, in the viewport's shape.
         let view = crate::render_ui::render_view(&self.camera).ok()?;
@@ -545,18 +722,32 @@ impl Operandi {
         } else {
             aspect
         };
-        Some((view, aspect.clamp(0.1, 10.0)))
+        Some(PreviewBase {
+            view,
+            aspect: aspect.clamp(0.1, 10.0),
+            camera: None,
+        })
     }
 
     /// What the preview should render now, from the window, the options
     /// and the scene.
     pub(crate) fn preview_request(&self) -> Option<Request> {
         let p = &self.preview;
-        let (base, aspect) = self.preview_base_view()?;
+        if p.engine == Engine::Tetopath && !self.preview_has_scene_camera() {
+            // Plan of record §5.1: tetopath looks through a scene camera or
+            // shows nothing. The viewport-camera fallback is a Cycles
+            // convenience, not a scene-camera render.
+            return None;
+        }
+        let base = self.preview_base_view()?;
+        let aspect = base.aspect;
         let (view, width, height) = if let Some(l) = p.locked {
             (l.view, l.width, l.height)
         } else {
-            let view = p.nav.as_ref().map_or(base, |nav| view_through(base, nav));
+            let view = p
+                .nav
+                .as_ref()
+                .map_or(base.view, |nav| view_through(base.view, nav));
             let (w, h) = if p.options.full_resolution {
                 let [fw, fh] = self.editor.scene.render.frame;
                 if (f64::from(fw) / f64::from(fh) - aspect).abs() < 1e-6 {
@@ -579,11 +770,13 @@ impl Operandi {
             width,
             height,
             view,
+            camera: p.locked.as_ref().map_or(base.camera, |l| l.camera),
             // RI-P01/P02: the Render item's Convergence Target and Max
             // Render Time.
             samples: self.editor.scene.render.preview_samples(p.saved.samples),
             threshold: p.saved.threshold,
             denoise: p.saved.denoise,
+            denoise_metalfx: p.saved.denoise_metalfx,
             time_limit: self.editor.scene.render.preview_seconds() as f32,
             light_paths: p.options.light_paths,
             threads: p.options.threads.count(cores),
@@ -603,9 +796,15 @@ impl Operandi {
     pub(crate) fn restart_preview(&mut self) {
         self.preview.drop_job();
         self.preview.pending = None;
+        self.preview.note = None;
+        self.preview.report = None;
         self.preview.applied_serial = self.preview.scene_serial;
+        let engine = self.preview.engine;
         let Some(request) = self.preview_request() else {
-            self.preview.error = Some("Nothing to look through: no camera and no view".into());
+            self.preview.error = Some(match engine {
+                Engine::Tetopath => "tetopath live preview needs a scene camera".into(),
+                Engine::Cycles => "Nothing to look through: no camera and no view".into(),
+            });
             return;
         };
         self.preview.request = Some(request.clone());
@@ -635,7 +834,11 @@ impl Operandi {
         let renderer = self.preview.renderer;
         let thread_control = Arc::clone(&control);
         let spawned = std::thread::Builder::new()
-            .name("cycles-preview".into())
+            .name(if engine == Engine::Tetopath {
+                "tetopath-preview".into()
+            } else {
+                "cycles-preview".into()
+            })
             .spawn(move || {
                 let meshes =
                     match operandi_cycles::scene_meshes_at(&scene, request.render_subdivision) {
@@ -645,6 +848,40 @@ impl Operandi {
                             return;
                         }
                     };
+                if engine == Engine::Tetopath {
+                    // M1: progressive linear frames from the same packet
+                    // Cycles renders. The Preview owns exposure and display.
+                    let settings = request.settings(&scene);
+                    let backend = tetopath_backend();
+                    let mut send_note = |report: &operandi_tetopath::packet::Report| {
+                        // Always send, even when empty: a new render must
+                        // clear the previous scene's warnings.
+                        let _ = tx.send(Message::Report {
+                            summary: report.summary(),
+                            entries: report.unsupported.clone(),
+                        });
+                    };
+                    let mut send_frame = |film: operandi_tetopath::Film| {
+                        match operandi_tetopath::preview::film_to_image(film, &settings, backend) {
+                            Ok(image) => {
+                                let _ = tx.send(Message::Frame(image));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Message::Done(Err(e)));
+                            }
+                        }
+                    };
+                    let result = operandi_tetopath::preview::render_preview_live(
+                        &meshes,
+                        &settings,
+                        &thread_control,
+                        backend,
+                        &mut send_note,
+                        &mut send_frame,
+                    );
+                    let _ = tx.send(Message::Done(result));
+                    return;
+                }
                 // Render fix F6: no polygons still shows the environment.
                 match renderer(&meshes, &request.coarse(&scene), None, &thread_control) {
                     Ok(image) => {
@@ -728,6 +965,7 @@ impl Operandi {
                 view: r.view,
                 width: r.width,
                 height: r.height,
+                camera: r.camera,
                 final_quality: turn_on,
             });
         }
@@ -820,6 +1058,10 @@ impl Operandi {
                 return;
             };
             match job.rx.try_recv() {
+                Ok(Message::Report { summary, entries }) => {
+                    p.note = (!summary.is_empty()).then_some(summary);
+                    p.report = Some(entries);
+                }
                 Ok(Message::Coarse(image)) => {
                     job.full = true;
                     job.seen = job.control.progress().preview_generation;
@@ -828,6 +1070,21 @@ impl Operandi {
                         height: image.height,
                         rgba: image.rgba,
                         coarse: true,
+                    });
+                    p.texture_stale = true;
+                }
+                Ok(Message::Frame(image)) => {
+                    // tetopath's frames are already at the full extent and in
+                    // linear RGBA, so they are not a coarse pass. Its engine
+                    // never fills RenderControl's Cycles preview slot, so
+                    // keep `seen` at 0 for `preview_since`.
+                    job.full = true;
+                    job.seen = 0;
+                    p.picture = Some(Picture {
+                        width: image.width,
+                        height: image.height,
+                        rgba: image.rgba,
+                        coarse: false,
                     });
                     p.texture_stale = true;
                 }
@@ -972,6 +1229,18 @@ impl Operandi {
             if self.preview.settings_open {
                 self.preview_settings_window(ctx);
             }
+            if self.preview.capabilities_open {
+                self.preview_capabilities_window(ctx);
+            }
+            // The Kernel palette only exists for tetopath; leaving tetopath
+            // closes it.
+            if self.preview.kernel_open {
+                if self.preview.engine == Engine::Tetopath {
+                    self.preview_kernel_window(ctx);
+                } else {
+                    self.preview.kernel_open = false;
+                }
+            }
             let (inner, outer) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
             if let Some(r) = inner {
                 let size = [r.width(), r.height()];
@@ -1044,16 +1313,28 @@ impl Operandi {
             area.min.y = header.response.rect.bottom();
         }
         if self.preview.saved.show_status_bar {
-            area.max.y -= 22.;
+            area.max.y -= STATUS_BAR_H;
             self.preview_status_bar(
                 ui,
                 Rect::from_min_max(pos2(full.left(), area.bottom()), full.max),
             );
         }
+        // The render controls sit in a bar under the picture (UIC-11 puts
+        // the layout bar at the top; these are view controls, so they live
+        // by the status bar and leave the header for the render itself).
+        let bar_h = toolbar_height(full.width());
+        let bar = Rect::from_min_max(
+            pos2(full.left(), (area.max.y - bar_h).max(area.min.y)),
+            pos2(full.right(), area.max.y),
+        );
+        area.max.y = bar.top();
         self.preview_picture(ui, area);
         self.preview_corner(ui, area);
+        // After the picture, so a wrapped row paints over it, never under.
+        self.preview_toolbar(ui, bar);
     }
 
+    /// The header: what the render is doing, and its options.
     fn preview_header(&mut self, ui: &mut Ui) {
         let status = self.preview.status();
         ui.horizontal(|ui| {
@@ -1106,64 +1387,553 @@ impl Operandi {
                 let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
                 self.preview_lock(ctrl);
             }
-            let lut = self.preview.lut;
-            egui::ComboBox::from_id_salt("preview-lut")
-                .selected_text(format!("LUT: {}", lut.label()))
-                .width(90.)
-                .show_ui(ui, |ui| {
-                    for l in [Lut::Srgb, Lut::Linear] {
-                        if ui.selectable_label(lut == l, l.label()).clicked() {
-                            self.preview.lut = l;
-                            self.preview.texture_stale = true;
+        });
+    }
+
+    /// The render toolbar under the picture: engine, camera, shading, the
+    /// display chain and the tetopath kernel.
+    fn preview_toolbar(&mut self, ui: &mut Ui, rect: Rect) {
+        // Fill the whole reserved strip, so a shorter wrapped row leaves no
+        // black band between itself and the status bar.
+        ui.painter().rect_filled(rect, 0.0, Color32::from_gray(28));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::Frame::new()
+            .fill(Color32::from_gray(28))
+            .inner_margin(egui::Margin::symmetric(6, 3))
+            .show(&mut child, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    self.engine_control(ui);
+                    self.camera_control(ui);
+                    self.shading_control(ui);
+                    self.lut_control(ui);
+                    self.exposure_control(ui);
+                    self.kernel_control(ui);
+                });
+            });
+    }
+
+    /// The Render popover's button (viewport header): open it for `view`,
+    /// retarget it, or close it.
+    pub(crate) fn toggle_render_popover(&mut self, view: u32) {
+        // UIC-181: one unpinned popover at a time.
+        if self.snapping_options.is_some() && !self.snapping_pinned {
+            self.close_snapping_options();
+        }
+        if self.mesh_constraint_popover.is_some() && !self.mesh_constraint_pinned {
+            self.close_mesh_constraint_popover();
+        }
+        if self.corner.properties.view.is_some() {
+            self.close_view_properties();
+        }
+        match self.corner.render_popover {
+            Some(open) if open == view => {
+                self.corner.render_popover = None;
+                self.corner.popover_rect = None;
+            }
+            _ => self.corner.render_popover = Some(view),
+        }
+    }
+
+    /// Draw the Render popover for `view` while it is open. It stays open
+    /// until its button, Escape or a click outside: the Preview is a
+    /// separate window you watch while you tweak, and a roll-off popover
+    /// would close as soon as the pointer left it (maintainer's call,
+    /// 2026-12-03). Show Viewport Controls off closes it with the header.
+    pub(crate) fn render_popover(&mut self, ui: &Ui, view: u32) {
+        if self.corner.render_popover != Some(view) {
+            return;
+        }
+        if !self.display.settings.drawing.controls {
+            self.corner.render_popover = None;
+            return;
+        }
+        self.corner.render_rows.clear();
+        let Some(anchor) = self
+            .corner
+            .rects
+            .get(&(view, crate::viewport_buttons::Corner::Render))
+            .copied()
+        else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        // Room under the button; taller content scrolls.
+        let room = (screen.bottom() - anchor.bottom() - 60.).max(200.);
+        let area = egui::Area::new(egui::Id::new("render-popover"))
+            .order(egui::Order::Foreground)
+            .constrain_to(screen)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(anchor.right_bottom() + vec2(0., 4.));
+        let shown = area.show(&ctx, |ui| {
+            egui::Frame::popup(&ctx.style())
+                .fill(crate::theme::popup_fill())
+                .show(ui, |ui| {
+                    ui.set_width(330.);
+                    egui::ScrollArea::vertical()
+                        .max_height(room)
+                        .show(ui, |ui| self.render_popover_ui(ui));
+                })
+                .inner
+        });
+        let rect = shown.response.rect;
+        self.corner.popover_rect = Some(rect);
+        // A field's own popup (a combo, the colour picker) is not "outside".
+        if egui::Popup::is_any_open(&ctx) || crate::colour_picker::is_open() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.corner.render_popover = None;
+            self.corner.popover_rect = None;
+            return;
+        }
+        let near = |p: Pos2| rect.expand(8.).contains(p) || anchor.expand(4.).contains(p);
+        let clicked_outside = ctx
+            .input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !near(q)));
+        if clicked_outside {
+            self.corner.render_popover = None;
+            self.corner.popover_rect = None;
+        }
+    }
+
+    /// The Render popover: engine, playback, quality, exposure/LUT and the
+    /// tetopath kernel, all writing the same values as the Preview window.
+    fn render_popover_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Render").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if self.preview.open {
+                    "Show Preview"
+                } else {
+                    "Open Preview"
+                };
+                let response = ui
+                    .button(label)
+                    .on_hover_text(format!("The Preview window{}", self.shortcut("Preview")));
+                self.corner
+                    .render_rows
+                    .insert("preview".into(), response.rect);
+                if response.clicked() {
+                    self.open_preview();
+                }
+            });
+        });
+        if !self.preview.open {
+            ui.label(RichText::new("The Preview is closed; open it to render.").weak());
+        } else if let Some(error) = &self.preview.error {
+            ui.label(RichText::new(error).color(crate::theme::orange()));
+        }
+        ui.add_space(2.);
+        ui.horizontal(|ui| self.engine_control(ui));
+        ui.add_space(2.);
+        if self.preview.open {
+            ui.horizontal(|ui| {
+                let (label, tip) = match self.preview.status() {
+                    Status::Rendering => ("Pause", "Pause the preview"),
+                    Status::Paused => ("Resume", "Carry on rendering"),
+                    Status::Finished => ("Render again", "Render again from the start"),
+                };
+                let play = ui.button(label).on_hover_text(tip);
+                self.corner.render_rows.insert("play".into(), play.rect);
+                if play.clicked() {
+                    self.preview_status_click();
+                }
+                if ui
+                    .button("Reset")
+                    .on_hover_text("Start over from the coarse pass")
+                    .clicked()
+                {
+                    self.restart_preview();
+                }
+            });
+        }
+        ui.separator();
+        self.render_quality_rows(ui);
+        ui.separator();
+        ui.horizontal(|ui| {
+            self.exposure_control(ui);
+            self.lut_control(ui);
+        });
+        ui.separator();
+        if self.preview.engine == Engine::Tetopath {
+            ui.label(
+                RichText::new("tetopath Kernel")
+                    .strong()
+                    .color(crate::theme::orange()),
+            );
+            ui.label(RichText::new("The Render item's ray and clamp values").small());
+            self.kernel_rows(ui);
+        } else {
+            ui.label(RichText::new("Kernel controls appear with the tetopath engine.").small());
+        }
+    }
+
+    /// Samples and Full Resolution: applied live (a restart) while the
+    /// Preview is open, like the Preview's own settings.
+    fn render_quality_rows(&mut self, ui: &mut Ui) {
+        let mut samples = self.preview.saved.samples;
+        ui.horizontal(|ui| {
+            ui.label("Samples");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add(
+                    crate::numeric_tab::DragValue::new(&mut samples)
+                        .range(1..=65_536)
+                        .speed(1.0),
+                );
+                if r.changed() {
+                    self.preview.saved.samples = samples;
+                    self.preview.mark_saved();
+                    // Apply when the drag ends, or at once for typing: a
+                    // drag must not restart the render at every step.
+                    let settled = r.drag_stopped() || !ui.input(|i| i.pointer.any_down());
+                    if settled && self.preview.open {
+                        self.restart_preview();
+                    }
+                }
+                self.corner.render_rows.insert("samples".into(), r.rect);
+                r.on_hover_text("Samples per pixel the Preview refines to");
+            });
+        });
+        let mut full = self.preview.options.full_resolution;
+        let checkbox = ui
+            .checkbox(&mut full, "Full Resolution")
+            .on_hover_text("Render at the scene's render frame size, scaled to fit");
+        self.corner
+            .render_rows
+            .insert("full_resolution".into(), checkbox.rect);
+        if checkbox.changed() {
+            self.preview.options.full_resolution = full;
+            self.preview.image_zoom = None;
+            self.preview.image_pan = Vec2::ZERO;
+            if self.preview.open {
+                self.restart_preview();
+            }
+        }
+    }
+
+    fn engine_control(&mut self, ui: &mut Ui) {
+        let engine = self.preview.engine;
+        egui::ComboBox::from_id_salt("preview-engine")
+            .selected_text(format!("Engine: {}", engine.label()))
+            .width(130.)
+            .show_ui(ui, |ui| {
+                for choice in Engine::ALL {
+                    if !choice.offered() {
+                        continue;
+                    }
+                    let available = choice.available();
+                    let text = if available {
+                        choice.label().to_string()
+                    } else {
+                        format!("{} (not in this build)", choice.label())
+                    };
+                    let why =
+                        crate::unavailable::unless(available, operandi_tetopath::NOT_INCLUDED);
+                    if ui
+                        .gated(why, egui::Button::selectable(engine == choice, text))
+                        .clicked()
+                        && engine != choice
+                    {
+                        self.preview.engine = choice;
+                        self.preview.capabilities_open = false;
+                        // The popover can change the engine while the
+                        // Preview is closed; don't render into nothing.
+                        if self.preview.open {
+                            self.restart_preview();
                         }
                     }
-                });
-        });
-        ui.horizontal(|ui| {
-            let cameras: Vec<(u64, String)> = self
-                .editor
-                .scene
-                .items
-                .iter()
-                .filter(|i| i.camera.is_some())
-                .map(|i| (i.id, i.name.clone()))
-                .collect();
-            let chosen = self.preview.camera;
-            let name = chosen
-                .and_then(|id| cameras.iter().find(|(c, _)| *c == id))
-                .map_or("(Render Camera)".to_string(), |(_, n)| n.clone());
-            egui::ComboBox::from_id_salt("preview-camera")
-                .selected_text(name)
-                .truncate()
-                .width(150.)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(chosen.is_none(), "(Render Camera)")
-                        .clicked()
-                    {
-                        self.preview.camera = None;
+                }
+            });
+        // Both engines have a capability badge: tetopath reports its own
+        // translation gaps, while Cycles has no report and only the item
+        // kinds it cannot draw (the SDF item today).
+        let shown = self.preview.engine;
+        let caveats = match shown {
+            Engine::Tetopath => self.preview.report.clone().unwrap_or_default(),
+            Engine::Cycles => cycles_caveats(&self.editor.scene),
+        };
+        let count = caveats.len();
+        let text = if count > 0 {
+            format!("⚠ {count}")
+        } else {
+            "Capabilities".to_string()
+        };
+        let hover = match shown {
+            Engine::Tetopath => self
+                .preview
+                .note
+                .clone()
+                .unwrap_or_else(|| "Engine capabilities and unsupported features".to_string()),
+            Engine::Cycles => caveats
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Engine capabilities and unsupported features".to_string()),
+        };
+        if ui.button(text).on_hover_text(hover).clicked() {
+            // The capabilities window lives in the Preview window.
+            self.open_preview();
+            self.preview.capabilities_open = true;
+        }
+    }
+
+    fn camera_control(&mut self, ui: &mut Ui) {
+        let cameras: Vec<(u64, String)> = self
+            .editor
+            .scene
+            .items
+            .iter()
+            .filter(|i| i.camera.is_some())
+            .map(|i| (i.id, i.name.clone()))
+            .collect();
+        let chosen = self.preview.camera;
+        let name = chosen
+            .and_then(|id| cameras.iter().find(|(c, _)| *c == id))
+            .map_or("(Render Camera)".to_string(), |(_, n)| n.clone());
+        egui::ComboBox::from_id_salt("preview-camera")
+            .selected_text(name)
+            .truncate()
+            .width(140.)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(chosen.is_none(), "(Render Camera)")
+                    .clicked()
+                {
+                    self.preview.camera = None;
+                    self.preview.nav = None;
+                }
+                for (id, name) in &cameras {
+                    if ui.selectable_label(chosen == Some(*id), name).clicked() {
+                        self.preview.camera = Some(*id);
                         self.preview.nav = None;
                     }
-                    for (id, name) in &cameras {
-                        if ui.selectable_label(chosen == Some(*id), name).clicked() {
-                            self.preview.camera = Some(*id);
-                            self.preview.nav = None;
-                        }
+                }
+            });
+    }
+
+    fn shading_control(&mut self, ui: &mut Ui) {
+        let shading = self.preview.shading;
+        egui::ComboBox::from_id_salt("preview-shading")
+            .selected_text(match shading {
+                Shading::Full => "Shading: Full",
+                Shading::Fast => "Shading: Fast",
+            })
+            .width(110.)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.preview.shading, Shading::Full, "Full");
+                ui.selectable_value(&mut self.preview.shading, Shading::Fast, "Fast")
+                    .on_hover_text("Renders like Full for now");
+            });
+    }
+
+    fn lut_control(&mut self, ui: &mut Ui) {
+        let lut = self.preview.lut;
+        egui::ComboBox::from_id_salt("preview-lut")
+            .selected_text(format!("LUT: {}", lut.label()))
+            .width(88.)
+            .show_ui(ui, |ui| {
+                for l in [Lut::Srgb, Lut::Aces, Lut::Linear] {
+                    if ui.selectable_label(lut == l, l.label()).clicked() {
+                        self.preview.lut = l;
+                        self.preview.texture_stale = true;
                     }
+                }
+            });
+    }
+
+    fn exposure_control(&mut self, ui: &mut Ui) {
+        // Physical exposure: stops on the linear film, before the LUT.
+        // The same control serves both engines; changing it only re-displays
+        // the frame, it does not restart the render.
+        let mut ev = self.preview.saved.exposure_ev;
+        let response = ui.add(
+            crate::numeric_tab::DragValue::new(&mut ev)
+                .speed(0.01)
+                .range(-20.0..=20.0)
+                .prefix("Exposure ")
+                .suffix(" EV")
+                .max_decimals(2),
+        );
+        if response.changed() {
+            self.preview.saved.exposure_ev = ev;
+            self.preview.saved_changed = Some(Instant::now());
+            self.preview.texture_stale = true;
+        }
+        response.on_hover_text(
+            "Display exposure in stops (EV): +1 doubles the light. Applies to both engines without re-rendering",
+        );
+    }
+
+    /// tetopath's kernel rows the scene already stores. Cycles changes too:
+    /// there is one Render item, not a second copy of these values (RI-04).
+    /// The button toggles a floating palette like Preview Settings and Engine
+    /// Capabilities, not a popup.
+    fn kernel_control(&mut self, ui: &mut Ui) {
+        if self.preview.engine != Engine::Tetopath {
+            return;
+        }
+        let open = ui
+            .selectable_label(self.preview.kernel_open, "Kernel")
+            .on_hover_text("tetopath's kernel knobs, saved with the Render item");
+        if open.clicked() {
+            self.preview.kernel_open = !self.preview.kernel_open;
+        }
+    }
+
+    /// The Kernel palette: tetopath's ray budgets and GI clamp, on a floating
+    /// palette like the Preview Settings and Engine Capabilities windows.
+    fn preview_kernel_window(&mut self, ctx: &egui::Context) {
+        let (still_open, _) = self.palette_window(
+            ctx,
+            "preview-kernel",
+            "tetopath Kernel",
+            [320., 340.],
+            None,
+            |app, ui| {
+                ui.set_width(290.);
+                ui.label(
+                    RichText::new("tetopath Kernel")
+                        .strong()
+                        .color(crate::theme::orange()),
+                );
+                ui.label(RichText::new("These are the Render item's kernel values").small());
+                ui.separator();
+                app.kernel_rows(ui);
+            },
+        );
+        if !still_open {
+            self.preview.kernel_open = false;
+        }
+    }
+
+    /// The Render item's ray and clamp rows: the Kernel palette and the
+    /// viewport's Render popover share them, so both write the same values
+    /// and the same one undo step.
+    fn kernel_rows(&mut self, ui: &mut Ui) {
+        let before = self.editor.scene.render.clone();
+        let mut s = before.clone();
+        let mut changed = false;
+        let mut int_row = |ui: &mut Ui, label: &str, value: &mut u32, tip: &str| {
+            ui.horizontal(|ui| {
+                ui.label(label).on_hover_text(tip);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let r = ui.add(
+                        crate::numeric_tab::DragValue::new(value)
+                            .range(0..=MAX_DEPTH)
+                            .speed(0.2),
+                    );
+                    changed |= r.changed();
+                    r.on_hover_text(tip);
                 });
-            let shading = self.preview.shading;
-            egui::ComboBox::from_id_salt("preview-shading")
-                .selected_text(match shading {
-                    Shading::Full => "Shading: Full",
-                    Shading::Fast => "Shading: Fast",
-                })
-                .width(110.)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.preview.shading, Shading::Full, "Full");
-                    ui.selectable_value(&mut self.preview.shading, Shading::Fast, "Fast")
-                        .on_hover_text("Renders like Full for now");
-                });
+            });
+        };
+        int_row(
+            ui,
+            "Diffuse Depth",
+            &mut s.diffuse_depth,
+            "Most diffuse bounces (tetopath maxDiffuseDepth)",
+        );
+        int_row(
+            ui,
+            "Reflection Depth",
+            &mut s.reflection_depth,
+            "Most glossy bounces (tetopath maxGlossyDepth)",
+        );
+        int_row(
+            ui,
+            "Refraction Depth",
+            &mut s.refraction_depth,
+            "Most transmission bounces (tetopath maxSpecularDepth)",
+        );
+        ui.horizontal(|ui| {
+            ui.label("Path Termination Power").on_hover_text(
+                "tetopath's path termination (pathTerminationPower). 0 keeps its estimator's own Russian roulette",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add(
+                    crate::numeric_tab::DragValue::new(&mut s.path_termination_power)
+                        .range(0.0..=MAX_PATH_TERMINATION_POWER)
+                        .speed(0.01)
+                        .max_decimals(2),
+                );
+                changed |= r.changed();
+            });
         });
+        ui.horizontal(|ui| {
+            ui.label("Maximum Radiance").on_hover_text(
+                "Indirect light brighter than this is clamped (tetopath giClamp). 0 is off; direct light is never clamped",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add(
+                    crate::numeric_tab::DragValue::new(&mut s.max_radiance)
+                        .range(0.0..=1e6)
+                        .speed(0.1)
+                        .max_decimals(3),
+                );
+                changed |= r.changed();
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Adaptive Min Samples").on_hover_text(
+                "Fewest samples the adaptive gate takes before a pixel may stop (tetopath adaptiveMinSamples); only used while Noise Threshold is above 0",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add(
+                    crate::numeric_tab::DragValue::new(&mut s.adaptive_min_samples)
+                        .range(MIN_ADAPTIVE_SAMPLES..=MAX_ADAPTIVE_SAMPLES)
+                        .speed(1.0),
+                );
+                changed |= r.changed();
+            });
+        });
+        let ray_cone = ui.checkbox(&mut s.ray_cone_filtering, "Ray-Cone Filtering (Metal)");
+        changed |= ray_cone.changed();
+        ray_cone.on_hover_text(
+            "Filter textures by the ray's footprint instead of sampling level 0 (tetopath rayConeFiltering)",
+        );
+        ui.horizontal(|ui| {
+            ui.label("Film Scale").on_hover_text(
+                "tetopath renders at this multiple of the picture size and box-resolves back down; trades render time for antialiasing (Cycles renders at 1×)",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("preview-film-scale")
+                    .selected_text(format!("{}×", s.film_scale))
+                    .show_ui(ui, |ui| {
+                        for scale in FILM_SCALES {
+                            if ui
+                                .selectable_label(s.film_scale == scale, format!("{scale}×"))
+                                .clicked()
+                            {
+                                s.film_scale = scale;
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+        });
+        ui.label(
+            RichText::new("Depth and clamp also drive Cycles: one Render item, one undo step")
+                .small(),
+        );
+        if s == before {
+            if !ui.input(|i| i.pointer.any_down()) {
+                self.preview.kernel_gesture = None;
+            }
+            return;
+        }
+        let dragging = ui.input(|i| i.pointer.any_down());
+        let gesture = match self.preview.kernel_gesture {
+            Some(g) if dragging => g,
+            _ => crate::colour_field::next_gesture(),
+        };
+        self.preview.kernel_gesture = dragging.then_some(gesture);
+        let previous = self.editor.history.undo_fold.replace(gesture);
+        self.run(Command::SetRenderSettings(s));
+        self.editor.history.undo_fold = previous;
     }
 
     fn preview_options_menu(&mut self, ui: &mut Ui) {
@@ -1179,6 +1949,13 @@ impl Operandi {
             ui.gated(Some("Not available yet"), egui::Button::new(label));
         };
         ui.set_min_width(220.);
+        if self.preview.engine == Engine::Tetopath {
+            if ui.button("Capabilities…").clicked() {
+                self.preview.capabilities_open = true;
+                ui.close();
+            }
+            ui.separator();
+        }
         // Geometry.
         let _ = ui.radio(true, "Scene Preview");
         for label in ["Sphere", "Plane", "Preset Sphere", "Environment"] {
@@ -1365,6 +2142,19 @@ impl Operandi {
                         d.show_controls,
                         "Show the view's header buttons over the Preview",
                     );
+                    if rows::check_d(
+                        ui,
+                        "MetalFX Denoise",
+                        &mut s.denoise_metalfx,
+                        d.denoise_metalfx,
+                        "Use MetalFX temporal denoise instead of the engine's own filter (opt-in; macOS 26 and an M3 or newer; falls back with a named status when unavailable)",
+                    )
+                    .changed()
+                        && s.denoise_metalfx
+                    {
+                        // Asking for MetalFX turns the denoise step on.
+                        s.denoise = true;
+                    }
                     rows::check_d(
                         ui,
                         "Show Status Bar",
@@ -1383,6 +2173,83 @@ impl Operandi {
         }
         if !open {
             self.preview.settings_open = false;
+        }
+    }
+
+    /// What the tetopath engine can and cannot draw (the ⚠ badge and the
+    /// Options menu open it). The scene-specific part is the last render's
+    /// translation report; the rest is the engine's standing limits.
+    fn preview_capabilities_window(&mut self, ctx: &egui::Context) {
+        let (still_open, _) = self.palette_window(
+            ctx,
+            "preview-capabilities",
+            "Engine Capabilities",
+            [440., 480.],
+            None,
+            |app, ui| {
+                ui.set_width(410.);
+                ui.label(RichText::new("Cycles").strong());
+                ui.label(
+                    "The Preview's ray-traced engine. Item kinds it cannot draw are listed \
+                     here rather than leaving the picture silently incomplete.",
+                );
+                ui.add_space(4.);
+                let caveats = cycles_caveats(&app.editor.scene);
+                if caveats.is_empty() {
+                    ui.label("Every item in this scene is drawn.");
+                } else {
+                    for entry in &caveats {
+                        ui.label(format!("• {entry}"));
+                    }
+                }
+                ui.add_space(6.);
+                ui.separator();
+                ui.add_space(6.);
+                ui.label(
+                    RichText::new("tetopath")
+                        .strong()
+                        .color(crate::theme::orange()),
+                );
+                ui.label(
+                    "Draws the same scene description Cycles gets. Anything below is \
+                     approximated by a fallback or left out, never silently.",
+                );
+                ui.add_space(6.);
+                ui.label(RichText::new("This scene").strong());
+                match &app.preview.report {
+                    Some(entries) if !entries.is_empty() => {
+                        for entry in entries {
+                            ui.label(format!("• {entry}"));
+                        }
+                        if entries.len() >= operandi_tetopath::packet::REPORT_CAP {
+                            ui.label(format!(
+                                "• Only the first {} reasons are listed",
+                                operandi_tetopath::packet::REPORT_CAP
+                            ));
+                        }
+                    }
+                    Some(_) => {
+                        ui.label("Everything in this scene is represented.");
+                    }
+                    None => {
+                        ui.label("No render has run yet.");
+                    }
+                }
+                ui.add_space(6.);
+                ui.collapsing("Supported", |ui| {
+                    for item in TETOPATH_SUPPORTS {
+                        ui.label(format!("• {item}"));
+                    }
+                });
+                ui.collapsing("Not supported yet", |ui| {
+                    for item in TETOPATH_LIMITS {
+                        ui.label(format!("• {item}"));
+                    }
+                });
+            },
+        );
+        if !still_open {
+            self.preview.capabilities_open = false;
         }
     }
 
@@ -1449,7 +2316,7 @@ impl Operandi {
             .request
             .as_ref()
             .map(|r| r.width as f32 / r.height.max(1) as f32)
-            .or_else(|| self.preview_base_view().map(|(_, a)| a as f32))
+            .or_else(|| self.preview_base_view().map(|base| base.aspect as f32))
             .unwrap_or(1.5);
         // Where the picture goes: fitted, or at the Shift+wheel zoom.
         let rect = match (self.preview.image_zoom, &self.preview.request) {
@@ -1465,7 +2332,12 @@ impl Operandi {
         {
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [p.width as usize, p.height as usize],
-                &preview::display_pixels(&p.rgba, self.preview.effect, self.preview.lut),
+                &preview::display_pixels(
+                    &p.rgba,
+                    self.preview.effect,
+                    self.preview.lut,
+                    self.preview.saved.exposure_ev,
+                ),
             );
             let options = if p.coarse {
                 egui::TextureOptions::NEAREST
@@ -1554,10 +2426,13 @@ impl Operandi {
 
     fn preview_nav_camera(&mut self) -> Option<&mut Camera> {
         if self.preview.nav.is_none() {
-            let (base, _) = self.preview_base_view()?;
+            let base = self.preview_base_view()?;
             // Aim at the origin's depth, or 5 m ahead when it's behind.
-            let depth = (-base.position).dot(base.forward);
-            self.preview.nav = Some(orbit_from(&base, if depth > 0.1 { depth } else { 5.0 }));
+            let depth = (-base.view.position).dot(base.view.forward);
+            self.preview.nav = Some(orbit_from(
+                &base.view,
+                if depth > 0.1 { depth } else { 5.0 },
+            ));
         }
         self.preview.nav.as_mut()
     }
@@ -1674,7 +2549,12 @@ impl Operandi {
             self.status = "The Preview has no picture to save yet".into();
             return;
         };
-        let pixels = preview::display_pixels(&p.rgba, self.preview.effect, self.preview.lut);
+        let pixels = preview::display_pixels(
+            &p.rgba,
+            self.preview.effect,
+            self.preview.lut,
+            self.preview.saved.exposure_ev,
+        );
         let result = crate::file_io_preferences::save_rgba(
             &path,
             &pixels,
@@ -1752,7 +2632,7 @@ pub(crate) fn preview_id() -> egui::ViewportId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{box_app, draw};
+    use crate::tests::{box_app, draw, key};
     use operandi_cycles::Region;
 
     /// Stands in for Cycles: a flat picture of the asked size; with more
@@ -1800,6 +2680,9 @@ mod tests {
     fn app() -> (Operandi, egui::Context) {
         let mut a = box_app();
         a.camera.view = View::Perspective;
+        // The product Preview offers tetopath only; these tests drive the
+        // kept Cycles renderer through `fake`, so pin the engine to Cycles.
+        a.preview.engine = Engine::Cycles;
         a.preview.set_renderer(fake);
         let ctx = egui::Context::default();
         for _ in 0..2 {
@@ -2013,6 +2896,165 @@ mod tests {
         a.close_preview();
     }
 
+    /// A tetopath progressive frame is already a full linear picture: it is
+    /// not a coarse pass, and it must leave the job running until Done.
+    #[test]
+    fn tetopath_frame_is_a_full_picture_and_keeps_the_job_alive() {
+        let (mut a, ctx) = app();
+        let (tx, rx) = mpsc::channel();
+        a.preview.job = Some(Job {
+            control: Arc::new(RenderControl::default()),
+            rx,
+            full: false,
+            seen: 9,
+        });
+        tx.send(Message::Frame(Image {
+            width: 2,
+            height: 2,
+            rgba: vec![0.25; 16],
+            device: "tetopath (CPU)".into(),
+            used_gpu: false,
+            denoised: false,
+            samples: 4,
+            light_groups: Vec::new(),
+            passes: Vec::new(),
+            values: Vec::new(),
+            cryptomatte_manifests: Vec::new(),
+        }))
+        .expect("send the frame");
+        a.take_preview_pictures(&ctx, Instant::now());
+
+        let p = a.preview.picture.as_ref().expect("the frame is shown");
+        assert_eq!((p.width, p.height), (2, 2));
+        assert!(!p.coarse, "a tetopath frame is not a coarse pass");
+        assert!(a.preview.texture_stale);
+        let job = a.preview.job.as_ref().expect("the job keeps rendering");
+        assert!(job.full);
+        assert_eq!(job.seen, 0, "tetopath does not fill Cycles' preview slot");
+        assert_eq!(a.preview.status(), Status::Rendering);
+    }
+
+    /// The Preview offers tetopath only for now; the test helper above pins
+    /// Cycles because it drives the kept Cycles renderer.
+    #[test]
+    fn tetopath_is_the_default_and_only_offered_preview_engine() {
+        let offered: Vec<Engine> = Engine::ALL.into_iter().filter(|e| e.offered()).collect();
+        assert_eq!(offered, [Engine::Tetopath]);
+        assert_eq!(PreviewState::default().engine, Engine::Tetopath);
+        assert!(Engine::Tetopath.offered());
+        assert!(!Engine::Cycles.offered());
+    }
+
+    /// A tetopath report carries every reason (not just the summary) to the
+    /// capability panel, and an empty report clears the previous badge.
+    #[test]
+    fn a_tetopath_report_reaches_the_capability_panel() {
+        let (mut a, ctx) = app();
+        let (tx, rx) = mpsc::channel();
+        a.preview.job = Some(Job {
+            control: Arc::new(RenderControl::default()),
+            rx,
+            full: true,
+            seen: 0,
+        });
+        tx.send(Message::Report {
+            summary: "tetopath: a (+1 more)".into(),
+            entries: vec!["a".into(), "b".into()],
+        })
+        .expect("send the report");
+        a.take_preview_pictures(&ctx, Instant::now());
+        assert_eq!(a.preview.note.as_deref(), Some("tetopath: a (+1 more)"));
+        assert_eq!(
+            a.preview.report.as_deref(),
+            Some(["a".to_string(), "b".to_string()].as_slice())
+        );
+
+        tx.send(Message::Report {
+            summary: String::new(),
+            entries: Vec::new(),
+        })
+        .expect("send the empty report");
+        a.take_preview_pictures(&ctx, Instant::now());
+        assert!(a.preview.note.is_none());
+        assert_eq!(a.preview.report.as_ref().map(Vec::len), Some(0));
+    }
+
+    /// Cycles has no translation report, so the capability panel names the
+    /// item kinds it cannot draw from the scene itself: SDF items today.
+    #[test]
+    fn cycles_capabilities_name_the_sdf_item_it_cannot_draw() {
+        let (mut a, _ctx) = app();
+        assert!(cycles_caveats(&a.editor.scene).is_empty());
+        a.editor
+            .dispatch(Command::AddItem(
+                operandi_core::item_list::AddItemKind::Mandelbulb,
+            ))
+            .expect("add a Mandelbulb");
+        let id = a.editor.scene.selection.item.expect("the bulb is selected");
+        let caveats = cycles_caveats(&a.editor.scene);
+        assert_eq!(caveats.len(), 1, "{caveats:?}");
+        assert!(
+            caveats[0].contains("SDF item") && caveats[0].contains("Cycles"),
+            "{caveats:?}"
+        );
+        // A hidden item is not in the picture, so it is not a caveat.
+        a.editor.dispatch(Command::Visibility(id)).expect("hide it");
+        assert!(cycles_caveats(&a.editor.scene).is_empty());
+    }
+
+    /// A click: move, press, release, move away.
+    fn click_at(a: &mut Operandi, ctx: &egui::Context, size: Vec2, at: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(a, ctx, size, vec![egui::Event::PointerMoved(at)]);
+        draw(a, ctx, size, vec![button(true)]);
+        draw(a, ctx, size, vec![button(false)]);
+        draw(a, ctx, size, vec![egui::Event::PointerMoved(pos2(1., 1.))]);
+    }
+
+    #[test]
+    fn the_render_popover_opens_from_the_viewport_header() {
+        let (mut a, ctx) = app();
+        let size = Vec2::new(1000., 700.);
+        let view = a.active_view;
+        let button = a.corner.rects[&(view, crate::viewport_buttons::Corner::Render)];
+        // Opening it closes the other unpinned popover (UIC-181).
+        a.toggle_view_properties(view, None);
+        click_at(&mut a, &ctx, size, button.center());
+        assert_eq!(a.corner.render_popover, Some(view));
+        assert_eq!(a.corner.properties.view, None);
+        assert!(a.corner.popover_rect.is_some(), "the popover drew");
+        // Its Open Preview row opens the Preview; the popover stays.
+        assert!(!a.preview.open);
+        let preview = a.corner.render_rows["preview"];
+        click_at(&mut a, &ctx, size, preview.center());
+        assert!(a.preview.open);
+        assert_eq!(a.corner.render_popover, Some(view));
+        // The header button closes it.
+        click_at(&mut a, &ctx, size, button.center());
+        assert_eq!(a.corner.render_popover, None);
+    }
+
+    #[test]
+    fn escape_and_a_click_outside_close_the_render_popover() {
+        let (mut a, ctx) = app();
+        let size = Vec2::new(1000., 700.);
+        let view = a.active_view;
+        a.corner.render_popover = Some(view);
+        draw(&mut a, &ctx, size, vec![]);
+        draw(&mut a, &ctx, size, vec![key(egui::Key::Escape)]);
+        assert_eq!(a.corner.render_popover, None);
+        // And a click in the viewport, away from the popover.
+        a.corner.render_popover = Some(view);
+        draw(&mut a, &ctx, size, vec![]);
+        click_at(&mut a, &ctx, size, pos2(size.x * 0.4, size.y * 0.6));
+        assert_eq!(a.corner.render_popover, None);
+    }
+
     #[test]
     fn the_window_and_buttons_draw() {
         let (mut a, ctx) = app();
@@ -2021,5 +3063,15 @@ mod tests {
             draw(&mut a, &ctx, Vec2::new(1000., 700.), vec![]);
         }
         assert!(a.preview.open);
+    }
+
+    /// The bottom render toolbar keeps one row when the controls fit and
+    /// wraps to two on a narrow Preview; the picture area always excludes it.
+    #[test]
+    fn the_render_toolbar_wraps_before_its_controls_collide() {
+        assert_eq!(toolbar_height(1000.), TOOLBAR_ROW_H);
+        assert_eq!(toolbar_height(640.), 2.0 * TOOLBAR_ROW_H);
+        assert_eq!(toolbar_height(TOOLBAR_ONE_ROW), TOOLBAR_ROW_H);
+        assert_eq!(toolbar_height(TOOLBAR_ONE_ROW - 1.), 2.0 * TOOLBAR_ROW_H);
     }
 }

@@ -338,6 +338,10 @@ impl<'a> DragValue<'a> {
         s.suffix = suffix;
         s
     }
+    /// Text shown before the number ("Exposure ").
+    pub(crate) fn prefix(self, prefix: impl ToString) -> Self {
+        self.map(|d| d.prefix(prefix.to_string()))
+    }
     pub(crate) fn max_decimals(self, max_decimals: usize) -> Self {
         let mut s = self.map(|d| d.max_decimals(max_decimals));
         s.max_decimals = Some(max_decimals);

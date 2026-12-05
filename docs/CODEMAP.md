@@ -148,6 +148,7 @@ at the top of `src/`.
 | Per-layout key maps (layouts stage 5: `keys` in a layout file, the effective `bindings`, `operandi.layout.setKey` / `clearKeys`; the Input Map's "Keys for" scope) | `operandi-app/src/window_layout/layout_keys.rs`, `input_map_editor.rs` |
 | User layouts, layout bar, quick switcher, pieces, content arrow (`operandi.layout.*`, `operandi.viewport.*`, `operandi.panel.kind`) | `operandi-app/src/window_layout/layouts_edit.rs` |
 | Final renders (Cycles) | `operandi-cycles/src/lib.rs`, `operandi-cycles/cycles/operandi_cycles.{h,cpp}` |
+| Live preview through tetopath: C ABI, Rust session and live restart state machine, View → Camera mapping, `RenderMesh` + `Settings` → `.mrx` packet and progressive Preview frames | `operandi-tetopath/src/lib.rs`, `native.rs`, `live.rs`, `scene.rs`, `packet.rs`, `preview.rs`, `native/ot.{h,cpp}`, `native/consume_snapshot.py`; build: `scripts/build-tetopath.sh` |
 | 3D painting (painting builds only): images, image commands, PSD | `operandi-paint/src/` (pixels, blend, io, psd), `operandi-core/src/painting/paint.rs`, `operandi-app/src/painting_ui/painting.rs`; vendored `vendor/craft-psd` |
 | MCP bridge | `operandi-mcp/src/bridge.rs`, `operandi-app/src/commands/mcp.rs` |
 | Cable Geometry (curves to cable meshes) | `operandi-core/src/meshops/meshop_cable_geometry.rs`, core in `operandi-core/src/cable/cable_*.rs`; guide `docs/guide/src/curve/cable-geometry.md` |

@@ -165,6 +165,9 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lut {
     Srgb,
+    /// Narkowicz's ACES fit. tetopath's `display = ACES` uses the same
+    /// curve, so a picture looks the same from either engine.
+    Aces,
     Linear,
 }
 
@@ -172,6 +175,7 @@ impl Lut {
     pub fn label(self) -> &'static str {
         match self {
             Lut::Srgb => "sRGB",
+            Lut::Aces => "ACES",
             Lut::Linear => "Linear",
         }
     }
@@ -263,6 +267,12 @@ pub struct Saved {
     pub samples: u32,
     pub threshold: f32,
     pub denoise: bool,
+    /// Opt-in MetalFX temporal denoise (macOS 26+ and M3 or newer). Off by
+    /// default; `denoise` turns the step on, this picks the method.
+    pub denoise_metalfx: bool,
+    /// Display exposure in stops (EV): +1 doubles the light. Applied to the
+    /// linear film before the LUT, for both engines.
+    pub exposure_ev: f32,
     pub show_controls: bool,
     pub show_status_bar: bool,
     /// Header rows shown (the small triangle at the top right).
@@ -280,6 +290,8 @@ impl Default for Saved {
             samples: DEFAULT_SAMPLES,
             threshold: DEFAULT_THRESHOLD,
             denoise: true,
+            denoise_metalfx: false,
+            exposure_ev: 0.0,
             show_controls: true,
             show_status_bar: true,
             show_header: true,
@@ -294,6 +306,8 @@ impl Saved {
         self.version == 1
             && (1..=1_000_000).contains(&self.samples)
             && (0.0..=1.0).contains(&self.threshold)
+            && self.exposure_ev.is_finite()
+            && (-20.0..=20.0).contains(&self.exposure_ev)
             && self
                 .size
                 .iter()
@@ -328,9 +342,15 @@ pub struct Request {
     pub width: u32,
     pub height: u32,
     pub view: operandi_cycles::View,
+    /// The scene camera the view came from; `None` for the viewport camera.
+    /// Its film back and Lens Distortion ride on `Settings` for tetopath.
+    pub camera: Option<u64>,
     pub samples: u32,
     pub threshold: f32,
     pub denoise: bool,
+    /// Ask for MetalFX temporal denoise instead of the engine's own filter
+    /// (tetopath; opt-in from Preview Settings).
+    pub denoise_metalfx: bool,
     /// The Render item's Preview tab Max Render Time, seconds (0 none).
     pub time_limit: f32,
     pub light_paths: LightPaths,
@@ -350,13 +370,34 @@ impl Request {
         let mut s = operandi_cycles::Settings::studio(self.width, self.height, self.view)
             .with_only_scene_lights(scene)
             .with_scene_world(scene);
+        s.sdfs = operandi_cycles::scene_sdfs(scene);
         s.samples = self.samples.max(1);
-        s.denoise = self.denoise;
+        // MetalFX is a way of denoising, so asking for it turns the step on
+        // even if the master toggle was off.
+        s.denoise = self.denoise || self.denoise_metalfx;
+        s.denoise_method = if self.denoise_metalfx {
+            "metalfx".to_string()
+        } else {
+            "auto".to_string()
+        };
+        // Camera film back and Lens Distortion are on the camera item, not
+        // the View. A camera the scene no longer has leaves the defaults.
+        if let Some(camera) = self
+            .camera
+            .and_then(|id| scene.items.iter().find(|i| i.id == id))
+            .and_then(|i| i.camera.as_ref())
+        {
+            s.film_width_m = camera.film_width;
+            s.lens_distortion = camera.lens_distortion;
+            s.lens = operandi_cycles::LensShape::of(camera);
+        }
         s.adaptive_threshold = self.threshold;
         s.light_paths = self.light_paths;
         // The Render item's ray depths, clamp and caustics (RI-04); the
         // Preview keeps its own samples and noise threshold (RP spec).
         s.rays = operandi_cycles::Rays::from_render(&scene.render);
+        // tetopath's internal film scale; Cycles ignores it.
+        s.film_scale = scene.render.film_scale;
         s.time_limit = self.time_limit;
         s.threads = self.threads;
         s.transparent = self.transparent;
@@ -396,7 +437,7 @@ pub fn filtered_scene(scene: &operandi_core::Scene, options: &Options) -> operan
             .chain(scene.selection.also.iter().copied())
             .collect();
         for item in &mut out.items {
-            if item.is_mesh() && !selected.contains(&item.id) {
+            if (item.is_mesh() || item.sdf.is_some()) && !selected.contains(&item.id) {
                 item.visible = false;
             }
         }
@@ -426,6 +467,7 @@ pub fn renders_differently(a: &operandi_core::Scene, b: &operandi_core::Scene) -
             || x.subdivision != y.subdivision
             || x.camera != y.camera
             || x.light != y.light
+            || x.sdf != y.sdf
             || x.environment != y.environment
             || !(operandi_core::Shared::same(x.mesh.shared(), y.mesh.shared())
                 || *x.mesh == *y.mesh)
@@ -433,30 +475,57 @@ pub fn renders_differently(a: &operandi_core::Scene, b: &operandi_core::Scene) -
 }
 
 /// Linear RGBA to 8-bit RGBA for the screen and saved PNG/JPEG pictures,
-/// through the effect and the LUT.
-pub fn display_pixels(rgba: &[f32], effect: Effect, lut: Lut) -> Vec<u8> {
-    let encode = |v: f32| -> u8 {
-        let v = v.clamp(0.0, 1.0);
+/// through the display exposure, the effect and the LUT.
+///
+/// `exposure_ev` is in stops: the linear film is multiplied by `2^EV`.
+pub fn display_pixels(rgba: &[f32], effect: Effect, lut: Lut, exposure_ev: f32) -> Vec<u8> {
+    let gain = exposure_gain(exposure_ev);
+    let encode = |v: f32, gain: f32| -> u8 {
+        let v = (v * gain).max(0.0);
         let s = match lut {
             Lut::Srgb if v <= 0.003_130_8 => v * 12.92,
-            Lut::Srgb => 1.055 * v.powf(1.0 / 2.4) - 0.055,
+            Lut::Srgb => 1.055 * v.min(1.0).powf(1.0 / 2.4) - 0.055,
+            Lut::Aces => aces_tonemap(v),
             Lut::Linear => v,
         };
-        (s * 255.0 + 0.5) as u8
+        (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
     };
     rgba.as_chunks::<4>()
         .0
         .iter()
         .flat_map(|p| match effect {
+            // Exposure changes light, not coverage.
             Effect::Alpha => {
-                let a = encode(p[3]);
+                let a = encode(p[3], 1.0);
                 [a, a, a, 255]
             }
-            Effect::Shading | Effect::FinalColour => {
-                [encode(p[0]), encode(p[1]), encode(p[2]), 255]
-            }
+            Effect::Shading | Effect::FinalColour => [
+                encode(p[0], gain),
+                encode(p[1], gain),
+                encode(p[2], gain),
+                255,
+            ],
         })
         .collect()
+}
+
+/// The linear multiplier for a display exposure in stops (EV).
+pub fn exposure_gain(ev: f32) -> f32 {
+    if ev.is_finite() {
+        2.0f32.powf(ev.clamp(-20.0, 20.0))
+    } else {
+        1.0
+    }
+}
+
+/// Narkowicz's ACES fitted curve, matching tetopath's `aces_tonemap`
+/// (and its Metal `display_encode`). Input is linear; output is display
+/// encoded.
+pub fn aces_tonemap(x: f32) -> f32 {
+    let x = x.max(0.0);
+    let num = x * (2.51 * x + 0.03);
+    let den = x * (2.43 * x + 0.59) + 0.14;
+    (num / den).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -486,6 +555,7 @@ mod tests {
         assert_eq!(o.threads, Threads::Multiple);
         let s = Saved::default();
         assert_eq!((s.samples, s.threshold, s.denoise), (256, 0.05, true));
+        assert_eq!(s.exposure_ev, 0.0);
         assert!(s.show_controls && s.show_status_bar && s.show_header && s.valid());
     }
 
@@ -523,9 +593,11 @@ mod tests {
                 0.5,
             ),
             samples: 256,
+            camera: None,
             time_limit: 0.0,
             threshold: 0.05,
             denoise: true,
+            denoise_metalfx: false,
             light_paths: o.light_paths,
             threads: Threads::Multiple.count(8),
             transparent: false,
@@ -534,16 +606,66 @@ mod tests {
             only_visible: true,
             scene_serial: 0,
         };
-        let scene = operandi_core::Scene::default();
+        let mut scene = operandi_core::Scene::default();
+        scene.render.film_scale = 2;
+        scene.render.adaptive_min_samples = 24;
+        scene.render.ray_cone_filtering = true;
         let s = request.settings(&scene);
         assert!(!s.light_paths.shadows);
         assert_eq!(s.light_paths.bounce_limits([7, 7, 7]), [0, 7, 0]);
         assert_eq!((s.samples, s.threads, s.adaptive_threshold), (256, 7, 0.05));
+        // The tetopath kernel rows ride on the packet; Cycles ignores them.
+        assert_eq!(s.film_scale, 2);
+        assert_eq!(s.rays.adaptive_min_samples, 24);
+        assert!(s.rays.ray_cone_filtering);
         let c = request.coarse(&scene);
         assert_eq!((c.width, c.height, c.samples, c.denoise), (8, 8, 1, true));
         assert_eq!(c.adaptive_threshold, 0.0);
         assert_eq!(Threads::All.count(8), 0);
         assert_eq!(Threads::Multiple.count(1), 1);
+    }
+
+    /// The MetalFX opt-in is carried as the packet's denoise method, and it
+    /// turns the denoise step on by itself.
+    #[test]
+    fn metalfx_opt_in_sets_the_denoise_method() {
+        let view = operandi_cycles::View::perspective(
+            glam::DVec3::Z * 5.,
+            glam::DVec3::X,
+            glam::DVec3::Y,
+            -glam::DVec3::Z,
+            0.5,
+        );
+        let mut request = Request {
+            width: 32,
+            height: 32,
+            view,
+            camera: None,
+            samples: 8,
+            threshold: 0.0,
+            denoise: false,
+            denoise_metalfx: true,
+            time_limit: 0.0,
+            light_paths: Default::default(),
+            threads: 0,
+            transparent: false,
+            render_subdivision: false,
+            only_selected: false,
+            only_visible: true,
+            scene_serial: 0,
+        };
+        let scene = operandi_core::Scene::default();
+        let s = request.settings(&scene);
+        assert!(s.denoise, "MetalFX implies the denoise step");
+        assert_eq!(s.denoise_method, "metalfx");
+        assert!(s.metalfx_denoise());
+        // Off, the engine's own method is asked for and reported as not
+        // applied by the packet.
+        request.denoise = true;
+        request.denoise_metalfx = false;
+        let s = request.settings(&scene);
+        assert_eq!(s.denoise_method, "auto");
+        assert!(!s.metalfx_denoise());
     }
 
     #[test]
@@ -589,16 +711,50 @@ mod tests {
     fn effects_and_luts_change_the_screen_pixels() {
         let px = [0.5, 0.25, 0.0, 0.5];
         assert_eq!(
-            display_pixels(&px, Effect::Shading, Lut::Linear),
+            display_pixels(&px, Effect::Shading, Lut::Linear, 0.0),
             [128, 64, 0, 255]
         );
-        let srgb = display_pixels(&px, Effect::FinalColour, Lut::Srgb);
-        assert_eq!(srgb, display_pixels(&px, Effect::Shading, Lut::Srgb));
+        let srgb = display_pixels(&px, Effect::FinalColour, Lut::Srgb, 0.0);
+        assert_eq!(srgb, display_pixels(&px, Effect::Shading, Lut::Srgb, 0.0));
         assert!(srgb[0] > 128);
+        let aces = display_pixels(&px, Effect::Shading, Lut::Aces, 0.0);
+        assert_ne!(aces, srgb, "ACES is its own curve");
         assert_eq!(
-            display_pixels(&px, Effect::Alpha, Lut::Linear),
+            display_pixels(&px, Effect::Alpha, Lut::Linear, 0.0),
             [128, 128, 128, 255]
         );
+    }
+
+    #[test]
+    fn exposure_is_stops_applied_before_the_lut() {
+        let px = [0.5, 0.25, 0.125, 1.0];
+        assert_eq!(
+            display_pixels(&px, Effect::Shading, Lut::Linear, 1.0),
+            [255, 128, 64, 255],
+            "+1 EV doubles the light"
+        );
+        assert_eq!(
+            display_pixels(&px, Effect::Shading, Lut::Linear, -1.0),
+            [64, 32, 16, 255]
+        );
+        assert_eq!(exposure_gain(0.0), 1.0);
+        assert_eq!(exposure_gain(1.0), 2.0);
+        assert_eq!(exposure_gain(f32::NAN), 1.0);
+        // Alpha is coverage, not light.
+        assert_eq!(
+            display_pixels(&[0.0, 0.0, 0.0, 0.5], Effect::Alpha, Lut::Linear, 2.0),
+            [128, 128, 128, 255]
+        );
+    }
+
+    #[test]
+    fn aces_fits_linear_light_into_the_display_range() {
+        assert_eq!(aces_tonemap(0.0), 0.0);
+        assert_eq!(aces_tonemap(-1.0), 0.0);
+        let one = aces_tonemap(1.0);
+        assert!((0.7..0.9).contains(&one), "ACES(1) = {one}");
+        assert!(aces_tonemap(4.0) > one);
+        assert_eq!(aces_tonemap(1e6), 1.0);
     }
 
     #[test]
@@ -655,13 +811,99 @@ mod tests {
         let path = dir.join("preview.json");
         let s = Saved {
             samples: 64,
+            exposure_ev: 2.5,
             position: Some([10., 20.]),
             ..Default::default()
         };
         s.save(&path).unwrap();
         assert_eq!(Saved::load(&path), s);
+        // An older file without the exposure field opens at 0 EV.
+        std::fs::write(&path, br#"{"version":1,"samples":64}"#).unwrap();
+        let old = Saved::load(&path);
+        assert_eq!(old.samples, 64);
+        assert_eq!(old.exposure_ev, 0.0);
+        assert!(!old.denoise_metalfx, "MetalFX is opt-in");
+        // Nonsense is rejected.
         std::fs::write(&path, br#"{"version":1,"samples":0}"#).unwrap();
         assert_eq!(Saved::load(&path), Saved::default());
+        let mut bad = s;
+        bad.exposure_ev = f32::INFINITY;
+        assert!(!bad.valid());
+        bad.exposure_ev = 25.0;
+        assert!(!bad.valid(), "exposure stops are limited to +-20 EV");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The camera item's film back and Lens Distortion ride on the request's
+    /// settings for tetopath; a stale camera id leaves the viewport defaults.
+    #[test]
+    fn the_request_carries_the_camera_items_film_back_and_lens() {
+        use operandi_core::camera_light::CameraEdit;
+        use operandi_core::item_list::AddItemKind;
+        use operandi_core::{Command, Editor};
+
+        let mut editor = Editor::default();
+        editor
+            .dispatch(Command::AddItem(AddItemKind::Camera))
+            .expect("add a camera");
+        let id = editor.scene.selection.item.expect("the camera is selected");
+        editor
+            .dispatch(Command::EditCamera {
+                item: id,
+                edit: CameraEdit::FilmWidth(0.05),
+            })
+            .expect("film width");
+        editor
+            .dispatch(Command::EditCamera {
+                item: id,
+                edit: CameraEdit::LensDistortion(0.2),
+            })
+            .expect("distortion");
+        editor
+            .dispatch(Command::EditCamera {
+                item: id,
+                edit: CameraEdit::PixelAspect(2.0),
+            })
+            .expect("pixel aspect");
+        editor
+            .dispatch(Command::EditCamera {
+                item: id,
+                edit: CameraEdit::ApertureAspect(1.5),
+            })
+            .expect("aperture aspect");
+
+        let request = |camera| Request {
+            width: 64,
+            height: 32,
+            view: operandi_cycles::View::perspective(
+                glam::DVec3::Z * 5.,
+                glam::DVec3::X,
+                glam::DVec3::Y,
+                -glam::DVec3::Z,
+                0.5,
+            ),
+            camera,
+            samples: 16,
+            threshold: 0.0,
+            denoise: false,
+            denoise_metalfx: false,
+            time_limit: 0.0,
+            light_paths: Default::default(),
+            threads: 0,
+            transparent: false,
+            render_subdivision: false,
+            only_selected: false,
+            only_visible: true,
+            scene_serial: 0,
+        };
+        let settings = request(Some(id)).settings(&editor.scene);
+        assert_eq!(settings.film_width_m, 0.05);
+        assert_eq!(settings.lens_distortion, 0.2);
+        assert_eq!(settings.lens.pixel_aspect, 2.0);
+        assert_eq!(settings.lens.aperture_aspect, 1.5);
+        let settings = request(Some(id + 1000)).settings(&editor.scene);
+        assert_eq!(settings.film_width_m, 0.036);
+        assert_eq!(settings.lens_distortion, 0.0);
+        assert_eq!(settings.lens, operandi_cycles::LensShape::default());
     }
 }

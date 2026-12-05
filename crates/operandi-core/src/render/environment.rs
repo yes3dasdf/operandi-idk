@@ -502,6 +502,7 @@ impl Scene {
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             environment: Some(Box::new(Environment::new(material))),
             common: Default::default(),
             elements: Default::default(),
@@ -576,6 +577,7 @@ impl Scene {
                 || item.backdrop.is_some()
                 || item.texture.is_some()
                 || item.locator.is_some()
+                || item.sdf.is_some()
                 || !item.mesh.vertices.is_empty()
             {
                 return Err(format!(

@@ -32,6 +32,8 @@ pub mod project_paths;
 pub mod scene;
 pub mod scene_index;
 pub mod scene_time;
+pub mod sdf;
+pub(crate) mod sdf_channels;
 pub mod splat_bake_sequence;
 pub(crate) mod splat_channels;
 pub mod splat_item;

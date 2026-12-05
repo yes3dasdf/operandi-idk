@@ -732,3 +732,91 @@ fn material_empty_selection_tags_the_whole_mesh() {
     expected.materials.clear();
     assert_eq!(direct.editor.scene, expected);
 }
+
+#[test]
+fn set_material_edits_osl_and_undo_restores_it() {
+    use operandi_core::osl::{OslRole, OslShader};
+    let source = fixture();
+    let ctx = context();
+    let mut a = app(&source);
+    let first = "shader s(output color c = 0) { c = color(0.2); }";
+    let second = "shader s(output color c = 0) { c = color(0.8); }";
+    a.editor.scene.materials.insert(
+        "Cool Stone".into(),
+        operandi_core::Material {
+            osl: Some(OslShader {
+                source: first.into(),
+                role: OslRole::Surface,
+                parameters: Default::default(),
+            }),
+            ..Default::default()
+        },
+    );
+    a.saved = a.editor.scene.clone();
+
+    click_button(&mut a, &ctx, "Set Material...");
+    assert!(a.set_material.is_some(), "{}", a.status);
+    // Opening the dialog loads the stored program into the rows.
+    assert_eq!(
+        a.set_material
+            .as_ref()
+            .unwrap()
+            .material()
+            .osl
+            .as_ref()
+            .unwrap()
+            .source,
+        first
+    );
+
+    a.set_material
+        .as_mut()
+        .unwrap()
+        .set_osl(second, OslRole::Closure);
+    click_button(&mut a, &ctx, "OK");
+    assert!(a.set_material.is_none(), "{}", a.status);
+    let stored = a.editor.scene.material("Cool Stone").unwrap();
+    assert_eq!(stored.osl.as_ref().unwrap().source, second);
+    assert_eq!(stored.osl.as_ref().unwrap().role, OslRole::Closure);
+
+    a.execute("undo");
+    let undone = a.editor.scene.material("Cool Stone").unwrap();
+    assert_eq!(undone.osl.as_ref().unwrap().source, first);
+    assert_eq!(undone.osl.as_ref().unwrap().role, OslRole::Surface);
+
+    a.execute("redo");
+    let redone = a.editor.scene.material("Cool Stone").unwrap();
+    assert_eq!(redone.osl.as_ref().unwrap().source, second);
+    assert_eq!(redone.osl.as_ref().unwrap().role, OslRole::Closure);
+}
+
+#[test]
+fn clearing_the_osl_source_removes_the_program() {
+    use operandi_core::osl::{OslRole, OslShader};
+    let source = fixture();
+    let ctx = context();
+    let mut a = app(&source);
+    a.editor.scene.materials.insert(
+        "Cool Stone".into(),
+        operandi_core::Material {
+            osl: Some(OslShader {
+                source: "shader s(output color c = 0) { c = color(0.2); }".into(),
+                role: OslRole::Surface,
+                parameters: Default::default(),
+            }),
+            ..Default::default()
+        },
+    );
+    a.saved = a.editor.scene.clone();
+
+    click_button(&mut a, &ctx, "Set Material...");
+    a.set_material
+        .as_mut()
+        .unwrap()
+        .set_osl("   \n", OslRole::Surface);
+    click_button(&mut a, &ctx, "OK");
+    assert!(a.set_material.is_none(), "{}", a.status);
+    assert!(a.editor.scene.material("Cool Stone").unwrap().osl.is_none());
+    a.execute("undo");
+    assert!(a.editor.scene.material("Cool Stone").unwrap().osl.is_some());
+}

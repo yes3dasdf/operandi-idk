@@ -20,6 +20,10 @@ pub struct Surface {
     /// Diffuse Color (OpenPBR switches, native v41).
     pub thin_walled: bool,
     pub subsurface_uses_diffuse: bool,
+    /// The topmost applied Material's Coat Darkening (OpenPBR, linear 0..1:
+    /// the fraction the coat attenuates the base). Not a folded channel:
+    /// Cycles always darkens, so there is nothing to evaluate.
+    pub coat_darkening: f64,
     /// The enclosing groups' Scale factors while folding (group extras
     /// §1), in [`ScaleOf`] order; 1 outside any scaled group. Only the UV
     /// and Size factors are read (texture placement); the distances are
@@ -80,6 +84,7 @@ impl Surface {
             use_refractive_index: m.more.use_refractive_index,
             thin_walled: m.openpbr.thin_walled,
             subsurface_uses_diffuse: m.openpbr.subsurface_uses_diffuse,
+            coat_darkening: m.openpbr.coat_darkening,
             scale: [1.; 6],
             node: None,
         }
@@ -1069,6 +1074,7 @@ impl ShaderTree {
                     state.use_refractive_index = m.more.use_refractive_index;
                     state.thin_walled = m.openpbr.thin_walled;
                     state.subsurface_uses_diffuse = m.openpbr.subsurface_uses_diffuse;
+                    state.coat_darkening = m.openpbr.coat_darkening;
                 }
                 NodeKind::Shader(s) => {
                     // Topmost applicable shader wins (§8 item 8), section
@@ -1172,6 +1178,7 @@ impl ShaderTree {
                     state.use_refractive_index = inner.use_refractive_index;
                     state.thin_walled = inner.thin_walled;
                     state.subsurface_uses_diffuse = inner.subsurface_uses_diffuse;
+                    state.coat_darkening = inner.coat_darkening;
                 }
             }
         }

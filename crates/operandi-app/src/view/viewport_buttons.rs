@@ -90,6 +90,10 @@ pub enum Corner {
     Rotate,
     Zoom,
     Maximize,
+    /// The Render popover (preview_ui.rs): engine, playback, quality,
+    /// exposure/LUT and the tetopath kernel without opening the Preview
+    /// window.
+    Render,
     Properties,
     /// The Transparency pop-up button (HT-1): a click toggles the active
     /// meshes between Normal and the last mode, hold or right-click opens
@@ -207,9 +211,11 @@ impl Corner {
             Corner::Pan => Some(input::NavigationKind::Pan),
             Corner::Rotate => Some(input::NavigationKind::Orbit),
             Corner::Zoom => Some(input::NavigationKind::Zoom),
-            Corner::Maximize | Corner::Properties | Corner::Transparency | Corner::Toggle(_) => {
-                None
-            }
+            Corner::Maximize
+            | Corner::Render
+            | Corner::Properties
+            | Corner::Transparency
+            | Corner::Toggle(_) => None,
         }
     }
 }
@@ -278,6 +284,11 @@ pub struct CornerState {
     pub rescale: BTreeMap<u32, f32>,
     /// The Viewport Properties popover (viewport_properties.rs).
     pub properties: viewport_properties::Popover,
+    /// The Render popover's target view, while open (preview_ui.rs). It
+    /// stays open until its button, Escape or a click outside.
+    pub render_popover: Option<u32>,
+    /// The Render popover's rows last frame, by key (tests).
+    pub render_rows: BTreeMap<String, Rect>,
     /// The Transparency button's list, while open (HT-1).
     pub transparency_list: Option<TransparencyList>,
     transparency_press: Option<TransparencyPress>,
@@ -305,6 +316,7 @@ impl Operandi {
         buttons.push(Corner::Zoom);
         // Always shown (Jason, 2026-11-06, answering VB-Q1).
         buttons.push(Corner::Maximize);
+        buttons.push(Corner::Render);
         buttons.push(Corner::Properties);
         buttons
     }
@@ -555,6 +567,7 @@ impl Operandi {
                 .get(&view)
                 .is_none_or(|&(in_group, maximized)| maximized || !in_group),
             Corner::Properties => self.corner.properties.view == Some(view),
+            Corner::Render => self.corner.render_popover.is_some(),
             _ => self
                 .corner
                 .drag
@@ -568,6 +581,13 @@ impl Operandi {
             Corner::Maximize if lit => (
                 Glyph::Restore,
                 format!("Restore viewport layout{}", self.maximize_shortcut_hint()),
+            ),
+            Corner::Render => (
+                Glyph::Render,
+                format!(
+                    "Render: engine, playback, exposure and kernel{}",
+                    self.shortcut("Preview")
+                ),
             ),
             Corner::Properties => (
                 Glyph::Gear,
@@ -589,6 +609,7 @@ impl Operandi {
         if response.clicked() {
             match button {
                 Corner::Maximize => self.request_toggle_maximized(view),
+                Corner::Render => self.toggle_render_popover(view),
                 Corner::Properties => self.toggle_view_properties(view, None),
                 // VB-Q2: a plain click on a drag button does nothing.
                 Corner::Pan

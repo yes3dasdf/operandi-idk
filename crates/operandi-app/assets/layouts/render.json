@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "name": "Render",
+  "order": 3,
+  "starred": true,
+  "open_command": "preview",
+  "mode_bar_bottom": true,
+  "frame": {
+    "type": "split",
+    "dir": "column",
+    "children": [
+      {
+        "fraction": 0.05,
+        "frame": {
+          "type": "dock_panel",
+          "pane": "tool_tabs",
+          "frame": {
+            "type": "panel",
+            "kind": "Tool Tabs",
+            "settings": {
+              "horizontal": true
+            }
+          }
+        }
+      },
+      {
+        "fraction": 0.95,
+        "frame": {
+          "type": "split",
+          "dir": "row",
+          "children": [
+            {
+              "fraction": 0.13,
+              "frame": {
+                "type": "dock_panel",
+                "pane": "toolbox",
+                "frame": {
+                  "type": "panel",
+                  "kind": "Toolbox"
+                }
+              }
+            },
+            {
+              "fraction": 0.6,
+              "frame": {
+                "type": "panel",
+                "kind": "3D View"
+              }
+            },
+            {
+              "fraction": 0.27,
+              "frame": {
+                "type": "split",
+                "dir": "column",
+                "children": [
+                  {
+                    "fraction": 0.62,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "items",
+                      "frame": {
+                        "type": "tabs",
+                        "tabs": [
+                          {
+                            "kind": "Shader Tree"
+                          },
+                          {
+                            "kind": "Node View"
+                          },
+                          {
+                            "kind": "Items"
+                          },
+                          {
+                            "kind": "Groups"
+                          }
+                        ],
+                        "active": 0
+                      }
+                    }
+                  },
+                  {
+                    "fraction": 0.38,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "properties",
+                      "frame": {
+                        "type": "tabs",
+                        "tabs": [
+                          {
+                            "kind": "Properties"
+                          }
+                        ],
+                        "active": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

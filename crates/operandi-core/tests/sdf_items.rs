@@ -1,0 +1,487 @@
+//! Mandelbulb SDF items (TET-SDF Phase A). Acceptance criteria:
+//!
+//! 1. Add Item > Mandelbulb makes one item with tetopath's `PlanSdf`
+//!    defaults, named "Mandelbulb" (" (2)" on a clash), alone selected;
+//!    one undo step, redo brings it back.
+//! 2. Its parameters are validated as a set: every row tetopath refuses is
+//!    refused here, and a refused edit leaves the item exactly as it was.
+//! 3. `power` and the item's uniform scale are keyable; changing the
+//!    playhead changes the posed values.
+//! 4. Rotation and non-uniform scale are reported as unrepresentable, not
+//!    silently rendered as a different shape.
+//! 5. Rename, hide, delete, save and reopen keep the item and its id.
+use operandi_core::item_list::AddItemKind;
+use operandi_core::sdf::{MANDELBULB_NAME, SdfEdit, SdfItem};
+use operandi_core::*;
+
+fn line(e: &mut Editor, text: &str) -> Result<Option<String>> {
+    command_line::run_line(e, text).expect("a headless command line")
+}
+
+fn ok(e: &mut Editor, text: &str) {
+    if let Err(err) = line(e, text) {
+        panic!("{text}: {err}");
+    }
+}
+
+fn add_bulb(e: &mut Editor) -> u64 {
+    e.dispatch(Command::AddItem(AddItemKind::Mandelbulb))
+        .unwrap();
+    e.scene.active().unwrap().id
+}
+
+#[test]
+fn add_item_makes_a_defaulted_mandelbulb_and_undo_redo_keep_it() {
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    let id = add_bulb(&mut e);
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let item = e.scene.item(id).unwrap();
+    assert_eq!(item.name, MANDELBULB_NAME);
+    assert_eq!(item.sdf, Some(SdfItem::default()));
+    assert!(item.is_sdf());
+    assert!(!item.is_mesh());
+    assert_eq!(e.scene.selection.item, Some(id));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.item(id).is_none());
+    e.dispatch(Command::Redo).unwrap();
+    assert!(e.scene.item(id).is_some_and(|i| i.is_sdf()));
+
+    // A second one gets the unique name.
+    let second = add_bulb(&mut e);
+    assert_eq!(e.scene.item(second).unwrap().name, "Mandelbulb (2)");
+}
+
+#[test]
+fn add_item_makes_a_defaulted_menger_sponge_and_saves_it() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::MengerSponge))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = {
+        let item = e.scene.item(id).unwrap();
+        assert_eq!(item.name, operandi_core::sdf::MENGER_NAME);
+        let sdf = item.sdf.as_ref().unwrap();
+        assert_eq!(sdf.program, operandi_core::sdf::SdfProgram::MengerSponge);
+        assert_eq!(sdf.iterations, 5);
+        assert!(item.is_sdf());
+        sdf.clone()
+    };
+
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.item(id).is_none());
+    e.dispatch(Command::Redo).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("operandi-menger-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sponge.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_sierpinski_and_saves_it() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Sierpinski))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = {
+        let item = e.scene.item(id).unwrap();
+        assert_eq!(item.name, operandi_core::sdf::SIERPINSKI_NAME);
+        assert_eq!(item.name, "Sierpinski");
+        let sdf = item.sdf.as_ref().unwrap();
+        assert_eq!(sdf.program, operandi_core::sdf::SdfProgram::Sierpinski);
+        assert_eq!(sdf.iterations, 12);
+        assert_eq!(sdf.bounds_min, [-2.0; 3]);
+        assert_eq!(sdf.bounds_max, [2.0; 3]);
+        assert!(item.is_sdf());
+        assert!(sdf.clone().apply(&SdfEdit::Power(4.0)).is_err());
+        sdf.clone()
+    };
+
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.item(id).is_none());
+    e.dispatch(Command::Redo).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("operandi-sierpinski-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tetra.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_each_new_escape_program_and_saves_it() {
+    use operandi_core::sdf::{
+        BICOMPLEX_NAME, BULB_JULIA_NAME, BURNING_SHIP_NAME, CELTIC_NAME, MANDELBAR_NAME, SdfProgram,
+    };
+
+    let mut e = Editor::default();
+    let cases = [
+        (
+            AddItemKind::BulbJulia,
+            SdfProgram::BulbJulia,
+            BULB_JULIA_NAME,
+            8.0,
+        ),
+        (
+            AddItemKind::BurningShip,
+            SdfProgram::BurningShip,
+            BURNING_SHIP_NAME,
+            2.0,
+        ),
+        (
+            AddItemKind::Mandelbar,
+            SdfProgram::Mandelbar,
+            MANDELBAR_NAME,
+            2.0,
+        ),
+        (AddItemKind::Celtic, SdfProgram::Celtic, CELTIC_NAME, 2.0),
+        (
+            AddItemKind::Bicomplex,
+            SdfProgram::Bicomplex,
+            BICOMPLEX_NAME,
+            2.0,
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (kind, program, name, _) in cases {
+        let undo = e.history.undo.len();
+        e.dispatch(Command::AddItem(kind)).unwrap();
+        assert_eq!(e.history.undo.len(), undo + 1);
+        let id = e.scene.active().unwrap().id;
+        ids.push(id);
+        let item = e.scene.item(id).unwrap();
+        assert_eq!(item.name, name);
+        let sdf = item.sdf.as_ref().unwrap();
+        assert_eq!(sdf.program, program);
+        assert_eq!(
+            sdf.iterations,
+            if program == SdfProgram::BulbJulia {
+                10
+            } else {
+                12
+            }
+        );
+        sdf.validate().unwrap();
+    }
+
+    for ((_, program, _, power), id) in cases.into_iter().zip(&ids) {
+        let mut sdf = e.scene.item(*id).unwrap().sdf.clone().unwrap();
+        if program == SdfProgram::Bicomplex {
+            assert_eq!(sdf.julia_c[3], 0.1);
+            assert!(sdf.apply(&SdfEdit::Power(4.0)).is_err());
+            assert!(sdf.apply(&SdfEdit::SliceW(0.3)).is_ok());
+        } else {
+            assert_eq!(sdf.power, power);
+        }
+        if matches!(
+            program,
+            SdfProgram::BurningShip | SdfProgram::Mandelbar | SdfProgram::Celtic
+        ) {
+            assert!(sdf.apply(&SdfEdit::JuliaC([0.0; 4])).is_err());
+        }
+    }
+
+    // One undo per add unwinds them in reverse, and redo restores them.
+    for id in ids.iter().rev() {
+        e.dispatch(Command::Undo).unwrap();
+        assert!(e.scene.item(*id).is_none());
+    }
+    for id in &ids {
+        e.dispatch(Command::Redo).unwrap();
+        assert!(e.scene.item(*id).is_some());
+    }
+
+    let dir = std::env::temp_dir().join(format!("operandi-escape-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("escape.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    for id in ids {
+        assert_eq!(back.item(id).unwrap().sdf, e.scene.item(id).unwrap().sdf);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_julia_and_mandelbox_and_saves_them() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Julia)).unwrap();
+    let julia = e.scene.active().unwrap().id;
+    let julia_sdf = e.scene.item(julia).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(julia).unwrap().name, "Julia");
+    assert_eq!(julia_sdf.program, operandi_core::sdf::SdfProgram::Julia);
+    assert_eq!(julia_sdf.power, 2.0);
+    assert_eq!(julia_sdf.julia_c, [-0.2, 0.6, 0.2, 0.2]);
+    assert!(julia_sdf.validate().is_ok());
+    assert!(julia_sdf.clone().apply(&SdfEdit::FoldScale(2.0)).is_err());
+
+    e.dispatch(Command::AddItem(AddItemKind::Mandelbox))
+        .unwrap();
+    let box_id = e.scene.active().unwrap().id;
+    let box_sdf = e.scene.item(box_id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(box_id).unwrap().name, "Mandelbox");
+    assert_eq!(box_sdf.program, operandi_core::sdf::SdfProgram::Mandelbox);
+    assert_eq!(box_sdf.fold_scale, -1.5);
+    assert_eq!(box_sdf.min_radius, 0.5);
+    assert_eq!(box_sdf.fixed_radius, 1.0);
+    assert!(box_sdf.validate().is_ok());
+    assert!(box_sdf.clone().apply(&SdfEdit::JuliaC([0.0; 4])).is_err());
+
+    let dir = std::env::temp_dir().join(format!("operandi-julia-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("fractals.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(julia).unwrap().sdf.as_ref(), Some(&julia_sdf));
+    assert_eq!(back.item(box_id).unwrap().sdf.as_ref(), Some(&box_sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.item(box_id).is_none());
+    e.dispatch(Command::Redo).unwrap();
+    assert!(e.scene.item(box_id).is_some());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_quaternion_and_saves_it() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Quaternion))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, "Quaternion");
+    assert_eq!(sdf.program, operandi_core::sdf::SdfProgram::Quaternion);
+    assert_eq!(sdf.power, 2.0);
+    assert!(sdf.validate().is_ok());
+    assert!(sdf.clone().apply(&SdfEdit::JuliaC([0.0; 4])).is_err());
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::SliceW(0.3),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.julia_c[3], 0.3);
+
+    let dir = std::env::temp_dir().join(format!("operandi-quat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("quaternion.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[3],
+        0.0
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn refused_parameters_leave_the_item_untouched_and_edits_undo() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    let before = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    for edit in [
+        SdfEdit::Power(0.0),
+        SdfEdit::Iterations(0),
+        SdfEdit::Iterations(65),
+        SdfEdit::Bailout(0.0),
+        SdfEdit::Epsilon(0.0),
+        SdfEdit::MaxSteps(0),
+        SdfEdit::MaxSteps(4097),
+        SdfEdit::MaxDistance(0.0),
+        SdfEdit::Scale(0.0),
+        SdfEdit::BoundsMin([2.0, -1.5, -1.5]),
+        SdfEdit::BoundsMax([-2.0, 1.5, 1.5]),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&before));
+    }
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Power(8.8),
+    })
+    .unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().power, 8.8);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().power, 8.0);
+}
+
+#[test]
+fn power_and_uniform_scale_are_keyable() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    ok(&mut e, &format!("operandi.key.set channels:{id}:power"));
+    ok(&mut e, &format!("operandi.key.set channels:{id}:scl.X"));
+    ok(&mut e, "operandi.time.set frame:48");
+    ok(&mut e, &format!("item.channel power 8.8 item:{id}"));
+    ok(&mut e, &format!("transform.channel scl.X 1.04 item:{id}"));
+    // The edits are the value now; key them at frame 48.
+    ok(&mut e, &format!("operandi.key.set channels:{id}:power"));
+    ok(&mut e, &format!("operandi.key.set channels:{id}:scl.X"));
+
+    ok(&mut e, "operandi.time.set frame:0");
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert!((sdf.power - 8.0).abs() < 1e-9);
+    assert!((e.scene.item(id).unwrap().transform.scale.x - 1.0).abs() < 1e-9);
+
+    ok(&mut e, "operandi.time.set frame:48");
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert!((sdf.power - 8.8).abs() < 1e-9);
+    assert!((e.scene.item(id).unwrap().transform.scale.x - 1.04).abs() < 1e-9);
+
+    // The curve is a smooth ramp, not two steps: frame 24 sits between.
+    ok(&mut e, "operandi.time.set frame:24");
+    let mid = e.scene.item(id).unwrap().sdf.as_ref().unwrap().power;
+    assert!(mid > 8.0 && mid < 8.8, "{mid}");
+}
+
+#[test]
+fn a_rotated_or_stretched_item_reports_why_it_cannot_place_the_field() {
+    let sdf = SdfItem::default();
+    let mut transform = scene::Transform::default();
+    assert_eq!(sdf.placement_problem(&transform), None);
+    transform.translation = glam::DVec3::new(3.0, 0.0, 0.0);
+    assert_eq!(sdf.placement_problem(&transform), None);
+    transform.rotation.y = 0.3;
+    assert!(
+        sdf.placement_problem(&transform)
+            .unwrap()
+            .contains("rotation")
+    );
+    transform.rotation = glam::DVec3::ZERO;
+    transform.scale = glam::DVec3::new(1.0, 2.0, 1.0);
+    assert!(
+        sdf.placement_problem(&transform)
+            .unwrap()
+            .contains("non-uniform")
+    );
+    transform.scale = glam::DVec3::splat(-1.0);
+    assert!(
+        sdf.placement_problem(&transform)
+            .unwrap()
+            .contains("zero or negative")
+    );
+    transform.scale = glam::DVec3::splat(2.5);
+    assert_eq!(sdf.uniform_scale(&transform).unwrap(), 2.5);
+}
+
+#[test]
+fn rename_hide_delete_save_and_reopen_keep_the_mandelbulb() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    e.scene.select_item(Some(id));
+    ok(&mut e, "item.name Bulb");
+    e.dispatch(Command::Visibility(id)).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, "Bulb");
+    assert!(!e.scene.item(id).unwrap().visible);
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bulb.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    let item = back.item(id).unwrap();
+    assert_eq!(item.name, "Bulb");
+    assert!(!item.visible);
+    assert_eq!(item.sdf.as_ref(), Some(&SdfItem::default()));
+
+    // A hidden item can still be deleted and brought back.
+    e.scene.select_item(Some(id));
+    e.dispatch(Command::DeleteItem).unwrap();
+    assert!(e.scene.item(id).is_none());
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.item(id).is_some_and(|i| i.is_sdf()));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_material_tag_edits_undoes_and_survives_save_and_reopen() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    // Defaults to the scene's Default material (the empty tag).
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().material, "");
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Material("  Wax  ".into()),
+    })
+    .unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().material,
+        "Wax"
+    );
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().material, "");
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().material,
+        "Wax"
+    );
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-material-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wax.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref().unwrap().material, "Wax");
+
+    // A second fractal can share the same tag, set through the channel.
+    let second = add_bulb(&mut e);
+    ok(&mut e, &format!("item.channel material Wax item:{second}"));
+    assert_eq!(
+        e.scene.item(second).unwrap().sdf.as_ref().unwrap().material,
+        "Wax"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_keyed_power_curve_breathes_and_its_loop_seam_closes() {
+    use operandi_core::evaluate::Purpose;
+
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    // Frame 0 keeps the default 8; key the top and the return.
+    ok(&mut e, &format!("operandi.key.set channels:{id}:power"));
+    for (frame, power) in [(48, 8.8), (96, 8.0)] {
+        ok(&mut e, &format!("operandi.time.set frame:{frame}"));
+        ok(&mut e, &format!("item.channel power {power} item:{id}"));
+        ok(&mut e, &format!("operandi.key.set channels:{id}:power"));
+    }
+    ok(&mut e, "operandi.time.range start:0 end:96");
+    ok(&mut e, &format!("operandi.curve.cycle channels:{id}:power"));
+
+    // The value a renderer reads (`scene_sdfs` takes the posed item): three
+    // different frames give three different values, and the loop's frame 96
+    // is its frame 0.
+    let mut powers = Vec::new();
+    for frame in [0, 24, 48, 96] {
+        ok(&mut e, &format!("operandi.time.set frame:{frame}"));
+        let scene = e.evaluated(Purpose::Final);
+        powers.push(scene.item(id).unwrap().sdf.as_ref().unwrap().power);
+    }
+    assert!((powers[0] - 8.0).abs() < 1e-9, "{powers:?}");
+    assert!((powers[2] - 8.8).abs() < 1e-9, "{powers:?}");
+    assert!(powers[1] > 8.0 && powers[1] < 8.8, "{powers:?}");
+    assert!(
+        (powers[0] - powers[3]).abs() < 1e-9,
+        "cycle seam: {powers:?}"
+    );
+}

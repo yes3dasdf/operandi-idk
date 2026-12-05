@@ -116,6 +116,9 @@ pub struct Principled {
     pub see_through: Option<SeeThrough>,
     /// Rounded Edge Width in metres (Cycles' Bevel normal), `None` for 0.
     pub rounded_edge: Option<f64>,
+    /// The topmost Material's Coat Darkening (OpenPBR, linear 0..1). Not an
+    /// input Cycles can drive; tetopath's `coatDarkening` channel reads it.
+    pub coat_darkening: f64,
     /// Absorption Distance on a see-through Glass: Beer's-law absorption
     /// as Cycles' Volume Absorption (colour, density per metre).
     pub absorption: Option<([f64; 3], f64)>,
@@ -200,6 +203,7 @@ impl Principled {
             },
             see_through: self.see_through.clone(),
             rounded_edge: self.rounded_edge,
+            coat_darkening: self.coat_darkening,
             absorption: self.absorption,
             scatter: self.scatter,
             thin_walled: self.thin_walled,
@@ -429,6 +433,7 @@ impl Surface {
                 .map_or(1., |v| v[0].clamp(0., 1.)),
             see_through,
             rounded_edge,
+            coat_darkening: self.coat_darkening,
             absorption,
             scatter,
             thin_walled,

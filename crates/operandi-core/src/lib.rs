@@ -130,11 +130,11 @@ pub use scene_items::{
     item_delete, item_extras, item_groups, item_list, item_merge, item_put, item_query,
     item_reference, item_shear, item_target, item_transform_ops, kept_records, kit_item, last_mesh,
     polygon_groups, profile, profile_preset, project, project_paths, scene, scene_index,
-    scene_time, splat_bake_sequence, splat_item, static_mesh, statistics, statistics_edit,
+    scene_time, sdf, splat_bake_sequence, splat_item, static_mesh, statistics, statistics_edit,
     usd_origin, volume, volume_bricks, volume_sequence,
 };
 #[allow(unused_imports)]
-pub(crate) use scene_items::{identity_editor, splat_channels, volume_channels};
+pub(crate) use scene_items::{identity_editor, sdf_channels, splat_channels, volume_channels};
 mod typeop;
 pub use curve_edit::{AddGeometry, CurveEdit};
 pub use text::{TextJustification, TextLocation, TextOutput, TextParameters, TextSplit};
@@ -224,7 +224,7 @@ pub use materials::shader_osl;
 #[allow(unused_imports)]
 pub use materials::{
     blender_principled, colour_math, cycles_noise, cycles_voronoi, dispersion, editor_color,
-    gradient, material, material_values, process_occlusion, shader_eval, shader_func,
+    gradient, material, material_values, osl, process_occlusion, shader_eval, shader_func,
     shader_instances, shader_layer_menu, shader_library, shader_tree, shader_wgsl, shading,
     texture_locator,
 };

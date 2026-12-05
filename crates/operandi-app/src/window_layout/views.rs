@@ -1294,6 +1294,8 @@ impl Operandi {
                 } else {
                     self.view_ui(ui);
                     self.view_properties_popover(ui, view);
+                    self.render_popover(ui, view);
+                    self.render_popover(ui, view);
                 }
             });
             self.view_passive = false;

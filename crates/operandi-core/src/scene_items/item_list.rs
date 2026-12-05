@@ -38,16 +38,49 @@ pub enum AddItemKind {
     /// An empty Instancer (Replicator, replicator.rs): Point Source and
     /// Prototype are picked in its Properties tab (issue #134).
     Replicator,
+    /// A procedural Mandelbulb SDF surface (sdf.rs, TET-SDF). It has no
+    /// mesh; tetopath raymarches it.
+    Mandelbulb,
+    /// A procedural Menger sponge SDF surface (sdf.rs, TET-SDF program 1).
+    MengerSponge,
+    /// A procedural quaternion Julia SDF surface (sdf.rs, program 2).
+    Julia,
+    /// A procedural Mandelbox SDF surface (sdf.rs, program 3).
+    Mandelbox,
+    /// A procedural quaternion Mandelbrot SDF surface (sdf.rs, program 4).
+    Quaternion,
+    /// A procedural Sierpinski tetrahedron SDF surface (sdf.rs, program 5).
+    Sierpinski,
+    /// A procedural bicomplex Mandelbrot SDF surface (sdf.rs, program 10).
+    Bicomplex,
+    /// A procedural triplex Mandelbulb Julia SDF surface (sdf.rs, program 6).
+    BulbJulia,
+    /// A procedural triplex Burning Ship SDF surface (sdf.rs, program 7).
+    BurningShip,
+    /// A procedural triplex Celtic SDF surface (sdf.rs, program 9).
+    Celtic,
+    /// A procedural triplex Mandelbar (Tricorn) SDF surface (sdf.rs,
+    /// program 8).
+    Mandelbar,
 }
 
 impl AddItemKind {
     /// Every kind, for scripts and tests.
-    pub const ALL: [AddItemKind; 19] = [
+    pub const ALL: [AddItemKind; 30] = [
         AddItemKind::Backdrop,
+        AddItemKind::Bicomplex,
+        AddItemKind::BulbJulia,
+        AddItemKind::BurningShip,
         AddItemKind::Camera,
+        AddItemKind::Celtic,
         AddItemKind::Environment,
         AddItemKind::GroupLocator,
+        AddItemKind::Julia,
         AddItemKind::Locator,
+        AddItemKind::Mandelbar,
+        AddItemKind::Mandelbox,
+        AddItemKind::Mandelbulb,
+        AddItemKind::MengerSponge,
         AddItemKind::Mesh,
         AddItemKind::Light(LightKind::Area),
         AddItemKind::Light(LightKind::Cylinder),
@@ -58,6 +91,8 @@ impl AddItemKind {
         AddItemKind::Light(LightKind::Point),
         AddItemKind::Light(LightKind::Portal),
         AddItemKind::Light(LightKind::Spot),
+        AddItemKind::Quaternion,
+        AddItemKind::Sierpinski,
         AddItemKind::Splats,
         AddItemKind::Volume,
         AddItemKind::Muscle,
@@ -77,6 +112,17 @@ impl AddItemKind {
             AddItemKind::Splats => crate::splat_item::SPLATS_NAME,
             AddItemKind::Muscle => "Muscle",
             AddItemKind::Replicator => crate::replicator::INSTANCER_NAME,
+            AddItemKind::Mandelbulb => crate::sdf::MANDELBULB_NAME,
+            AddItemKind::MengerSponge => crate::sdf::MENGER_NAME,
+            AddItemKind::Julia => crate::sdf::JULIA_NAME,
+            AddItemKind::Mandelbox => crate::sdf::MANDELBOX_NAME,
+            AddItemKind::Quaternion => crate::sdf::QUATERNION_NAME,
+            AddItemKind::Sierpinski => crate::sdf::SIERPINSKI_NAME,
+            AddItemKind::Bicomplex => crate::sdf::BICOMPLEX_NAME,
+            AddItemKind::BulbJulia => crate::sdf::BULB_JULIA_NAME,
+            AddItemKind::BurningShip => crate::sdf::BURNING_SHIP_NAME,
+            AddItemKind::Celtic => crate::sdf::CELTIC_NAME,
+            AddItemKind::Mandelbar => crate::sdf::MANDELBAR_NAME,
         }
     }
     /// Script key (provisional, IL-CMD), e.g. "mesh", "light.spot".
@@ -106,6 +152,17 @@ impl AddItemKind {
             AddItemKind::Muscle => "muscle",
             // The saved and scripted name stays "replicator" (brand renames).
             AddItemKind::Replicator => "replicator",
+            AddItemKind::Mandelbulb => "sdf.mandelbulb",
+            AddItemKind::MengerSponge => "sdf.menger",
+            AddItemKind::Julia => "sdf.julia",
+            AddItemKind::Mandelbox => "sdf.mandelbox",
+            AddItemKind::Quaternion => "sdf.quaternion",
+            AddItemKind::Sierpinski => "sdf.sierpinski",
+            AddItemKind::Bicomplex => "sdf.bicomplex",
+            AddItemKind::BulbJulia => "sdf.bulbJulia",
+            AddItemKind::BurningShip => "sdf.burningShip",
+            AddItemKind::Celtic => "sdf.celtic",
+            AddItemKind::Mandelbar => "sdf.mandelbar",
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {
@@ -135,17 +192,20 @@ pub enum ItemType {
     /// Group Locators (GL-05).
     Locator,
     Mesh,
+    /// Procedural SDF surfaces (sdf.rs).
+    Sdf,
 }
 
 impl ItemType {
     /// Popover order (alphabetical, as in IL-05/IL-06), which is also the
     /// Sort by Type order.
-    pub const ALL: [ItemType; 5] = [
+    pub const ALL: [ItemType; 6] = [
         ItemType::Backdrop,
         ItemType::Camera,
         ItemType::Light,
         ItemType::Locator,
         ItemType::Mesh,
+        ItemType::Sdf,
     ];
     /// The checkbox label.
     pub fn label(self) -> &'static str {
@@ -155,6 +215,7 @@ impl ItemType {
             ItemType::Light => "Lights",
             ItemType::Locator => "Locators",
             ItemType::Mesh => "Meshes",
+            ItemType::Sdf => "SDF",
         }
     }
     pub fn of(item: &Item) -> Self {
@@ -166,6 +227,8 @@ impl ItemType {
             ItemType::Light
         } else if item.locator.is_some() {
             ItemType::Locator
+        } else if item.sdf.is_some() {
+            ItemType::Sdf
         } else {
             ItemType::Mesh
         }
@@ -182,6 +245,9 @@ pub struct TypeTicks {
     /// GL-05; older saved filters lack it and get the default (ticked).
     pub locators: bool,
     pub meshes: bool,
+    /// Procedural SDF surfaces (sdf.rs); older saved filters get the
+    /// default (ticked).
+    pub sdfs: bool,
 }
 
 impl Default for TypeTicks {
@@ -198,6 +264,7 @@ impl TypeTicks {
             lights: true,
             locators: true,
             meshes: true,
+            sdfs: true,
         }
     }
     pub fn none() -> Self {
@@ -207,6 +274,7 @@ impl TypeTicks {
             lights: false,
             locators: false,
             meshes: false,
+            sdfs: false,
         }
     }
     pub fn invert(self) -> Self {
@@ -216,6 +284,7 @@ impl TypeTicks {
             lights: !self.lights,
             locators: !self.locators,
             meshes: !self.meshes,
+            sdfs: !self.sdfs,
         }
     }
     pub fn get(&self, t: ItemType) -> bool {
@@ -231,6 +300,7 @@ impl TypeTicks {
             ItemType::Light => &self.lights,
             ItemType::Locator => &self.locators,
             ItemType::Mesh => &self.meshes,
+            ItemType::Sdf => &self.sdfs,
         }
     }
     fn slot_mut(&mut self, t: ItemType) -> &mut bool {
@@ -240,6 +310,7 @@ impl TypeTicks {
             ItemType::Light => &mut self.lights,
             ItemType::Locator => &mut self.locators,
             ItemType::Mesh => &mut self.meshes,
+            ItemType::Sdf => &mut self.sdfs,
         }
     }
 }

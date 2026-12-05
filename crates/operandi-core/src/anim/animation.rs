@@ -583,6 +583,7 @@ fn posable(c: &crate::Command) -> bool {
         Command::ItemTransform { .. }
             | Command::EditLight { .. }
             | Command::EditCamera { .. }
+            | Command::EditSdf { .. }
             | Command::EditItemCommon { .. }
     ) || crate::layer_channels::posable(c)
         || muscle_values(c)
@@ -605,6 +606,7 @@ pub fn channel_of_command(scene: &Scene, command: &crate::Command) -> Option<(u6
         Command::EditLight { item, .. } | Command::EditCamera { item, .. } => {
             (*item, vec![Target::Item(*item)])
         }
+        Command::EditSdf { item, .. } => (*item, vec![Target::Item(*item)]),
         Command::EditItemCommon { items, .. } => {
             let item = *items.first()?;
             (item, vec![Target::Item(item)])
@@ -653,6 +655,7 @@ pub fn channel_of_command(scene: &Scene, command: &crate::Command) -> Option<(u6
     let shape = |c: &Command| match c {
         Command::EditLight { edit, .. } => Some(format!("light/{}", path(&format!("{edit:?}")))),
         Command::EditCamera { edit, .. } => Some(format!("camera/{}", path(&format!("{edit:?}")))),
+        Command::EditSdf { edit, .. } => Some(format!("sdf/{}", path(&format!("{edit:?}")))),
         Command::EditItemCommon { edit, .. } => {
             Some(format!("item/{}", path(&format!("{edit:?}"))))
         }
@@ -871,6 +874,11 @@ fn apply_quietly(scene: &mut Scene, command: crate::Command) -> Result<()> {
             .and_then(|i| i.camera.as_mut())
             .ok_or("Not a camera")?
             .apply(edit),
+        Command::EditSdf { item, edit } => scene
+            .item_mut(item)
+            .and_then(|i| i.sdf.as_mut())
+            .ok_or("Not an SDF item")?
+            .apply(&edit),
         Command::EditItemCommon { items, edit } => scene.apply_item_common(&items, &edit),
         Command::MeshOpSet { op, values } => crate::muscle::pose_values(scene, op, &values),
         other => crate::layer_channels::apply_quietly(scene, other),

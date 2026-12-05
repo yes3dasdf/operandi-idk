@@ -317,6 +317,7 @@ fn sphere_item(mesh: Mesh) -> Item {
         light: None,
         texture: None,
         locator: None,
+        sdf: None,
         environment: None,
         common: Default::default(),
         elements: Default::default(),

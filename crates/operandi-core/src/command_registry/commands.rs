@@ -52,6 +52,17 @@ const ITEM_TYPES: ArgType = ArgType::Choice(&[
     "light.point",
     "light.portal",
     "light.spot",
+    "sdf.bicomplex",
+    "sdf.bulbJulia",
+    "sdf.burningShip",
+    "sdf.celtic",
+    "sdf.julia",
+    "sdf.mandelbar",
+    "sdf.mandelbox",
+    "sdf.mandelbulb",
+    "sdf.menger",
+    "sdf.quaternion",
+    "sdf.sierpinski",
     "replicator",
 ]);
 const CLEANUP_ARGS: &[Arg] = &[

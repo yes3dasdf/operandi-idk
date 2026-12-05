@@ -100,6 +100,7 @@ impl Scene {
             light: None,
             texture: None,
             locator: Some(kind),
+            sdf: None,
             environment: None,
             common: Default::default(),
             elements: Default::default(),

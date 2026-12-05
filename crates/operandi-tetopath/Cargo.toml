@@ -1,0 +1,23 @@
+[package]
+name = "operandi-tetopath"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Live preview through the tetopath path tracer (spike)"
+links = "operandi_tetopath"
+build = "build.rs"
+
+[dependencies]
+# Types only (View, Dof, Panorama, RenderMesh, Settings). The `cycles`
+# feature stays off here: the render data is pure Rust and needs no Cycles
+# library.
+operandi-cycles = { path = "../operandi-cycles" }
+# Shader inputs and environment ray kinds for the packet translation.
+operandi-core = { path = "../operandi-core" }
+glam.workspace = true
+serde_json.workspace = true
+
+[features]
+# Link liboperandi_tetopath (built by scripts/build-tetopath.sh). Without it
+# the crate still builds and sessions report that tetopath isn't included.
+tetopath = []

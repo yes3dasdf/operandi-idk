@@ -420,6 +420,12 @@ pub enum Command {
         item: u64,
         edit: crate::camera_light::CameraEdit,
     },
+    /// One SDF row (sdf.rs), validated as a whole so a bad value
+    /// leaves the item exactly as it was.
+    EditSdf {
+        item: u64,
+        edit: crate::sdf::SdfEdit,
+    },
     /// CP-E03 Autofocus: camera `item`'s Focus Distance to the surface
     /// under the centre of its view. One undo step.
     CameraAutofocus(u64),

@@ -1,0 +1,179 @@
+#!/bin/sh
+# Builds liboperandi_tetopath (tetopath core + supervisor + Operandi's C
+# bridge) into development/tetopath/install/lib, ready for
+# `--features tetopath` on crates/operandi-tetopath.
+#
+#   scripts/build-tetopath.sh
+#
+# The tetopath source is the maintainer's tetopath checkout at
+# /Volumes/build/devel/projects/tetopath, which is its own Git repository
+# (GPL-3.0-only) with the GitLab remote. development/tetopath/src is a
+# symlink to it, so the docs' relative links and this default keep working;
+# edit tetopath only in that checkout. OPERANDI_TETOPATH_SRC overrides the
+# path. The bridge lives in crates/operandi-tetopath/native/; tetopath's
+# source is not modified (the snapshot patch is applied to a build copy).
+# Metal kernels compile at build time (tetopath's contract), and the
+# metallib + shader manifest install under share/tetopath, where the
+# Rust side finds them through TETOPATH_METALLIB / TETOPATH_SHADER_MANIFEST.
+set -eu
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+SRC="${OPERANDI_TETOPATH_SRC:-$ROOT/development/tetopath/src}"
+INSTALL="$ROOT/development/tetopath/install"
+if [ ! -f "$SRC/build.sh" ]; then
+    echo "error: tetopath source not found at $SRC" >&2
+    echo "       clone it there (pinned), or set OPERANDI_TETOPATH_SRC." >&2
+    exit 1
+fi
+mkdir -p "$INSTALL/lib" "$INSTALL/share/tetopath"
+cd "$SRC"
+mkdir -p build/obj
+CXXFLAGS="-std=c++17 -O2 -Wno-unused-result"
+# Keep this source list in step with tetopath's own build.sh (2026-12-02
+# refresh): device_config, gltf_material and the OSL table/conformance units
+# are new since the 07246b3 pin.
+CORE="src/core/json.cpp src/core/scene.cpp src/core/demo.cpp src/core/denoise.cpp src/core/denoise_film.cpp src/core/atrous.cpp src/core/aov.cpp src/core/exr.cpp src/core/render.cpp src/core/nrc.cpp src/core/layer.cpp src/core/material.cpp src/core/post.cpp src/core/mesh.cpp src/core/subdiv.cpp src/core/subdiv_native.cpp src/core/gltf.cpp src/core/gltf_material.cpp src/core/obj.cpp src/core/lxo.cpp src/core/meshio.cpp src/core/image.cpp src/core/volume.cpp src/core/outstage.cpp src/core/live.cpp src/core/film_layout.cpp src/core/settings.cpp src/core/camera.cpp src/core/device_config.cpp src/core/actionbar.cpp src/core/viewport.cpp src/core/modeling.cpp src/core/multires.cpp src/core/nodegraph.cpp src/core/node_catalog.cpp src/core/library.cpp src/core/lighting.cpp src/core/materialx.cpp src/core/shader_program.cpp src/core/shader_msl_emitter.cpp src/core/selection.cpp src/core/shader_report.cpp src/core/gl_viewport.cpp src/core/model_tools.cpp src/osl/oso_reader.cpp src/osl/ir.cpp src/osl/msl_emitter.cpp src/osl/osl_print.cpp src/osl/osl_program.cpp src/osl/osl_source_graph.cpp src/osl/osl_stdlib_table.cpp src/osl/osl_conformance.cpp src/osl/frontend/source.cpp src/osl/frontend/lexer.cpp src/osl/frontend/preprocessor.cpp src/osl/frontend/parser.cpp src/osl/frontend/ast_dump.cpp src/osl/frontend/spectral_intrinsics.cpp src/osl/frontend/types.cpp src/osl/frontend/lower.cpp src/osl/frontend/frontend.cpp"
+# Operandi's snapshot-consumption patch is applied to a build copy, so the
+# tetopath checkout stays pristine (docs/additions/tetopath-live-renderer.md
+# §5.4).
+mkdir -p build/operandi
+python3 "$ROOT/crates/operandi-tetopath/native/consume_snapshot.py" \
+  "$SRC/src/core/supervisor.cpp" build/operandi/supervisor.cpp
+SUPERVISOR="build/operandi/supervisor.cpp src/core/live_server.cpp"
+METAL_FRAMEWORKS="-framework Metal -framework MetalFX -framework Foundation"
+
+# ── optional OIDN denoiser (tetopath's docs/design/37) ──────────────────────
+# Present under third_party/oidn means TETOPATH_HAVE_OIDN; without it post.cpp
+# keeps the bilateral fallback and nothing links a third-party dylib.
+oidn_ok() {
+  [ -f "$1/include/OpenImageDenoise/oidn.h" ] && \
+  [ -f "$1/lib/libOpenImageDenoise.dylib" ]
+}
+OIDN_PREFIX="${TETO_OIDN_ROOT:-$SRC/third_party/oidn}"
+for candidate in "$SRC"/third_party/oidn-*; do
+  if [ -z "${TETO_OIDN_ROOT:-}" ] && ! oidn_ok "$OIDN_PREFIX" && oidn_ok "$candidate"; then
+    OIDN_PREFIX="$candidate"
+  fi
+done
+OIDN_LIBS=""
+if [ "${TETOPATH_OIDN:-auto}" != "0" ] && oidn_ok "$OIDN_PREFIX"; then
+  CXXFLAGS="$CXXFLAGS -DTETOPATH_HAVE_OIDN=1 -I$OIDN_PREFIX/include"
+  OIDN_LIBS="-L$OIDN_PREFIX/lib -lOpenImageDenoise -Wl,-rpath,$OIDN_PREFIX/lib"
+  echo "OIDN: $OIDN_PREFIX"
+else
+  echo "OIDN: not found (bilateral fallback only)"
+fi
+
+# ── subdivision backend ──────────────────────────────────────────────────────
+# OpenSubdiv is the runtime Catmull-Clark evaluator; TETOPATH_SUBDIV=native
+# builds tetopath's in-tree evaluator instead (parity-only opt-out).
+SUBDIV="${TETOPATH_SUBDIV:-opensubdiv}"
+OSD_LIBS=""
+if [ "$SUBDIV" = "native" ]; then
+  CXXFLAGS="$CXXFLAGS -DTETOPATH_SUBDIV_NATIVE=1"
+else
+  OSD_PREFIX="${TETOPATH_OPENSUBDIV_PREFIX:-}"
+  if [ -z "$OSD_PREFIX" ] && [ -d /opt/homebrew/opt/opensubdiv ]; then
+    OSD_PREFIX=/opt/homebrew/opt/opensubdiv
+  fi
+  if [ -z "$OSD_PREFIX" ] || \
+     [ ! -f "$OSD_PREFIX/include/opensubdiv/far/topologyRefiner.h" ] || \
+     [ ! -f "$OSD_PREFIX/lib/libosdCPU.a" ]; then
+    echo "error: OpenSubdiv not found (the Catmull-Clark backend)." >&2
+    echo "       run: brew install opensubdiv" >&2
+    echo "       or:  TETOPATH_SUBDIV=native scripts/build-tetopath.sh" >&2
+    exit 1
+  fi
+  CXXFLAGS="$CXXFLAGS -I$OSD_PREFIX/include"
+  OSD_LIBS="$OSD_PREFIX/lib/libosdCPU.a"
+fi
+
+# ── MaterialX (the .mtlx importer; tetopath builds it as static libraries) ──
+MX_SOURCE="$SRC/third_party/MaterialX"
+MX_BUILD="$SRC/build/materialx"
+MX_INCLUDES="-I$MX_SOURCE/source -I$MX_BUILD/source"
+MX_LIBS="$MX_BUILD/lib/libMaterialXFormat.a $MX_BUILD/lib/libMaterialXCore.a"
+if [ ! -f "$MX_SOURCE/CMakeLists.txt" ]; then
+  sh "$SRC/scripts/fetch_materialx.sh"
+fi
+if [ ! -f "$MX_BUILD/lib/libMaterialXCore.a" ] || \
+   [ ! -f "$MX_BUILD/lib/libMaterialXFormat.a" ] || \
+   [ ! -f "$MX_BUILD/source/MaterialXCore/Generated.h" ]; then
+  if ! command -v cmake >/dev/null 2>&1; then
+    echo "error: cmake is required to build MaterialX." >&2
+    echo "       run: brew install cmake" >&2
+    exit 1
+  fi
+  echo "building MaterialX (static Core + Format)…"
+  cmake -S "$MX_SOURCE" -B "$MX_BUILD" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DMATERIALX_BUILD_SHARED_LIBS=OFF \
+    -DMATERIALX_BUILD_TESTS=OFF \
+    -DMATERIALX_BUILD_DOCS=OFF \
+    -DMATERIALX_BUILD_PYTHON=OFF \
+    -DMATERIALX_BUILD_VIEWER=OFF \
+    -DMATERIALX_BUILD_GRAPH_EDITOR=OFF \
+    -DMATERIALX_BUILD_RENDER=OFF \
+    -DMATERIALX_BUILD_GEN_GLSL=OFF \
+    -DMATERIALX_BUILD_GEN_OSL=OFF \
+    -DMATERIALX_BUILD_GEN_MDL=OFF \
+    -DMATERIALX_BUILD_GEN_MSL=OFF \
+    -DMATERIALX_BUILD_GEN_SLANG=OFF \
+    -DMATERIALX_BUILD_OSOS=OFF \
+    -DMATERIALX_BUILD_DATA_LIBRARY=OFF \
+    -DMATERIALX_BUILD_OCIO=OFF \
+    -DMATERIALX_BUILD_OIIO=OFF >/dev/null
+  cmake --build "$MX_BUILD" --target MaterialXCore MaterialXFormat \
+    -j"$(sysctl -n hw.ncpu)" >/dev/null
+fi
+CXXFLAGS="$CXXFLAGS $MX_INCLUDES"
+
+# ── Metal toolchain and kernels ──────────────────────────────────────────────
+if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+  echo "error: Metal toolchain missing." >&2
+  echo "       run: xcodebuild -downloadComponent MetalToolchain" >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "error: python3 is required to generate the shader manifest." >&2
+  exit 1
+fi
+# One library, several entry points (tetopath compiles kernels at build time
+# so shader errors fail the build).
+xcrun -sdk macosx metal -c src/gpu/kernels.metal -o build/obj/tetopath_kernels.air
+xcrun -sdk macosx metallib \
+  build/obj/tetopath_kernels.air \
+  -o "$INSTALL/share/tetopath/tetopath.metallib"
+python3 tools/gen_metal_manifest.py \
+  --entries src/gpu/entries.json \
+  --metallib "$INSTALL/share/tetopath/tetopath.metallib" \
+  --contract include/tetopath/shader_contract.h \
+  --out build/shader_manifest.json
+python3 tools/gen_metal_manifest.py \
+  --entries src/gpu/entries.json \
+  --metallib "$INSTALL/share/tetopath/tetopath.metallib" \
+  --contract include/tetopath/shader_contract.h \
+  --out build/shader_manifest.json --check
+python3 tools/check_metallib_objdump.py \
+  --metallib "$INSTALL/share/tetopath/tetopath.metallib" \
+  --manifest build/shader_manifest.json \
+  --entries src/gpu/entries.json
+cp build/shader_manifest.json "$INSTALL/share/tetopath/shader_manifest.json"
+
+# ObjC++ seam compiled separately with ARC; the C++ core stays portable.
+xcrun clang++ $CXXFLAGS -fobjc-arc -Iinclude -c src/gpu/device.mm \
+  -o build/obj/device.o
+
+# ── the dylib: tetopath core + supervisor + Operandi's ot_* bridge ──────────
+BRIDGE="$ROOT/crates/operandi-tetopath/native/ot_ffi.cpp"
+# $OSD_LIBS, $MX_LIBS and $OIDN_LIBS are link-only: never in CXXFLAGS.
+xcrun clang++ $CXXFLAGS -Iinclude -Isrc \
+  $CORE $SUPERVISOR "$BRIDGE" build/obj/device.o \
+  -dynamiclib -install_name @rpath/liboperandi_tetopath.dylib \
+  $METAL_FRAMEWORKS $OSD_LIBS $MX_LIBS $OIDN_LIBS \
+  -o "$INSTALL/lib/liboperandi_tetopath.dylib"
+
+echo "installed:"
+echo "  $INSTALL/lib/liboperandi_tetopath.dylib"
+echo "  $INSTALL/share/tetopath/tetopath.metallib"
+echo "  $INSTALL/share/tetopath/shader_manifest.json"

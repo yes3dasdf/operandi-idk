@@ -2,13 +2,14 @@
 //! shared command route, in the shared form dialog (UIC-80..99).
 //!
 //! Rows, top to bottom: Name (editable, with a list of the scene's
-//! materials), Type, Color, Diffuse, Specular, then the Smoothing, Make
-//! Default and Add to Library checkboxes. OK and Cancel sit on the right.
-//! OK assigns the tag and stores the settings in one undo step. Every row
-//! shows the named material's current settings (its Shader Tree Material
-//! when it has one), so none is remembered
+//! materials), Type, Color, Diffuse, Specular, OSL Role and OSL Source, then
+//! the Smoothing, Make Default and Add to Library checkboxes. OK and Cancel
+//! sit on the right. OK assigns the tag and stores the settings in one undo
+//! step. Every row shows the named material's current settings (its Shader
+//! Tree Material when it has one), so none is remembered
 //! between openings (the material is the memory).
 use crate::*;
+use operandi_core::osl::{OslRole, OslShader};
 use operandi_core::{Material, MaterialKind};
 pub(crate) struct SetMaterialDialog {
     target: MaterialTarget,
@@ -20,6 +21,9 @@ pub(crate) struct SetMaterialDialog {
     /// existing material assigns the tag only, so the Shader Tree's own
     /// edits to that Material are kept (GitHub #12).
     shown: Material,
+    /// The OSL parameters of the loaded program. The rows edit its source
+    /// and role; parameters keep their values so an edit does not drop them.
+    osl_parameters: std::collections::BTreeMap<String, operandi_core::osl::OslParameter>,
 }
 impl SetMaterialDialog {
     /// The Name field's text.
@@ -29,6 +33,8 @@ impl SetMaterialDialog {
     /// The settings the rows show.
     pub(crate) fn material(&self) -> Material {
         let v = &self.form.values;
+        let source = v.text("osl_source").to_owned();
+        let role = OslRole::ALL[v.choice("osl_role").min(OslRole::ALL.len() - 1)];
         Material {
             kind: MaterialKind::ALL[v.choice("type").min(MaterialKind::ALL.len() - 1)],
             color: v.colour("color"),
@@ -37,11 +43,25 @@ impl SetMaterialDialog {
             smoothing: v.bool("smoothing"),
             make_default: v.bool("make_default"),
             add_to_library: v.bool("add_to_library"),
+            // Empty source clears the tag's program; otherwise keep the
+            // loaded parameter values and let tetopath reflect the code.
+            osl: (!source.trim().is_empty()).then(|| OslShader {
+                source,
+                role,
+                parameters: self.osl_parameters.clone(),
+            }),
         }
     }
     /// Shows `material`'s settings in the rows.
     pub(crate) fn show_material(&mut self, material: &Material) {
         use form::Value;
+        let role = material.osl.as_ref().map_or(OslRole::Surface, |o| o.role);
+        let source = material.osl.as_ref().map_or("", |o| o.source.as_str());
+        self.osl_parameters = material
+            .osl
+            .as_ref()
+            .map(|o| o.parameters.clone())
+            .unwrap_or_default();
         let v = &mut self.form.values;
         let kind = MaterialKind::ALL
             .iter()
@@ -54,11 +74,28 @@ impl SetMaterialDialog {
         v.set("smoothing", Value::Bool(material.smoothing));
         v.set("make_default", Value::Bool(material.make_default));
         v.set("add_to_library", Value::Bool(material.add_to_library));
+        v.set("osl_role", Value::Choice(role_index(role)));
+        v.set("osl_source", Value::Text(source.to_owned()));
     }
+    /// Test hook: put an OSL program in the rows without typing it.
+    #[cfg(test)]
+    pub(crate) fn set_osl(&mut self, source: &str, role: OslRole) {
+        use form::Value;
+        self.form
+            .values
+            .set("osl_source", Value::Text(source.to_owned()));
+        self.form
+            .values
+            .set("osl_role", Value::Choice(role_index(role)));
+    }
+}
+fn role_index(role: OslRole) -> usize {
+    OslRole::ALL.iter().position(|r| *r == role).unwrap_or(0)
 }
 fn rows(name: &str, names: Vec<String>) -> Vec<form::Row> {
     use form::{Row, Unit};
     let kinds: Vec<&str> = MaterialKind::ALL.iter().map(|k| k.label()).collect();
+    let roles: Vec<&str> = OslRole::ALL.iter().map(|r| r.label()).collect();
     vec![
         Row::text("name", "Name", name)
             .suggestions(names)
@@ -67,6 +104,12 @@ fn rows(name: &str, names: Vec<String>) -> Vec<form::Row> {
         Row::colour("color", "Color", [0.6; 3]),
         Row::number("diffuse", "Diffuse", Unit::Factor, 0.8).range(0., 1.),
         Row::number("specular", "Specular", Unit::Factor, 0.5).range(0., 1.),
+        Row::choice("osl_role", "OSL Role", &roles, 0).tip(
+            "Surface is the only role tetopath links to a material tag today; Closure and Pattern are stored and reported",
+        ),
+        Row::code("osl_source", "OSL Source", "", 8).tip(
+            "Inline OSL for this tag. Cycles ignores it and renders the Principled values; tetopath compiles it (Metal only)",
+        ),
         Row::check("smoothing", "Smoothing", true).tip("Off shades this material's polygons flat"),
         Row::check("make_default", "Make Default", false)
             .tip("Stored with the material; not used yet"),
@@ -104,6 +147,7 @@ impl Operandi {
                     loaded: name,
                     target,
                     shown: material.clone(),
+                    osl_parameters: Default::default(),
                 };
                 dialog.show_material(&material);
                 self.set_material = Some(dialog);

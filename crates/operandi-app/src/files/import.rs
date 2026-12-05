@@ -157,7 +157,15 @@ impl Operandi {
         self.saved = Scene::default();
         self.path = None;
         self.clear_fields();
-        self.name.clear();
+        // The imported scene selects a named mesh in Item mode (above).
+        // Save/Save As refuse to start while the name field disagrees with
+        // the open item, so adopt it here just as New and Open do.
+        self.name = self
+            .editor
+            .scene
+            .active()
+            .map(|i| i.name.clone())
+            .unwrap_or_default();
         self.status = "LXO imported as an unsaved native document · review import results".into();
         self.frame(false);
     }
@@ -303,6 +311,33 @@ mod tests {
         assert!(app.dirty() && app.dirty_exactly());
         assert!(app.save(root.join("Imported.opscene")));
         assert!(!app.dirty() && !app.dirty_exactly());
+    }
+
+    #[test]
+    fn lxo_import_with_a_named_mesh_can_be_saved() {
+        let mut app = old_work();
+        // A real .lxo import selects a named mesh with faces in Item mode;
+        // the name field must follow it, or Save and Save As refuse to start.
+        app.editor.scene.active_mut().expect("box mesh").name = "Shaderball".into();
+        app.name = "Shaderball".into();
+        let root = app.environment.paths().data_root().to_owned();
+        app.commit_import(PreparedImport {
+            candidate: operandi_core::lxo::Candidate {
+                scene: app.editor.scene.clone(),
+                report: Default::default(),
+            },
+            before: app.editor.clone(),
+            path: app.path.clone(),
+            saved: app.saved.clone(),
+        });
+        assert_eq!(app.name, "Shaderball");
+        // Both Save and Save As pass the same name-field guard: Save As
+        // must open the dialog rather than silently doing nothing.
+        app.request_file(FileAction::SaveAs);
+        assert!(app.file_dialog.is_some(), "Save As was blocked");
+        app.file_dialog = None;
+        assert!(app.save(root.join("Imported-shaderball.opscene")));
+        assert!(!app.dirty());
     }
 
     #[test]

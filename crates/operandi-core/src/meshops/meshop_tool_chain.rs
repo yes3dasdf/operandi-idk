@@ -612,6 +612,7 @@ impl Scene {
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             splats: None,
             volume: None,
             environment: None,

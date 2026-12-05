@@ -217,6 +217,10 @@ pub struct Item {
     /// mesh stays empty. Native version 30.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locator: Option<crate::locator::LocatorKind>,
+    /// Set for a procedural SDF surface (sdf.rs); its mesh stays empty.
+    /// Native version 65.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdf: Option<crate::sdf::SdfItem>,
     /// Set for an Environment item (environment.rs); its mesh stays
     /// empty. Native version 33.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,6 +577,7 @@ impl Scene {
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             environment: None,
             common: Default::default(),
             elements: Default::default(),

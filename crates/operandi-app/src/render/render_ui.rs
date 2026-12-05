@@ -545,7 +545,9 @@ impl Operandi {
             operandi_cycles::final_settings(&self.editor.scene, w, h, view, &outputs);
         // Preferences > Rendering > Render Threads.
         settings.threads = self.render_preferences.render_threads();
-        // An MCP call's samples win.
+        // tetopath's internal film scale; the Cycles path renders at 1.
+        settings.film_scale = self.editor.scene.render.film_scale;
+        // An MCP call's samples win (final_settings already filled the rest).
         if let Some(samples) = overrides.samples {
             settings.samples = samples;
         }

@@ -1291,6 +1291,37 @@ impl Operandi {
                 self.draw_texture_locator(painter, &projector, item, &shown_locators);
                 continue;
             }
+            // TET-SDF: a Mandelbulb's march bounds, its only viewport
+            // representation (tetopath raymarches it in renders). Solid, so
+            // it reads as the item's extent rather than a missing kit.
+            if let Some(sdf) = &item.sdf {
+                if scene.drawn_in_viewport(item.id, true)
+                    && let Ok(world) = scene.world_matrix(item.id)
+                {
+                    let selected = scene.selection.has_item(item.id);
+                    let color = if selected {
+                        theme::viewport::selection()
+                    } else {
+                        theme::viewport::locator()
+                    };
+                    let stroke = Stroke::new(1.2f32, color);
+                    let corners = sdf.local_corners();
+                    for a in 0..8usize {
+                        for bit in [1, 2, 4] {
+                            if a & bit != 0 {
+                                continue;
+                            }
+                            if let (Some((p, _)), Some((q, _))) = (
+                                projector.project(world.transform_point3(corners[a])),
+                                projector.project(world.transform_point3(corners[a | bit])),
+                            ) {
+                                painter.line_segment([p, q], stroke);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             // KIT-1: an item whose kit is missing draws as its bounding
             // box, dashed, under Show Locators (provisional). A VDB Volume
             // draws its box while selected, and dashed while its voxels

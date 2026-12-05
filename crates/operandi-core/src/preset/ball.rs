@@ -268,6 +268,7 @@ pub(crate) fn mesh_item(id: u64, name: &str, mesh: Mesh) -> Item {
         light: None,
         texture: None,
         locator: None,
+        sdf: None,
         environment: None,
         common: Default::default(),
         elements: Default::default(),
