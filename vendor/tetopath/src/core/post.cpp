@@ -1973,6 +1973,7 @@ bool PostWorkspace::reserve(int w, int h) {
   if (scratch.size() != count) scratch.resize(count);
   if (spatial_tmp.size() != count) spatial_tmp.resize(count);
   if (denoise_out.size() != count) denoise_out.resize(count);
+  if (keep_post_linear && post_linear.size() != count) post_linear.resize(count);
   if (flare_low.size() != low) flare_low.resize(low);
   if (flare_scratch.size() != low) flare_scratch.resize(low);
   if (flare_sources.size() != sources) flare_sources.resize(sources);
@@ -1998,12 +1999,13 @@ bool PostWorkspace::sized_for(int w, int h) const {
          bloom_mips.capacity() >= mips && bloom_scratch.capacity() >= low &&
          glare_low.capacity() >= low && glare_scratch.capacity() >= low &&
          flare_sources.capacity() >= sources &&
+         (!keep_post_linear || post_linear.capacity() >= count) &&
          atrous.noise.capacity() >= size_t(w) * size_t(h);
 }
 
 size_t PostWorkspace::capacity_floats() const {
   return work.capacity() + scratch.capacity() + spatial_tmp.capacity() +
-         denoise_out.capacity() + flare_low.capacity() +
+         denoise_out.capacity() + post_linear.capacity() + flare_low.capacity() +
          flare_scratch.capacity() + bloom_mips.capacity() +
          bloom_scratch.capacity() + glare_low.capacity() +
          glare_scratch.capacity() + flare_sources.capacity();
@@ -2024,6 +2026,8 @@ void apply_post_float(const float* linear_rgb, int w, int h,
   std::vector<float>& work = workspace->work;
   std::copy(linear_rgb, linear_rgb + work.size(), work.begin());
   apply_layers(workspace, w, h, settings, guides);
+  if (workspace->keep_post_linear)
+    workspace->post_linear.assign(work.begin(), work.end());
   apply_display(&work, settings);
   std::copy(work.begin(), work.end(), out);
 }
@@ -2042,6 +2046,8 @@ void apply_post(const float* linear_rgb, int w, int h, const PostSettings& setti
   std::vector<float>& work = workspace->work;
   std::copy(linear_rgb, linear_rgb + work.size(), work.begin());
   apply_layers(workspace, w, h, settings, guides);
+  if (workspace->keep_post_linear)
+    workspace->post_linear.assign(work.begin(), work.end());
   apply_display(&work, settings);
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {

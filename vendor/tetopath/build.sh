@@ -203,6 +203,7 @@ link $CORE tests/material_smoke.cpp -o build/material_smoke
 link $CORE tests/layer_smoke.cpp -o build/layer_smoke
 link $CORE tests/material_override_smoke.cpp -o build/material_override_smoke
 link $CORE tests/post_smoke.cpp -o build/post_smoke
+link $CORE tests/post_linear_film_smoke.cpp -o build/post_linear_film_smoke
 link $CORE tests/atrous_smoke.cpp -o build/atrous_smoke
 link $CORE tests/denoise_smoke.cpp -o build/denoise_smoke
 link $CORE tests/denoise_caustic_smoke.cpp -o build/denoise_caustic_smoke

@@ -1227,6 +1227,11 @@ void RenderSupervisor::run(unsigned generation,
   // prebuilt stack, and calls the sink. No file I/O, path building, or scene
   // evaluation happens per frame (docs/design/23 §3.3, P3).
   PostWorkspace post_workspace;
+  post_workspace.keep_post_linear = config.post_linear_film;
+  // The post-processed linear film captured at the last full-res publish when
+  // `post_linear_film` is on. `effective_film()` serves it to snapshots and
+  // the result callback; empty means the raw (or MetalFX) film.
+  std::vector<float> post_film;
   // Denoiser pacing state (the reference's oc_minDenoiserSamples family):
   // time of this generation's last denoise pass, default-constructed until
   // one runs.
@@ -1658,6 +1663,18 @@ void RenderSupervisor::run(unsigned generation,
       apply_post(film_in, w, h, publish_post, guides, display_bytes.data(),
                  &post_workspace);
     }
+    // A host that asked for the post-processed linear film gets the stack's
+    // output at film resolution. An upscaled publish ran the stack at the
+    // display extent, so it cannot serve film-res data; the raw film is used
+    // for that generation rather than a stale copy.
+    if (config.post_linear_film) {
+      if (!upscaled &&
+          post_workspace.post_linear.size() == size_t(w) * size_t(h) * 3) {
+        post_film = post_workspace.post_linear;
+      } else {
+        post_film.clear();
+      }
+    }
     if (!metalfx_note.empty()) {
       // Either the film was already denoised ("metalfx") or the fallback
       // ran the regular post stack; name what actually happened.
@@ -1759,8 +1776,11 @@ void RenderSupervisor::run(unsigned generation,
   };
 
   std::vector<float> linear;
-  // The film downstream consumers should see: denoised when MetalFX ran.
+  // The film downstream consumers should see: the post-processed linear film
+  // when the host asked for it, else the film MetalFX denoised, else the raw
+  // accumulator.
   auto effective_film = [&]() -> const float* {
+    if (!post_film.empty()) return post_film.data();
     return metalfx_applied ? metalfx_film.data() : linear.data();
   };
 

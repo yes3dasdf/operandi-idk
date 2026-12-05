@@ -143,19 +143,22 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
       for off/auto/metalfx at 1/4/16 spp, with the 2026-12-05 numbers in
       [denoise-sweep-2026-12-05.md](denoise-sweep-2026-12-05.md).
       *Done 2026-12-05.*
-- [ ] **Q3b. A denoised film the Preview can see.** The sweep showed the
-      `auto` arm is RMSE-identical to `off`: that is tetopath's design, not a
-      dead filter. Its bilateral/OIDN/atrous denoise is a display-stage post,
-      and the linear film snapshot the Preview reads is raw unless MetalFX
-      ran (`supervisor.cpp`: `effective_film()` is raw or `metalfx_film`).
-      So `auto`/`oidn`/`atrous` currently run and are reported in the status
-      bar but change nothing on screen; only MetalFX is visible. Either
-      tetopath publishes the post-denoised linear film when a non-MetalFX
-      method runs (a tetopath change, then a re-vendor), or the Preview
-      consumes the display bytes for the final frame and accepts that it
-      skips its own tone map. The first keeps the linear pipeline. Probe:
-      re-run `denoise_sweep`; `auto` should stop matching `off`. *Size M,
-      decision needed.*
+- [x] **Q3b. A denoised film the Preview can see.** Done 2026-12-05. The
+      sweep first showed the `auto` arm was RMSE-identical to `off` because
+      tetopath's bilateral/OIDN/atrous denoise is a display-stage post and the
+      linear film snapshot was raw unless MetalFX ran. tetopath now keeps the
+      post stack's linear output (after the linear-light layers, before
+      exposure and the display encode) in `PostWorkspace::post_linear` when
+      `SupervisorConfig::post_linear_film` is set, and the supervisor serves
+      that film to snapshots and the result callback. Operandi's bridge sets
+      the flag, so the Preview keeps its own EV/ACES/LUT and still sees the
+      denoised film. An upscaled publish runs the stack at display extent, so
+      it serves the raw film for that generation rather than a stale copy;
+      AOVs are unaffected. Tests: tetopath's `post_linear_film_smoke` (the
+      kept copy is pre-encode and filtered; the default path allocates
+      nothing) and `auto_denoise_changes_the_preview_film` (CPU oracle).
+      Sweep: `auto` now lowers RMSE at every sample count (0.0110 → 0.0093 at
+      1 spp, 0.0068 → 0.0064 at 16 spp) at 2-5 ms. *Done 2026-12-05.*
 - [ ] **Q4. Light groups.** `PlanLight.collection` plus group AOVs; blocked on
       Q1. *Size M.*
 - [ ] **Q5. Light linking.** Sets-to-names mapping for
@@ -203,10 +206,10 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
       writes `pathTerminationPower`, `adaptiveMinSamples` and
       `rayConeFiltering`. Old scenes keep version 27/36; a non-default row
       saves at version 66. NRC still waits on Metal. *Done 2026-12-04.*
-- [ ] **W7. Post.** Dither still open. tetopath denoise has its request arm, the
-      status line in the Preview's status bar, and the comparison probe (see
-      Q3); the display-stage filters still need a film the Preview can see
-      (Q3b). Dither is the remaining post item. Source:
+- [ ] **W7. Post.** Dither still open. tetopath denoise is complete: the
+      request arm, the status line in the Preview's status bar, the linear
+      film that carries the result to the picture (Q3b), and the comparison
+      probe (Q3). Dither is the remaining post item. Source:
       `tetopath-render-gui.md` §Post control. *Size S.*
 
 ## P2 — SDF families and presentation

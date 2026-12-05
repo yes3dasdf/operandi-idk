@@ -82,6 +82,11 @@ tetopath::SupervisorConfig map_config(const OtConfig& config,
   out.aov_mask = config.aov_mask;
   out.publish_interval_ms = config.publish_interval_ms;
   out.min_display_samples = config.min_display_samples;
+  // The Preview tone-maps the film itself (EV/ACES/LUT), so ask for the post
+  // stack's linear output: the Denoise layer then reaches the picture instead
+  // of only the engine's display bytes. AOVs and the display encode are
+  // unaffected.
+  out.post_linear_film = true;
   out.backend = config.backend == OT_BACKEND_CPU
                     ? tetopath::SupervisorBackend::kCpu
                     : tetopath::SupervisorBackend::kMetal;

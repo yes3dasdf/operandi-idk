@@ -106,6 +106,11 @@ struct SupervisorConfig {
   // cadence. The first and last frames always publish, so the display is never
   // blank and the finished film always lands.
   int min_display_samples = 0;
+  // When true, the film retained for snapshots and handed to the result
+  // callback is the post stack's linear output (after the linear-light
+  // layers, before exposure and the display encode), so a host draws it with
+  // its own view transform. Off keeps the raw film. AOVs are unaffected.
+  bool post_linear_film = false;
   std::string label;               // UI reason ("item#1", "manual", ...)
   uint64_t token = 0;              // opaque UI correlation token
   // Transient viewport camera; the supervisor forwards it to the transport.

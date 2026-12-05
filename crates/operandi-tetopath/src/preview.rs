@@ -624,6 +624,39 @@ mod native {
         );
     }
 
+    /// Q3b: the engine's own denoise reaches the linear film the Preview reads,
+    /// not only the display bytes. With the same scene and samples, auto must
+    /// change the pixels while the raw oracle stays deterministic.
+    #[test]
+    fn auto_denoise_changes_the_preview_film() {
+        crate::tests::use_installed_resources();
+        let control = RenderControl::default();
+        let mut settings = cube_settings(32);
+        settings.samples = 4;
+        settings.denoise = false;
+        let raw = render_preview(&[cube()], &settings, &control, Backend::Cpu, |_| {})
+            .expect("the raw frame renders");
+        let again = render_preview(&[cube()], &settings, &control, Backend::Cpu, |_| {})
+            .expect("the raw frame renders again");
+        assert_eq!(raw.rgba, again.rgba, "the CPU oracle is deterministic");
+
+        settings.denoise = true;
+        settings.denoise_method = "auto".into();
+        let denoised = render_preview(&[cube()], &settings, &control, Backend::Cpu, |_| {})
+            .expect("the denoised frame renders");
+        let mean = raw
+            .rgba
+            .iter()
+            .zip(&denoised.rgba)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / raw.rgba.len() as f32;
+        assert!(
+            mean > 1e-5,
+            "auto denoise must change the film the Preview shows, mean |diff| = {mean}"
+        );
+    }
+
     /// Q3 comparison probe: RMSE against a high-sample reference plus wall
     /// time for every denoise arm and sample count. It prints a CSV table; the
     /// numbers go in the docs/additions todo, not in an assertion, so a

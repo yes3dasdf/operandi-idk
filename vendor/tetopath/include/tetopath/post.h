@@ -377,6 +377,14 @@ struct PostWorkspace {
   // "bilateral fallback: OIDN support was not compiled in".
   std::string denoise_status;
 
+  // Post-processed linear film: a copy of the stack's output after the
+  // linear-light layers and before exposure and the display encode. Filled
+  // by `apply_post` only while `keep_post_linear` is set, so a host that
+  // draws with its own view transform can show the denoised/bloomed film.
+  // Left empty (and unsized) on the default path: no copy, no memory.
+  std::vector<float> post_linear;
+  bool keep_post_linear = false;
+
   // Sizes every buffer for a `w`x`h` frame. Sizes never shrink on a smaller
   // frame, so a repeat size is allocation-free. Returns true when the
   // workspace was already large enough for this size.

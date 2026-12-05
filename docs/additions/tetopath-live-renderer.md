@@ -350,7 +350,7 @@ drop.
 | `Settings.lights` | `PointLight` / `SpotLight` / `DirectionalLight` / `AreaLight` / `SunLight` | See §6.2. |
 | `Settings.world` | `Environment` / `SkyLight` / HDRI | `EnvironmentLayer` is additive; tetopath's sky is not. Report when more than one layer is active. |
 | `Settings.samples/adaptive_threshold` | `KernelSettings` | |
-| `Settings.denoise` | post denoise item (M3) | Requested: the packet emits one `Denoise` layer with the requested method (`metalfx`, `oidn`, `atrous`, or `auto`), `auto`/`oidn` use OIDN when built and the bilateral floor otherwise, and `OtStatus.denoise` names what ran (fallbacks included) in the Preview's status bar. Those filters are display-stage, so only MetalFX changes the film the Preview reads (Q3b). |
+| `Settings.denoise` | post denoise item (M3) | Done: the packet emits one `Denoise` layer with the requested method (`metalfx`, `oidn`, `atrous`, or `auto`), `auto`/`oidn` use OIDN when built and the bilateral floor otherwise, and `OtStatus.denoise` names what ran (fallbacks included) in the Preview's status bar. The bridge requests the post stack's linear film, so every method reaches the picture. |
 | `Settings.rays` | `KernelSettings` depth/clamp | |
 | `Settings.region` | unsupported in v1 | Report and render full frame. |
 | `SceneLight.ies` | unsupported | Report. |

@@ -80,14 +80,14 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     the badge says so and the mesh stays flat.
 15. Preview Settings (cog): with **Denoise** on and **MetalFX Denoise** off,
     the status bar names the engine's filter ("denoise: bilateral fallback:
-    …" in a build without OIDN, "denoise: oidn …" with OIDN built). The
-    picture itself does not change yet for that filter: tetopath runs it on
-    the display stage and the Preview shows the linear film (Q3b in the
-    integration TODO). Turn **MetalFX Denoise** on (macOS 26 and an M3 or
-    newer): the suffix becomes "denoise: metalfx" and the picture refines
-    smoothly, because MetalFX denoises the film itself. On a machine where
-    MetalFX is unavailable the suffix names the fallback instead of
-    pretending. Turn Denoise off: the suffix disappears.
+    …" in a build without OIDN, "denoise: oidn …" with OIDN built) and the
+    picture is visibly cleaner at low sample counts. Turn **MetalFX Denoise**
+    on (macOS 26 and an M3 or newer): the suffix becomes "denoise: metalfx",
+    the picture refines smoothly and the EV/ACES controls still work (the
+    Preview tone-maps the engine's linear film, not pre-encoded bytes). On a
+    machine where MetalFX is unavailable the suffix names the fallback instead
+    of pretending. Turn Denoise off: the suffix disappears and the raw film
+    returns.
 13. Light units: put a Point light 1 m above a white Lambert plane (albedo
     0.5) with Strength 16π W, so its radiant intensity is 4 W/sr, and no
     world/sun. The tetopath picture's lit value is albedo · I / (π r²) ≈ 0.64,

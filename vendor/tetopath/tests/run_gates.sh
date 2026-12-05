@@ -46,6 +46,7 @@ run ./build/denoise_caustic_smoke
 run ./build/denoise_toggle_smoke
 run ./build/denoise_metalfx_toggle_smoke
 run ./build/denoise_pacing_smoke
+run ./build/post_linear_film_smoke
 run ./build/shader_contract_smoke
 run ./build/mandelbulb_smoke
 run ./tests/osl_corpus.sh
