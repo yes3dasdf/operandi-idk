@@ -588,6 +588,8 @@ mod scripts_gate;
 mod sculpt_brush_engine;
 #[path = "sculpt_selection.rs"]
 mod sculpt_selection;
+#[path = "sdf_items.rs"]
+mod sdf_items;
 #[path = "select_tools.rs"]
 mod select_tools;
 #[path = "selection_continuation_m15.rs"]

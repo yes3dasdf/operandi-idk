@@ -1,5 +1,194 @@
 # Milestone progress ledger
 
+- **compact component-mode chips (2026-12-04, branch m2-osl-authoring):**
+  the mode bar's Vertices/Edges/Polygons buttons are icon-only 24×20
+  chips. The active mode gets a soft accent halo (UIC-23/134), the label,
+  shortcut and modifier variant live in the tooltip, and a held
+  Shift/Ctrl/Option names its variant in a bubble over the hovered chip.
+  The width is fixed, so a held key never reflows the bar. Headless tests
+  check the compact width, tooltips and the bubble. GUI pass on the QA
+  build: the bar shows three icon chips and the active mode's soft accent
+  halo, with no inline labels.
+
+- **tetopath camera lens shape (2026-12-04, branch m2-osl-authoring):**
+  the camera item now stores tetopath's render-only lens shape: aperture
+  aspect, roundedness and edge, central obstruction, pixel aspect,
+  perspective correction, optical vignette distance/scale, and the Seidel
+  gate plus spherical/coma/astigmatism/field-curvature. The Camera View and
+  a new Lens Shape section edit them; they save at native version 67 only
+  when a row leaves its default, so a v66 build still opens an untouched
+  scene. The packet writes each channel only when set, clamps hand-edited
+  out-of-range values with a note, and reports and turns off the vignette
+  and Seidel terms without Depth of Field and the obstruction on a bladed
+  aperture. A CPU-oracle framing test renders a cube with Pixel Aspect 1
+  and 2: its width halves while its height stays. Cycles ignores the lens
+  shape. Headless panel tests check the Camera View and Lens Shape row order
+  and click both switches (one undo step each); the two vignette rows are
+  named Vignette Distance/Scale because "Optical Vignette…" truncated twice
+  in the panel. No GUI pass yet. The two lens-shape switches run
+  `item.channel` (`perspectiveCorrection`, `seidelAberrations`), the same
+  route as the light rows, so UIC-164 has no new gaps.
+
+- **tetopath kernel wiring (2026-12-04, branch m2-osl-authoring):** the
+  Render item now stores tetopath's film scale (1×/2×/4×, saved at version 66
+  only when a row leaves its default), path termination power, adaptive
+  minimum samples and ray-cone filtering; the Kernel palette edits all four
+  as one undo step and Cycles keeps reading the depth and clamp rows it
+  shares. The packet writes `pathTerminationPower`, `adaptiveMinSamples`,
+  `rayConeFiltering`, and the adaptive gate: the Preview's Noise Threshold is
+  sent 1:1 as `adaptiveStrength` (both are a relative standard error of the
+  pixel mean; 0 turns the gate off and keeps tetopath's valid 0.33 default).
+  The app sends `Config.film_scale`, and a CPU-oracle test checks a 2× render
+  still returns the picture's own size. Packet tests cover the on/off gate
+  and each channel. No GUI pass yet.
+
+- **tetopath Preview displacement (2026-12-04, branch m2-osl-authoring):**
+  a Checker or Noise layer on Displacement now becomes a `TexChecker`/
+  `TexNoise` linked into tetopath's `displacement` channel, with
+  `displacementAmount` set to the Displacement Distance and `displacementZero`
+  0; the adapter folds each zone to its height and writes it as a grey
+  colour, which tetopath's plan-time bake reads from red, so
+  `(height − zero) × amount` matches the ramp Cycles draws. A zone outside
+  ±1, an image height, a stacked or blended layer, a constant and a node
+  chain are reported and the mesh keeps its geometry, never a silent
+  flatten. The capability panel lists procedural displacement as supported
+  and image displacement as not. Packet tests cover the channels and link,
+  the clamp refusal, the image note and an undisplaced material. This
+  completes M2. No GUI pass yet.
+
+- **SDF programs 6–10, escape-time families (2026-12-04, branch
+  m2-osl-authoring):** five new looks on the 112-byte `OslSdf` record, with
+  no layout bump. Program 6 is the triplex Mandelbulb Julia (the bulb step
+  with a fixed `julia_c` and no `+1` derivative term); 7 the triplex Burning
+  Ship (`abs` components before the step); 8 the triplex Mandelbar
+  (conjugate y and z); 9 the triplex Celtic (`abs` of the power's x); 10 the
+  bicomplex Mandelbrot, whose square uses `k² = +1` and whose
+  `julia_c[3]` is the 3D slice (default 0.1, off the cusp on the w=0 axis).
+  The plan accepts 0–10; `mandelbulb_smoke`
+  covers each one's plan, hit, miss, unit normal, blocked shadow and CPU
+  image. Operandi adds the `SdfProgram` variants, five Add Item entries
+  (`sdf.bulbJulia`, `sdf.burningShip`, `sdf.mandelbar`, `sdf.celtic`,
+  `sdf.bicomplex`), per-program rows, defaults, channels, packet emission and
+  add/undo/save/reopen tests. Programs 6–9 use power 2 and depth 12
+  (the bulb Julia keeps power 8); the bicomplex has no power row and exposes
+  Slice W. Provenance: published formulas only; no paid-pack names or presets.
+
+- **SDF program 5, Sierpinski tetrahedron (2026-12-03, branch
+  m2-osl-authoring):** the first new fold family after the bulb/box pair.
+  tetopath's CPU and Metal distance estimators share the tetrahedral-mirror
+  fold (x+y=0, x+z=0, y+z=0) and the scale-2 step; the plan accepts program 5
+  and `mandelbulb_smoke` covers its plan, a hit, a miss, the normal, a shadow
+  and a CPU image. Operandi adds `SdfProgram::Sierpinski` (number 5,
+  `sierpinski`), `sdf.sierpinski`, the Sierpinski Add Item entry, defaults
+  (iterations 12, bounds ±2), and add/undo/save/reopen, channel and packet
+  tests. It needs no `OslSdf` layout change, so programs 0–5 keep the 112-byte
+  record. Provisional: Metal image parity is the same arithmetic order, not a
+  separate parity probe.
+
+- **SDF material tags and shaders, Phase F (2026-12-03, branch
+  m2-osl-authoring):** each SDF item now carries its own material tag
+  (`SdfItem.material`, empty = `Default`) with an `SdfEdit::Material` row, a
+  `material` text channel, and a Properties row that names the tag and shows
+  its OSL/tree material. `scene_sdfs` evaluates the tag through the same
+  `tagged_surface` helper meshes use, carries `RenderSdf.material` and the
+  compiled `RenderShader`, and the packet emits one `Material` per distinct
+  SDF tag (shared with meshes wearing it) and points `OslSdf.material` at it.
+  So a fractal shades with the tag's colour, roughness and OSL `surface` or
+  `closure` program, and two SDFs sharing a tag share one Material and one
+  program. The stale "only `surface` binds" note is gone: `pattern` is
+  tetopath's named refusal. The packet reports an SDF material that needs UVs
+  (an SDF hit has `u = v = 0`), and the capability panel names the CPU
+  oracle's no-OSL refusal. tetopath needed no renderer change;
+  `osl_shader_plan_smoke` covers the `OslSdf` + `Material` + `OslShader` plan
+  (program set, CPU refusal) and, on Metal, an image difference from the
+  no-OSL control. Provisional: no per-SDF UV projection and no OSL-authored
+  distance field.
+
+- **tetopath Preview light units and capability panel (2026-12-03, branch
+  m2-osl-authoring):** lights now reach tetopath in the physical quantity its
+  sampler uses, so the same scene lights the same way in both engines:
+  point/spot `strength / 4π` (radiant intensity), area `strength / (π · area)`
+  (radiance) with `sizeX/sizeY` halved to tetopath's half-extents, and the
+  sun 1:1 (irradiance). Cycles' `light_power` is the reference for the other
+  side. A CPU-oracle test renders a white Lambert plane under one π W/sr point
+  light and reads the analytic 0.5. Specular Ior Level is an amount while
+  tetopath's `specular` is dielectric F0, so constants (and the default
+  material) now go through `specular_reflectance` (0.5 → 0.04); a Specular
+  texture is reported and keeps the constant F0 because tetopath's texture
+  link cannot remap it. The Preview's ⚠ badge now shows the number
+  of unsupported features and opens an Engine Capabilities window: this
+  scene's distinct translation reasons (up to 32, then a stated cut-off), what
+  tetopath draws today, and its standing limits; a clean scene says so.
+  Provisional: elliptical area lights are still reported and drawn as a
+  rectangle, and a spot's penumbra maps to tetopath's blend unchanged. No GUI
+  pass yet.
+
+- **tetopath Preview surface relief (2026-12-03, branch m2-osl-authoring):**
+  a Bump layer's height map now becomes a `TexImage` linked into tetopath's
+  `bump` channel, with the folded Bump Amplitude in `bumpHeight`; a Normal
+  layer's tangent-space colour links into `normal` with `normalScale` 1. A
+  clear coat follows the base relief by Clearcoat Bump, with the same texture
+  linked into `coatingBump`/`coatingNormal` at the scaled strength. The shader
+  tree's `LUMA` wrapper around a scalar channel is looked through, and relief
+  images stay linear. Procedural heights, stacked or blended layers,
+  constant normals, non-UV projections and other node chains are reported and
+  the surface keeps its flat normal; displacement is reported because
+  tetopath would have to dice the mesh. Provisional: tetopath reads the bump
+  map's red channel, while Cycles uses its brightness, so a greyscale height
+  map is exact and a colour one is not. CPU-oracle tests render a ramp bump
+  and a tilted normal map against a flat quad. No GUI pass yet.
+
+- **tetopath Preview environment layers (2026-12-03, branch
+  m2-osl-authoring):** each environment layer now becomes one `SkyLight`
+  item, in Cycles order, with an `aspects` mask from its camera/indirect/
+  reflection/refraction visibility; tetopath's per-aspect stack flattening
+  therefore selects the same layer Cycles does. A single full-opacity
+  equirectangular image layer becomes tetopath's HDRI slot (path, yaw,
+  intensity), and Constant / 2 Color Gradient map exactly onto the two-lobe
+  sky. 4 Color Gradient, Overcast and Physically-based Daylight keep their
+  poles and are reported as approximated; light probes, layer stacks, blended
+  or inverted images, unreadable formats and tilted frames are reported and
+  fall back to the gradient. An empty world still writes one black item
+  claiming every aspect, so tetopath's engine sky cannot leak in. CPU-oracle
+  tests render an equirectangular image along +X and -X and a 2 Color
+  Gradient above and below the horizon. Provisional: tetopath's horizon
+  channel is not used (its lower-hemisphere interpolation is inverted in the
+  current source), and relative image paths resolve from the packet folder as
+  they already do for material textures. No GUI pass yet.
+
+- **tetopath source refresh (2026-12-02, branch m1-tetopath-preview):**
+  `development/tetopath/src` was synced from the maintainer's working tree at
+  `/Volumes/build/devel/projects/tetopath`, bringing in the in-progress
+  TetoRender → tetopath merge (device config, GLTF PBR material, OSL
+  stdlib/conformance, AOV/MetalFX work). Only original source, headers, tests
+  and build tooling were copied. `scripts/build-tetopath.sh` now compiles the
+  four new source units; the rebuilt dylib carries 18 Metal entries (was 16),
+  and the plugin's 27 tests plus the opt-in Metal progressive-frame test pass
+  against it. Open: the upstream changes are still uncommitted, so public
+  builds need a tetopath commit to pin to (M4 packaging). The tetopath
+  project's own gate suite was not run here.
+- **tetopath Preview engine, M1 (2026-12-02, branch
+  m1-tetopath-preview):** the Preview's Engine popup selects Cycles or
+  tetopath (macOS, `--features tetopath`, library from
+  `scripts/build-tetopath.sh`). tetopath mode looks through the scene camera
+  or the Camera popup and refuses the viewport-camera fallback; it renders
+  the same `RenderMesh` + `Settings` packet Cycles gets and shows progressive
+  linear frames as samples accumulate (pause/resume/finish/cancel included).
+  `operandi-tetopath/src/packet.rs` writes world-space OBJ payloads and
+  translates constant Principled inputs, sun/point/spot/area lights, one
+  sampled SkyLight and KernelSettings; `preview.rs` publishes each resolved
+  film through `live::Preview`, and an Operandi patch to tetopath's snapshot
+  handling (applied to a build copy by `scripts/build-tetopath.sh`) lets a
+  later request receive the next publish instead of the first film again.
+  Unsupported material inputs, portals, IES, light groups, extra environment
+  layers and region rendering are reported in the Preview warning instead of
+  dropped. Provisional: progressive frames are a Metal property — tetopath's
+  CPU oracle is one-shot and delivers only its final film; light units are not
+  calibrated yet. Textures, node graphs, bump/normal/displacement,
+  transparency modes, AOVs, denoise, the capability panel and a GUI pass are
+  M2/M3. Open: a reproducible tetopath source fetch for public builds (M4
+  packaging).
+
 - **Help mode, What's This? (2026-11-24, branch help-mode, UIC-06):** F1
   or Help ▸ What's This? (`operandi.help.whatsThis`), question-mark
   pointer; the next click opens /guide/<version>/go/<help-id>/ for the

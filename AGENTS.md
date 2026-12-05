@@ -360,6 +360,9 @@ scenes, fixtures, or another agent's output.
 These describe the maintainer's own setup. Nothing above depends on them;
 skip them on your machine.
 
+- **One checkout.** This machine keeps a single source tree at
+  `/Volumes/build/operandi-0.1.1`; switch branches there in place and don't
+  create extra worktrees. The worktree guidance above is for other machines.
 - `scripts/new-worktree.sh` clones the main checkout's Cargo build folder
   and its built Cycles and USD libraries into the new worktree (an instant
   copy on APFS). Without those, the worktree simply builds from scratch.

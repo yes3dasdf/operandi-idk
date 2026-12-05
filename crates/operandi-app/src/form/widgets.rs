@@ -29,6 +29,9 @@ pub(super) struct Fields {
     drafts: BTreeMap<String, String>,
     /// Text fields drawn this frame (focus tracking for Enter, UIC-85).
     pub(super) text_ids: Vec<Id>,
+    /// A multi-line code field had focus last frame: Return inserts a line,
+    /// it never presses the dialog's OK.
+    pub(super) code_focused: bool,
     /// The field to focus on the next frame.
     pub(super) focus: Option<String>,
     pub(super) select_on_focus: bool,
@@ -216,6 +219,9 @@ pub(super) fn field(
         (Kind::Segments(options), Value::Choice(i)) => segments(ui, rect, id, options, i),
         (Kind::Text { suggestions }, Value::Text(text)) => {
             text_field(ui, rect, id, row, suggestions, text, fields)
+        }
+        (Kind::Code { rows }, Value::Text(text)) => {
+            code_field(ui, rect, id, row, *rows, text, fields)
         }
         (Kind::Colour, Value::Colour(rgb)) => colour(ui, rect, rgb),
         (Kind::Button, _) => button(ui, rect, id, &row.label),
@@ -768,6 +774,46 @@ fn text_field(
     Out { response, changed }
 }
 
+/// UIC-91 for source text: a multi-line monospace field that fills its
+/// row. Enter inserts a line instead of pressing the dialog's OK.
+fn code_field(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    row: &Row,
+    rows: usize,
+    text: &mut String,
+    fields: &mut Fields,
+) -> Out {
+    paint_field(ui, rect, ui.rect_contains_pointer(rect));
+    let text_id = id.with("text");
+    let before = text.clone();
+    let mut response = ui.put(
+        rect.shrink2(vec2(INSET, 3.)),
+        TextEdit::multiline(text)
+            .id(text_id)
+            .frame(false)
+            .font(TextStyle::Monospace)
+            .code_editor()
+            .desired_rows(rows.max(1))
+            .desired_width((rect.width() - 2. * INSET).max(1.))
+            .text_color(text_colour(ui)),
+    );
+    fields.text_ids.push(text_id);
+    crate::numeric_tab::register(ui, &response, Some(text.as_str()));
+    if fields.focus.as_deref() == Some(row.key.as_str()) {
+        response.request_focus();
+        fields.focus = None;
+    }
+    fields.code_focused = response.has_focus();
+    let changed = *text != before;
+    if changed {
+        response.mark_changed();
+        fields.edited = true;
+    }
+    Out { response, changed }
+}
+
 /// The shared colour field (swatch and numbers), at the row's height.
 fn colour(ui: &mut Ui, rect: Rect, rgb: &mut [f64; 3]) -> Out {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
@@ -869,6 +915,11 @@ pub(super) fn message_height(ui: &Ui, text: &str, width: f32) -> f32 {
         .y
 }
 
+/// A code row's height: `rows` monospace lines plus the field's padding.
+pub(super) fn code_height(ui: &Ui, rows: usize) -> f32 {
+    ui.text_style_height(&TextStyle::Monospace) * rows.max(1) as f32 + 10.
+}
+
 /// The width a row's field needs to show itself whole.
 pub(super) fn natural_width(ui: &Ui, row: &Row) -> f32 {
     use super::layout::dialog::{CHECK, CHECK_GAP};
@@ -893,6 +944,7 @@ pub(super) fn natural_width(ui: &Ui, row: &Row) -> f32 {
         Kind::Message => text_width(ui, &row.label)
             .min(super::layout::dialog::MAX_MESSAGE)
             .ceil(),
+        Kind::Code { .. } => 420.,
         _ => 0.,
     }
 }

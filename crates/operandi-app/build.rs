@@ -17,10 +17,16 @@ fn main() {
     embed_shipped_layouts();
     set_windows_main_stack();
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_CYCLES_ROOT");
+    println!("cargo:rerun-if-env-changed=DEP_OPERANDI_TETOPATH_ROOT");
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_USD_ROOT");
-    // The USD bridge (`--features usd`) is found the same way as Cycles.
-    let roots =
-        ["DEP_OPERANDI_CYCLES_ROOT", "DEP_OPERANDI_USD_ROOT"].map(|key| std::env::var(key).ok());
+    // The tetopath and USD bridges (`--features tetopath` / `usd`) are found
+    // the same way as Cycles.
+    let roots = [
+        "DEP_OPERANDI_CYCLES_ROOT",
+        "DEP_OPERANDI_TETOPATH_ROOT",
+        "DEP_OPERANDI_USD_ROOT",
+    ]
+    .map(|key| std::env::var(key).ok());
     if roots.iter().any(Option::is_some) {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
             println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");

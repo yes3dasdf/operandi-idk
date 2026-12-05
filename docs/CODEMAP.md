@@ -61,6 +61,7 @@ this page is the "which files" companion. Paths are under `crates/`.
 | Per-layout key maps (layouts stage 5: `keys` in a layout file, the effective `bindings`, `operandi.layout.setKey` / `clearKeys`; the Input Map's "Keys for" scope) | `operandi-app/src/layout_keys.rs`, `input_map_editor.rs` |
 | User layouts, layout bar, quick switcher, pieces, content arrow (`operandi.layout.*`, `operandi.viewport.*`, `operandi.panel.kind`) | `operandi-app/src/layouts_edit.rs` |
 | Final renders (Cycles) | `operandi-cycles/src/lib.rs`, `operandi-cycles/cycles/operandi_cycles.{h,cpp}` |
+| Live preview through tetopath: C ABI, Rust session and live restart state machine, View → Camera mapping, `RenderMesh` + `Settings` → `.mrx` packet and progressive Preview frames | `operandi-tetopath/src/lib.rs`, `native.rs`, `live.rs`, `scene.rs`, `packet.rs`, `preview.rs`, `native/ot.{h,cpp}`, `native/consume_snapshot.py`; build: `scripts/build-tetopath.sh` |
 | 3D painting (painting builds only): images, image commands, PSD | `operandi-paint/src/` (pixels, blend, io, psd), `operandi-core/src/paint.rs`, `operandi-app/src/painting.rs`; vendored `vendor/craft-psd` |
 | MCP bridge | `operandi-mcp/src/bridge.rs`, `operandi-app/src/mcp.rs` |
 | Python scripting (interpreter, `operandi` module, Script Console, switch) | `operandi-python/src/` (`lib.rs`, `embed.rs`, `operandi.py`), `operandi-app/src/python_ui.rs`, `python_switch.rs`, `operandi-core/src/script_mesh.rs` |

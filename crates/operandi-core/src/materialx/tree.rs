@@ -702,6 +702,8 @@ pub fn read(text: &str) -> Result<Principled> {
         coat_bump: 0.,
         see_through: None,
         rounded_edge: None,
+        // Not stored in a MaterialX document here; the OpenPBR default.
+        coat_darkening: 1.0,
         absorption: None,
         scatter: None,
         thin_walled: false,

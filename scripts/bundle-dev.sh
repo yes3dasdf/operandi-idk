@@ -14,6 +14,10 @@ PROFILE="${OPERANDI_DEV_PROFILE:-qa}"
 # run scripts/build-cycles.sh once first.
 FEATURES=""
 [ "${OPERANDI_CYCLES:-0}" = 1 ] && FEATURES="cycles"
+# OPERANDI_TETOPATH=1 adds the optional second Preview engine (macOS); run
+# scripts/build-tetopath.sh once first. Its dylib and Metal kernels are staged
+# into the bundle below.
+[ "${OPERANDI_TETOPATH:-0}" = 1 ] && FEATURES="${FEATURES:+$FEATURES,}tetopath"
 # USD import and export (File > Open/Import a .usd*, File > Export ▸ USD)
 # are on by default on macOS (docs/BEHAVIOR-USD-IMPORT.md, U0); they need
 # scripts/build-usd.sh's development/usd/install, which this builds once
@@ -79,9 +83,20 @@ mkdir -p "$OUTPUT_ROOT"
 . scripts/macos-app-bundle.sh
 CYCLES_INSTALL=""
 [ "${OPERANDI_CYCLES:-0}" = 1 ] && CYCLES_INSTALL=development/cycles/install
+TETOPATH_INSTALL=""
+[ "${OPERANDI_TETOPATH:-0}" = 1 ] && TETOPATH_INSTALL=development/tetopath/install
 USD_INSTALL=""
 [ "${OPERANDI_USD:-0}" = 1 ] && USD_INSTALL=development/usd/install
 PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE" $CYCLES_INSTALL
+if [ -n "$TETOPATH_INSTALL" ]; then
+    # The dylib is code (Frameworks); the kernels and manifest are data and
+    # tetopath finds them at ../Resources relative to the executable.
+    mkdir -p "$STAGED_BUNDLE/Contents/Frameworks" "$STAGED_BUNDLE/Contents/Resources"
+    cp "$TETOPATH_INSTALL"/lib/*.dylib "$STAGED_BUNDLE/Contents/Frameworks/"
+    cp "$TETOPATH_INSTALL"/share/tetopath/tetopath.metallib \
+       "$TETOPATH_INSTALL"/share/tetopath/shader_manifest.json \
+       "$STAGED_BUNDLE/Contents/Resources/"
+fi
 PLIST="$STAGED_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSEnvironment dict' "$PLIST"
 # The window title names the build (commit and time) so QA can tell

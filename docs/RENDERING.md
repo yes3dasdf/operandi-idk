@@ -35,6 +35,23 @@ honestly makes of it.** Same ballpark, same mood. Never pixel-for-pixel.
    portable and explainable. A node view of the same materials, for people
    who prefer Cycles-style nodes, is on the wish list.
 
+## Two engines, one scene description
+
+Cycles is the default renderer, the final-render path and the physics
+reference. An optional second engine, **tetopath**, can draw the Preview on
+macOS (`--features tetopath`); it is a permanent optional engine, not a
+look-alike shim. Both engines receive the same neutral scene packet
+(`RenderMesh` values plus `Settings`), so a difference between them is a
+renderer difference, not a second scene walk.
+
+Where tetopath cannot represent something Operandi has — part of a material
+node graph, a portal light, a light group, extra environment layers — it
+reports that instead of approximating it. Cycles remains the engine that
+owns final output, AOVs and the shader tree's full meaning; tetopath owns
+nothing that Cycles also produces until a future milestone says so. The port
+plan and its decision gates live in
+[docs/additions/tetopath-live-renderer.md](additions/tetopath-live-renderer.md).
+
 ## How we check it
 
 We compare renders side by side against reference scenes using a "close

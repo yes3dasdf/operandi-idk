@@ -8,6 +8,7 @@ The entries of the **Window** menu, in order. A **▸** opens a submenu. Keys in
   - **Model** · `layout.restore Model`
   - **UV** · `layout.restore UV`
   - **Animate** · `layout.restore Animate`
+  - **Render** (**F9**) · `layout.restore Render`
 - **Panels ▸**
   - **Items** (**5**) · `operandi.panel.show kind:{Items}`
   - **Shader Tree** · `operandi.panel.show kind:{Shader Tree}`

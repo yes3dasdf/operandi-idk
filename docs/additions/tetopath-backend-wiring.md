@@ -1,0 +1,92 @@
+# tetopath backend wiring: what is left
+
+Companion note to [tetopath-live-renderer.md](tetopath-live-renderer.md),
+written 2026-12-03 on branch `m2-osl-authoring` while reviewing the packet
+and Preview against tetopath's headers. It records the gaps found; it is not
+a spec and does not change the plan of record.
+
+**Legend:** **A** = both engines have the feature and the packet/app does not
+wire it yet. **B** = tetopath has it and Operandi has no data or UI for it.
+**C** = Operandi has it and tetopath cannot draw it (the capability panel
+reports these).
+
+## A. Both sides have it; wiring is missing
+
+| Feature | Operandi source | tetopath target | Notes |
+|---|---|---|---|
+| Specular F0 | `Input::SpecularIorLevel` | `Material.specular` | **Fixed 2026-12-03:** constants now use `operandi_core::material::specular_reflectance` (0.5 → 0.04, default material included). A texture on the input is reported and the constant F0 stays, because tetopath samples a `specular` texture directly as F0 and its links cannot remap the amount. For a transmissive surface tetopath derives F0 from `ior` instead. |
+| Ray depth budgets | `Settings.rays.depths` | `maxDiffuseDepth`, `maxGlossyDepth`, `maxSpecularDepth` | **Fixed 2026-12-03:** each budget is written and capped by `maxDepth` (as Cycles never takes more bounces than the total); tetopath inherits `maxDepth` for an absent per-lobe value. |
+| Maximum Radiance | `Settings.rays.max_radiance` | `giClamp`, `giClampValue` | **Fixed 2026-12-03:** a value above 0 turns the clamp on; 0 turns it off. Both clamp indirect radiance, not direct light. |
+| World Lights Diffuse | `Settings.world_lights_diffuse` | clear the Indirect bit of every `SkyLight.aspects` | **Fixed 2026-12-03:** off clears bit 1 (indirect) on every sky item, which is what Cycles' `world_hidden_from_diffuse` does; an aspect no layer claims is black. |
+| Lens Distortion | `CameraSettings.lens_distortion` | `Camera.lensDistortion` | **Fixed 2026-12-03:** the camera item's -1..1 value is sent 1:1 (0 writes no channel); an out-of-range value clamps and reports. Cycles still ignores it. |
+| Round edges | `RenderShader.rounded_edge` (the material's Rounded Edge Width, in metres) | `roundEdges`, `roundEdgesRoundness` | **Fixed 2026-12-03:** the metre width is written 1:1 when non-zero (0 writes no channel, both sides keep sharp edges); roundness is fixed at 1 (a full round) because Operandi has no roundness control. The same width drives Cycles' Bevel normal. |
+| Coat darkening | `MaterialChannels.openpbr.coat_darkening` (carried on `Principled`/`RenderShader`) | `coatDarkening` | **Fixed 2026-12-03:** the OpenPBR value is written 1:1 (linear, both engines' `1 − coat·darkening`). Cycles always darkens (OPM-Q10), so 1 matches it; a value below 1 renders darker in tetopath than in Cycles. |
+| Film back | `CameraSettings.film_width` | `Camera.filmWidth` | **Fixed 2026-12-03:** the camera item's own width, not the old 36 mm constant. The View still fixes the picture. |
+| Diffuse model | `Input::DiffuseRoughness` | `diffuseModel` (`Lambert`/`OrenNayar`) | **Not wired 2026-12-03:** tetopath's Oren-Nayar has no roughness of its own and reuses the glossy `roughness`, so switching models would change reflections too. A non-zero Diffuse Roughness is reported and the lobe stays Lambert. |
+| Coat IOR | `Input::CoatIor` | `coatIor` | **Fixed 2026-12-03:** the constant is written 1:1 (both default 1.5); a value outside tetopath's 1..4 clamps and is reported. |
+| Sheen tint | `Input::SheenTint` | `sheenColor` | **Fixed 2026-12-03:** Cycles' Sheen Tint and tetopath's `sheenColor` are both a colour multiplied into the sheen lobe; written 1:1 (white default). |
+| Coat tint | `Input::CoatTint` | no channel | **Fixed 2026-12-03:** a non-white tint with a coat on is reported; tetopath's coat stays clear. |
+| Dispersion | `Input::DispersionScale`, `Input::DispersionAbbe` | `dispersionMode`, `dispersion`, `dispersionScale` | **Fixed 2026-12-03:** a non-zero scale writes Abbe mode with the same Abbe number and scale (Cycles' two Principled sockets are OpenPBR's, OPM-Q02). tetopath resolves them to a Cauchy pair at plan time. |
+| AOVs / Render Output passes | `Settings.passes`, `Settings.values` | `OtConfig.aov_mask` + AOV buffers | The ABI carries the mask but only returns beauty. Needs an AOV snapshot or callback (ABI v3). |
+| Denoise | `Settings.denoise` | supervisor denoise config | The ABI has no denoise fields; the linear film is raw. tetopath's denoiser is a display-stage post. |
+| Light groups | `Settings.light_groups` | `PlanLight.collection` + group AOVs | Blocked on AOV delivery. |
+| Light linking | `SceneLight.light_membership`, `RenderMesh.light_set` | `PlanLight.include`/`exclude` (object/collection names) | The sets-to-names mapping is not built. |
+| Displacement | `RenderShader.displacement` | `PlanMaterial.displacement_*` | **Fixed 2026-12-04:** a Checker/Noise height writes `displacementAmount` (the Displacement Distance) and `displacementZero` 0, with each zone folded to its height so the plan-time bake reads the same offset. Image displacement, stacked layers and nodes are reported (tetopath loads plan images after mesh construction), and a zone outside −1..1 is reported because the bake has no clamp. |
+| Film scale | `RenderSettings.film_scale` | `Config.film_scale` | **Fixed 2026-12-04:** the Render item stores 1, 2 or 4 (the Kernel palette edits it) and the app sends it; the output stays the picture size and the CPU-oracle test pins a 2× render. Cycles renders at 1. |
+| Adaptive gate | `Settings.adaptive_threshold` (the Preview's Noise Threshold) | `adaptive`, `adaptiveStrength`, `adaptiveMinSamples` | **Fixed 2026-12-04:** decided that both thresholds are a relative standard error of the pixel mean, so the Preview's value is sent 1:1; 0 turns the gate off and keeps tetopath's own 0.33 strength. The Render item's `adaptive_min_samples` (new) is sent as `adaptiveMinSamples`. |
+| Lamps only | `Settings.lamps_only` | no direct channel | Would mean suppressing emissive-mesh contributions; not wired. |
+
+Already handled, not gaps: `Settings.time_limit` (preview.rs stops at the
+deadline), `Settings.rays.max_bounces` (`maxDepth`), `Settings.samples`
+(`spp`), `Settings.threads` (Metal uses the GPU; no CPU thread knob),
+`Settings.dicing_rate` (Operandi subdivides CPU-side before `RenderMesh`),
+and `Settings.region` (tetopath's R5 region is a display update, not a
+render region).
+
+## B. tetopath has it; Operandi has no data/UI
+
+- **Camera:** none open. Aperture aspect/roundedness/edge, central
+  obstruction, pixel aspect, perspective correction, optical vignette
+  distance/scale and the Seidel gate plus four coefficients are on
+  `CameraSettings` and wired (2026-12-04); Iris Blades/Rotation and Lens
+  Distortion were already wired. Cycles ignores the lens-shape rows.
+- **Lights:** exposure (EV), shadow samples/softness/bias, two-sided area
+  emission, light role (Key/Fill/Rim/Practical), bounce cards. Operandi's
+  `LightSettings` has no fields for these.
+- **Material:** none open; round edges and coat darkening are wired
+  (2026-12-03). There is no roundness control in Operandi, so tetopath
+  always gets the full round.
+- **Kernel:** the Neural radiance cache only; path termination power,
+  adaptive minimum samples and ray-cone filtering are wired (2026-12-04).
+- **Film:** the motion AOV; `film_scale` is wired (2026-12-04).
+- **Environment:** background visibility/intensity/colour and the horizon
+  channel. Operandi has layer visibility and intensity but no separate
+  background switch.
+
+`maxSubdivisionLevel` is not a gap: Operandi evaluates subdivision before
+building `RenderMesh`, so tetopath receives final triangles.
+
+## C. Operandi has it; tetopath cannot draw it
+
+- Materials: thin film, subsurface, anisotropy, specular tint, a metallic
+  mix, arbitrary shader node graphs.
+- Geometry: image displacement (procedural only), displacement of a stacked
+  or blended layer.
+- Lights: portal, IES/photometric, dome, cylinder and mesh lights.
+- Cameras: Spherical/Cylindrical panorama.
+- Film: a transparent (alpha) film; the ABI film is RGB only.
+- Transparency modes beyond opacity; glass/refraction modes are reported.
+
+These stay in the capability panel's "Not supported yet" list.
+
+## Suggested order
+
+1. **Ray depths, Maximum Radiance, World Lights Diffuse** — done 2026-12-03.
+2. **Coat IOR, sheen tint, dispersion** — done 2026-12-03. Diffuse model
+   stays reported, because tetopath's Oren-Nayar has no roughness of its own.
+3. **AOV delivery** — ABI v3; unlocks Render Output passes and light groups.
+4. **Denoise** — ABI fields plus a display-stage decision.
+5. **Displacement** — procedural done 2026-12-04; image displacement still
+   needs a tetopath change (plan images load after mesh construction).
+6. **Light groups / linking** — after AOV delivery and the sets-to-names
+   mapping.

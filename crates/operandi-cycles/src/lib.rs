@@ -18,7 +18,7 @@ pub use operandi_core::material_values::MaterialValue;
 pub use operandi_core::render_outputs::CryptomatteType;
 use operandi_core::scene::Scene;
 use operandi_core::shader_eval::{Context, Expr, Input, Principled, SeeThroughKind};
-use operandi_core::shader_tree::{AlphaType, NodeKind, ShaderChannels};
+use operandi_core::shader_tree::{AlphaType, NodeKind, ShaderChannels, ShaderTree};
 use operandi_core::texture_locator::Tiling;
 pub use outputs::{
     AA_OFF_NOTE, CryptoLayers, LPE_EMITTERS, LPE_LIGHTS, LPE_WORLD, OutputContext, UNSHADOWED_STEP,
@@ -83,6 +83,155 @@ impl RenderMesh {
                 })
             })
             .collect()
+    }
+}
+
+/// One procedural SDF surface carried to a renderer (program 0 the
+/// Mandelbulb, 1 the Menger sponge, 2 the quaternion Julia set, 3 the
+/// Mandelbox, 4 the quaternion Mandelbrot, 5 the Sierpinski tetrahedron,
+/// 6 the Mandelbulb Julia, 7 the Burning Ship, 8 the Mandelbar, 9 the
+/// Celtic, 10 the bicomplex Mandelbrot). It has no mesh and no transform
+/// of its own: `center`, `scale` and the bounds already describe its world
+/// placement. Engines that cannot raymarch it (Cycles) ignore the list and
+/// report it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderSdf {
+    pub program: u32,
+    pub power: f64,
+    pub iterations: u32,
+    pub center: [f64; 3],
+    pub scale: f64,
+    pub bounds_min: [f64; 3],
+    pub bounds_max: [f64; 3],
+    pub epsilon: f64,
+    pub max_steps: u32,
+    pub max_distance: f64,
+    pub bailout: f64,
+    /// Julia constant (x, y, z, w): all four for program 2, only `w` for
+    /// program 4 (the Mandelbrot's slice), x/y/z for program 6 (the triplex
+    /// constant) and only `w` for program 10 (the bicomplex slice).
+    pub julia_c: [f64; 4],
+    /// Mandelbox box-fold scale (program 3); at least 1 in magnitude.
+    pub fold_scale: f64,
+    /// Mandelbox sphere-fold inner radius (program 3), > 0.
+    pub min_radius: f64,
+    /// Mandelbox sphere-fold outer radius (program 3), > `min_radius`.
+    pub fixed_radius: f64,
+    /// The item's name, for reports and scene item names.
+    pub name: String,
+    /// The material tag the surface renders with; empty is the scene's
+    /// `Default` material. The packet links this tag's surface and OSL
+    /// program, so a fractal shades like any other surface.
+    pub material: String,
+    /// The surface `material` compiles to, or `None` for the studio clay.
+    /// It is the same value a mesh with that tag carries, so the packet
+    /// emits one Material for both.
+    pub shader: Option<RenderShader>,
+    /// Why the item's transform cannot place the field (rotation or
+    /// non-uniform scale), when it cannot. A packet reports these instead
+    /// of drawing a different shape.
+    pub placement_problem: Option<String>,
+}
+
+impl RenderSdf {
+    /// tetopath's `PlanSdf` ranges, named by row: a saved scene validates
+    /// at load, but a caller can hand `Settings` anything. Rows a program
+    /// does not use are not checked (the packet keeps their defaults).
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !matches!(self.program, 0..=10) {
+            return Err(format!(
+                "program {} is not a built-in SDF program (0 Mandelbulb, 1 Menger sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, 6 Mandelbulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, 10 Bicomplex)",
+                self.program
+            ));
+        }
+        let positive = |value: f64, row: &str| -> std::result::Result<(), String> {
+            if value.is_finite() && value > 0.0 {
+                Ok(())
+            } else {
+                Err(format!("{row} must be greater than 0"))
+            }
+        };
+        let finite = |value: f64, row: &str| -> std::result::Result<(), String> {
+            if value.is_finite() {
+                Ok(())
+            } else {
+                Err(format!("{row} must be finite"))
+            }
+        };
+        match self.program {
+            0 => {
+                positive(self.power, "power")?;
+                positive(self.bailout, "bailout")?;
+            }
+            2 => {
+                positive(self.power, "power")?;
+                if !(2.0..=8.0).contains(&self.power) || self.power.fract().abs() > 1e-9 {
+                    return Err("power must be a whole number 2..8 for the Julia program".into());
+                }
+                positive(self.bailout, "bailout")?;
+                for (axis, value) in ["x", "y", "z", "w"].iter().zip(self.julia_c) {
+                    finite(value, &format!("juliaC {axis}"))?;
+                }
+            }
+            3 => {
+                finite(self.fold_scale, "foldScale")?;
+                if self.fold_scale.abs() < 1.0 {
+                    return Err("foldScale must be at least 1 in magnitude".into());
+                }
+                positive(self.min_radius, "minRadius")?;
+                positive(self.fixed_radius, "fixedRadius")?;
+                if self.fixed_radius <= self.min_radius {
+                    return Err("fixedRadius must be greater than minRadius".into());
+                }
+            }
+            4 => {
+                positive(self.power, "power")?;
+                if !(2.0..=8.0).contains(&self.power) || self.power.fract().abs() > 1e-9 {
+                    return Err(
+                        "power must be a whole number 2..8 for the Quaternion program".into(),
+                    );
+                }
+                positive(self.bailout, "bailout")?;
+                finite(self.julia_c[3], "sliceW")?;
+            }
+            6 => {
+                positive(self.power, "power")?;
+                positive(self.bailout, "bailout")?;
+                for (axis, value) in ["x", "y", "z"].iter().zip(&self.julia_c[..3]) {
+                    finite(*value, &format!("juliaC {axis}"))?;
+                }
+            }
+            7..=9 => {
+                positive(self.power, "power")?;
+                positive(self.bailout, "bailout")?;
+            }
+            10 => {
+                positive(self.bailout, "bailout")?;
+                finite(self.julia_c[3], "sliceW")?;
+            }
+            _ => {}
+        }
+        if !(1..=64).contains(&self.iterations) {
+            return Err("iterations must be 1..64".into());
+        }
+        positive(self.epsilon, "epsilon")?;
+        if !(1..=4096).contains(&self.max_steps) {
+            return Err("maxSteps must be 1..4096".into());
+        }
+        positive(self.max_distance, "maxDistance")?;
+        positive(self.scale, "scale")?;
+        for (axis, (lo, hi)) in self.bounds_min.iter().zip(&self.bounds_max).enumerate() {
+            if !lo.is_finite() || !hi.is_finite() {
+                return Err(format!("bounds must be finite on axis {axis}"));
+            }
+            if lo >= hi {
+                return Err("boundsMin must be less than boundsMax on every axis".into());
+            }
+        }
+        if self.center.iter().any(|v| !v.is_finite()) {
+            return Err("center must be finite".into());
+        }
+        Ok(())
     }
 }
 
@@ -283,6 +432,10 @@ pub struct RenderShader {
     /// Rounded Edge Width in metres (0 = none) and the see-through
     /// absorption (colour, density per metre; density 0 = none).
     pub rounded_edge: f32,
+    /// OpenPBR coat_darkening (linear 0..1): how strongly the coat
+    /// attenuates the base. Cycles always darkens; tetopath's channel is
+    /// written from this so both engines show the same material.
+    pub coat_darkening: f32,
     pub absorption: ([f32; 3], f32),
     /// OpenPBR (OPM-03): the see-through inside's scattering (colour,
     /// density per metre, anisotropy; density 0 = none), Thin Wall, and
@@ -299,6 +452,10 @@ pub struct RenderShader {
     /// Per material value (`MaterialValue::ALL` order): the node an output
     /// AOV writes, or -1 (material_values.rs).
     pub values: [i32; MaterialValue::COUNT],
+    /// The material tag's inline OSL surface, if it has one. Cycles has no
+    /// OSL interpreter and renders the Principled values; the tetopath
+    /// packet compiles this into an `OslShader` item (osl.rs).
+    pub osl: Option<operandi_core::osl::OslShader>,
 }
 
 /// A node graph for the C bridge's general node list (NM-30).
@@ -439,6 +596,7 @@ impl RenderShader {
                 fog: Fog::of(&p.shader),
             },
             rounded_edge: p.rounded_edge.unwrap_or(0.0) as f32,
+            coat_darkening: p.coat_darkening as f32,
             absorption: p
                 .absorption
                 .map_or(([1.0; 3], 0.0), |(c, d)| (c.map(|v| v as f32), d as f32)),
@@ -450,6 +608,7 @@ impl RenderShader {
             output_groups: 0,
             node_graph: None,
             values: [-1; MaterialValue::COUNT],
+            osl: None,
         };
         let mut seen: Vec<(Expr, bool, i32)> = Vec::new();
         // Colour inputs read their pictures as sRGB; numbers (roughness,
@@ -1697,6 +1856,7 @@ pub fn light_volumes(scene: &Scene) -> Result<Vec<RenderMesh>> {
                 lightgroup: None,
                 look: SurfaceLook::default(),
                 rounded_edge: 0.0,
+                coat_darkening: 1.0,
                 absorption: ([1.0; 3], 0.0),
                 scatter: ([1.0; 3], 0.0, 0.0),
                 thin_wall: false,
@@ -1704,6 +1864,7 @@ pub fn light_volumes(scene: &Scene) -> Result<Vec<RenderMesh>> {
                 output_groups: 0,
                 node_graph: None,
                 values: [-1; MaterialValue::COUNT],
+                osl: None,
             }),
         });
     }
@@ -2026,12 +2187,81 @@ pub fn environment_fog_color(world: &[EnvironmentLayer]) -> [f32; 3] {
 pub const STUDIO_WORLD_COLOR: [f32; 3] = [0.55, 0.6, 0.7];
 pub const STUDIO_WORLD_STRENGTH: f32 = 0.6;
 
+/// A camera's render-only lens shape (tetopath's C3/C3b/C3d/C3e channels).
+/// Cycles has no matching controls, so it ignores these; the `View` still
+/// fixes the picture's framing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LensShape {
+    pub aperture_aspect: f64,
+    pub aperture_roundedness: f64,
+    pub aperture_edge: f64,
+    pub central_obstruction: f64,
+    pub pixel_aspect: f64,
+    pub perspective_correction: bool,
+    pub optical_vignette_distance: f64,
+    pub optical_vignette_scale: f64,
+    pub seidel_aberrations: bool,
+    pub spherical_aberration: f64,
+    pub coma: f64,
+    pub astigmatism: f64,
+    pub field_curvature: f64,
+}
+
+impl Default for LensShape {
+    fn default() -> Self {
+        Self {
+            aperture_aspect: 1.0,
+            aperture_roundedness: 0.0,
+            aperture_edge: 0.0,
+            central_obstruction: 0.0,
+            pixel_aspect: 1.0,
+            perspective_correction: false,
+            optical_vignette_distance: 0.0,
+            optical_vignette_scale: 1.0,
+            seidel_aberrations: false,
+            spherical_aberration: 0.0,
+            coma: 0.0,
+            astigmatism: 0.0,
+            field_curvature: 0.0,
+        }
+    }
+}
+
+impl LensShape {
+    /// The camera item's lens shape.
+    pub fn of(camera: &operandi_core::camera_light::CameraSettings) -> Self {
+        Self {
+            aperture_aspect: camera.aperture_aspect,
+            aperture_roundedness: camera.aperture_roundedness,
+            aperture_edge: camera.aperture_edge,
+            central_obstruction: camera.central_obstruction,
+            pixel_aspect: camera.pixel_aspect,
+            perspective_correction: camera.perspective_correction,
+            optical_vignette_distance: camera.optical_vignette_distance,
+            optical_vignette_scale: camera.optical_vignette_scale,
+            seidel_aberrations: camera.seidel_aberrations,
+            spherical_aberration: camera.spherical_aberration,
+            coma: camera.coma,
+            astigmatism: camera.astigmatism,
+            field_curvature: camera.field_curvature,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub width: u32,
     pub height: u32,
     pub samples: u32,
     pub view: View,
+    /// The scene camera's film back in metres and its Lens Distortion
+    /// (CP-V16, -1..1). The `View` still fixes the picture; tetopath reads
+    /// both for its lens, Cycles reads the camera item itself. Through the
+    /// viewport camera this is the 36 mm film and no distortion.
+    pub film_width_m: f64,
+    pub lens_distortion: f64,
+    /// The camera item's render-only lens shape (tetopath).
+    pub lens: LensShape,
     /// Direction sunlight travels, from the sun toward the scene.
     pub sun_direction: DVec3,
     pub sun_strength: f32,
@@ -2046,6 +2276,9 @@ pub struct Settings {
     pub denoise: bool,
     /// The scene's lights. When set they replace the studio sun.
     pub lights: Option<Vec<SceneLight>>,
+    /// Procedural SDF surfaces (`scene_sdfs`). tetopath raymarches them;
+    /// Cycles ignores the list and the app reports it.
+    pub sdfs: Vec<RenderSdf>,
     /// LP-DM-01: dome lights' even world radiance (`scene_dome`).
     pub dome: [f32; 3],
     /// LP-22: a pass per light group name (`scene_light_groups`).
@@ -2086,6 +2319,9 @@ pub struct Settings {
     /// Group D: only light items light the scene, glowing surfaces light
     /// nothing (the Illumination (Unshadowed) helper render, RO-Q19).
     pub lamps_only: bool,
+    /// tetopath's internal film scale (1, 2 or 4), box-resolved to the
+    /// picture size. Cycles renders at 1.
+    pub film_scale: u32,
 }
 
 /// Kinds of light a render traces. Off means: no light casts shadows, or
@@ -2138,6 +2374,13 @@ pub struct Rays {
     /// Direct Caustics: caustics-only lights (`SceneLight::caustics_only`)
     /// cast caustics through see-through Glass onto the other meshes.
     pub direct_caustics: bool,
+    /// tetopath's path termination power; 0 leaves its estimator's own
+    /// Russian roulette on.
+    pub path_termination_power: f32,
+    /// Fewest samples tetopath's adaptive gate takes.
+    pub adaptive_min_samples: u32,
+    /// tetopath's ray-cone texture filtering (Metal only).
+    pub ray_cone_filtering: bool,
 }
 
 impl Default for Rays {
@@ -2155,6 +2398,9 @@ impl Rays {
             max_radiance: r.max_radiance as f32,
             caustics: [r.caustics.reflective(), r.caustics.refractive()],
             direct_caustics: r.direct_caustics.enabled,
+            path_termination_power: r.path_termination_power as f32,
+            adaptive_min_samples: r.adaptive_min_samples,
+            ray_cone_filtering: r.ray_cone_filtering,
         }
     }
 }
@@ -2332,6 +2578,9 @@ impl Settings {
             height,
             samples: 16,
             view,
+            film_width_m: 0.036,
+            lens_distortion: 0.0,
+            lens: LensShape::default(),
             sun_direction: if sun == DVec3::ZERO { -DVec3::Y } else { sun },
             sun_strength: 3.0,
             world: vec![EnvironmentLayer::flat(
@@ -2343,6 +2592,7 @@ impl Settings {
             gpu: true,
             denoise: true,
             lights: None,
+            sdfs: Vec::new(),
             dome: [0.0; 3],
             light_groups: Vec::new(),
             passes: Vec::new(),
@@ -2359,6 +2609,7 @@ impl Settings {
             world_lights_diffuse: true,
             world_lightgroup: None,
             lamps_only: false,
+            film_scale: 1,
         }
     }
 
@@ -2799,6 +3050,7 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
         lightgroup: (!light.lpe_label.is_empty()).then(|| light.lpe_label.clone()),
         look: SurfaceLook::default(),
         rounded_edge: 0.0,
+        coat_darkening: 1.0,
         absorption: ([1.0; 3], 0.0),
         scatter: ([1.0; 3], 0.0, 0.0),
         thin_wall: false,
@@ -2806,6 +3058,7 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
         output_groups: 0,
         node_graph: None,
         values: [-1; MaterialValue::COUNT],
+        osl: None,
     })
 }
 
@@ -3003,6 +3256,173 @@ pub fn shading_notes(scene: &Scene) -> Vec<String> {
 /// space with its world matrix as the transform, one mesh per item and
 /// shader tree surface. Polylines and polygons
 /// that can't be triangulated are skipped.
+/// Everything a tagged surface needs that does not change per polygon.
+struct SurfaceQuery<'a> {
+    scene: &'a Scene,
+    tree: &'a ShaderTree,
+    /// The item whose surface is evaluated; its ancestors, locators and
+    /// material masks apply.
+    item: u64,
+    ancestors: &'a [u64],
+    locators: &'a [operandi_core::texture_locator::LocatorFrame],
+    material_values: &'a [MaterialValue],
+    any_material_value_output: bool,
+    clay: &'a [Principled],
+}
+
+/// What one material tag renders as: the tree's surface and the shader
+/// compiled from it (with the tag's OSL program). `None` means the studio
+/// clay.
+struct TaggedSurface {
+    principled: Option<Principled>,
+    shader: Option<RenderShader>,
+}
+
+/// Evaluates `tag` (plus its part and selection sets) through the shader
+/// tree. Meshes and SDF items share this, so one tag means one surface.
+fn tagged_surface(
+    query: &SurfaceQuery<'_>,
+    tag: &str,
+    part: Option<&str>,
+    sets: &[&str],
+    has_uvs: bool,
+) -> TaggedSurface {
+    // OSL lives on the material tag, not on the tree surface: the tag is
+    // the stable name the tetopath packet links by.
+    let osl = query.scene.material(tag).and_then(|m| m.osl.clone());
+    let ctx = Context {
+        item: query.item,
+        ancestors: query.ancestors,
+        material: tag,
+        part,
+        sets,
+        locators: query.locators,
+    };
+    let mut surface = query
+        .tree
+        .evaluate(&ctx)
+        .principled_with_values(query.material_values);
+    if !has_uvs {
+        surface = surface.without_uvs();
+    }
+    // RO-Q03 v2: which grouped outputs this context fills.
+    let bits = query.tree.output_group_bits(&ctx);
+    // MV-Q07: with material-value outputs no surface is swapped for the
+    // clay, whose shader writes no values.
+    let principled = (!query.clay.contains(&surface.normalized())
+        || bits != 0
+        || query.any_material_value_output
+        || osl.is_some())
+    .then_some(surface);
+    let shader = principled.as_ref().map(|p| {
+        let mut shader = RenderShader::compile_through_graph(p, query.scene);
+        shader.output_groups = bits;
+        shader.osl = osl;
+        shader
+    });
+    TaggedSurface { principled, shader }
+}
+
+/// The scene's procedural SDF surfaces (sdf.rs), placed in world space.
+///
+/// The item transform moves and uniformly scales the field: `center` is the
+/// world translation, `scale` the field size times that uniform scale, and
+/// the bounds are scaled around the centre. Rotation and non-uniform scale
+/// are carried as `placement_problem` so a renderer reports them instead of
+/// drawing a different shape.
+pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
+    let mut out = Vec::new();
+    let tree = scene.shading_tree();
+    // The same surface setup a mesh uses, so a tag shades a fractal exactly
+    // as it shades a polygon.
+    let clay = Principled::clay_surfaces();
+    let wanted_values = outputs::output_values(&tree.render_outputs());
+    let material_values: Vec<MaterialValue> = wanted_values
+        .iter()
+        .copied()
+        .filter(|v| !v.is_geometry())
+        .collect();
+    let any_material_value_output = !wanted_values.is_empty();
+    for item in scene.items.iter().filter(|i| scene.shows(i)) {
+        let Some(sdf) = &item.sdf else {
+            continue;
+        };
+        let Ok(world) = scene.world_matrix(item.id) else {
+            continue;
+        };
+        let center = world.transform_point3(DVec3::ZERO);
+        let x = world.x_axis.truncate();
+        let y = world.y_axis.truncate();
+        let z = world.z_axis.truncate();
+        let (sx, sy, sz) = (x.length(), y.length(), z.length());
+        const EPS: f64 = 1e-9;
+        let mut problems = Vec::new();
+        if sx <= EPS || sy <= EPS || sz <= EPS {
+            problems.push("zero scale");
+        } else {
+            let axes = [(x / sx, DVec3::X), (y / sy, DVec3::Y), (z / sz, DVec3::Z)];
+            if axes
+                .iter()
+                .any(|(unit, axis)| (*unit - *axis).length() > 1e-6)
+            {
+                problems.push("rotation");
+            }
+            if (sx - sy).abs() > EPS || (sy - sz).abs() > EPS || (sx - sz).abs() > EPS {
+                problems.push("non-uniform scale");
+            }
+        }
+        let uniform = if sx > EPS { sx } else { 1.0 };
+        let bounds = |v: [f64; 3]| -> [f64; 3] {
+            [
+                center.x + v[0] * uniform,
+                center.y + v[1] * uniform,
+                center.z + v[2] * uniform,
+            ]
+        };
+        // A fractal has no UVs and no polygon part or selection-set tags.
+        let ancestors = scene.item_ancestors(item.id);
+        let locators = scene.locator_frames(item.id);
+        let query = SurfaceQuery {
+            scene,
+            tree: &tree,
+            item: item.id,
+            ancestors: &ancestors,
+            locators: &locators,
+            material_values: &material_values,
+            any_material_value_output,
+            clay: &clay,
+        };
+        let surface = tagged_surface(&query, &sdf.material, None, &[], false);
+        out.push(RenderSdf {
+            program: sdf.program.number(),
+            power: sdf.power,
+            iterations: sdf.iterations,
+            center: center.to_array(),
+            scale: sdf.scale * uniform,
+            bounds_min: bounds(sdf.bounds_min),
+            bounds_max: bounds(sdf.bounds_max),
+            epsilon: sdf.epsilon,
+            max_steps: sdf.max_steps,
+            max_distance: sdf.max_distance,
+            bailout: sdf.bailout,
+            julia_c: sdf.julia_c,
+            fold_scale: sdf.fold_scale,
+            min_radius: sdf.min_radius,
+            fixed_radius: sdf.fixed_radius,
+            name: item.name.clone(),
+            material: sdf.material.clone(),
+            shader: surface.shader,
+            placement_problem: (!problems.is_empty()).then(|| {
+                format!(
+                    "{} cannot be represented by the SDF field",
+                    problems.join(" and ")
+                )
+            }),
+        });
+    }
+    out
+}
+
 pub fn scene_meshes(scene: &Scene) -> Result<Vec<RenderMesh>> {
     scene_meshes_at(scene, true)
 }
@@ -3128,6 +3548,16 @@ fn scene_meshes_of(
         let mut contexts: std::collections::HashMap<Key, usize> = std::collections::HashMap::new();
         // Per group: render point of each item point it uses.
         let mut splits: Vec<std::collections::HashMap<u32, u32>> = Vec::new();
+        let query = SurfaceQuery {
+            scene,
+            tree: &tree,
+            item: shade_id,
+            ancestors: &ancestors,
+            locators: &locators,
+            material_values: &material_values,
+            any_material_value_output: !wanted_values.is_empty(),
+            clay: &clay,
+        };
         for (index, face) in mesh.faces.iter().enumerate() {
             let Ok(tris) = mesh.surface_triangles(index) else {
                 continue;
@@ -3140,36 +3570,19 @@ fn scene_meshes_of(
             let g = match contexts.get(&key) {
                 Some(&g) => g,
                 None => {
-                    let ctx = Context {
-                        item: shade_id,
-                        ancestors: &ancestors,
-                        material: key.0,
-                        part: key.1,
-                        sets: key.2,
-                        locators: &locators,
-                    };
-                    let mut surface = tree.evaluate(&ctx).principled_with_values(&material_values);
-                    if !has_uvs {
-                        surface = surface.without_uvs();
-                    }
-                    // RO-Q03 v2: which grouped outputs this context fills.
-                    let bits = tree.output_group_bits(&ctx);
-                    // MV-Q07: with material-value outputs no surface is
-                    // swapped for the clay, whose shader writes no values.
-                    let principled = (!clay.contains(&surface.normalized())
-                        || bits != 0
-                        || !wanted_values.is_empty())
-                    .then_some(surface);
+                    let TaggedSurface { principled, shader } =
+                        tagged_surface(&query, key.0, key.1, key.2, has_uvs);
                     let g = match groups.iter().position(|(p, r)| {
-                        *p == principled && r.shader.as_ref().map_or(0, |s| s.output_groups) == bits
+                        *p == principled
+                            && r.shader.as_ref().map_or(0, |s| s.output_groups)
+                                == shader.as_ref().map_or(0, |s| s.output_groups)
+                            // Two tags can evaluate to the same surface; their
+                            // OSL programs are still different.
+                            && r.shader.as_ref().and_then(|s| s.osl.as_ref())
+                                == shader.as_ref().and_then(|s| s.osl.as_ref())
                     }) {
                         Some(g) => g,
                         None => {
-                            let shader = principled.as_ref().map(|p| {
-                                let mut shader = RenderShader::compile_through_graph(p, scene);
-                                shader.output_groups = bits;
-                                shader
-                            });
                             groups.push((
                                 principled,
                                 RenderMesh {
@@ -8710,6 +9123,145 @@ mod tests {
         }
         assert!(misses.is_empty(), "{}", misses.join("; "));
     }
+
+    #[test]
+    fn scene_sdfs_places_a_mandelbulb_in_world_space() {
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        let item = scene.item_mut(id).unwrap();
+        item.transform.translation = DVec3::new(3.0, 0.0, 0.0);
+        item.transform.scale = DVec3::splat(2.0);
+        let sdfs = scene_sdfs(&scene);
+        assert_eq!(sdfs.len(), 1);
+        let sdf = &sdfs[0];
+        assert_eq!(sdf.program, 0);
+        assert_eq!(sdf.power, 8.0);
+        assert_eq!(sdf.iterations, 10);
+        assert_eq!(sdf.max_steps, 128);
+        assert_eq!(sdf.center, [3.0, 0.0, 0.0]);
+        assert_eq!(sdf.scale, 2.0, "base scale 1 times the item scale 2");
+        assert_eq!(sdf.bounds_min, [0.0, -3.0, -3.0]);
+        assert_eq!(sdf.bounds_max, [6.0, 3.0, 3.0]);
+        assert_eq!(sdf.placement_problem, None);
+        sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_material_tag() {
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        // The empty tag is the scene's Default material.
+        assert_eq!(scene_sdfs(&scene)[0].material, "");
+        scene.item_mut(id).unwrap().sdf.as_mut().unwrap().material = "Wax".into();
+        assert_eq!(scene_sdfs(&scene)[0].material, "Wax");
+    }
+
+    #[test]
+    fn scene_sdfs_reports_a_transform_it_cannot_represent() {
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        scene.item_mut(id).unwrap().transform.rotation.y = 0.5;
+        let sdf = &scene_sdfs(&scene)[0];
+        assert!(
+            sdf.placement_problem
+                .as_deref()
+                .unwrap()
+                .contains("rotation")
+        );
+
+        scene.item_mut(id).unwrap().transform.rotation = DVec3::ZERO;
+        scene.item_mut(id).unwrap().transform.scale = DVec3::new(1.0, 2.0, 1.0);
+        let sdf = &scene_sdfs(&scene)[0];
+        assert!(
+            sdf.placement_problem
+                .as_deref()
+                .unwrap()
+                .contains("non-uniform")
+        );
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_menger_program_number() {
+        let mut scene = Scene::default();
+        scene.add_menger_sponge(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 1);
+        assert_eq!(sdf.iterations, 5);
+        assert_eq!(sdf.placement_problem, None);
+        sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_julia_and_mandelbox_rows() {
+        let mut scene = Scene::default();
+        let julia = scene.add_julia(None).unwrap();
+        let mandelbox = scene.add_mandelbox(None).unwrap();
+        scene.add_quaternion(None).unwrap();
+        let sdfs = scene_sdfs(&scene);
+        let j = sdfs.iter().find(|s| s.name == "Julia").unwrap();
+        assert_eq!(j.program, 2);
+        assert_eq!(j.julia_c, [-0.2, 0.6, 0.2, 0.2]);
+        j.validate().unwrap();
+        let b = sdfs.iter().find(|s| s.name == "Mandelbox").unwrap();
+        assert_eq!(b.program, 3);
+        assert_eq!(
+            (b.fold_scale, b.min_radius, b.fixed_radius),
+            (-1.5, 0.5, 1.0)
+        );
+        b.validate().unwrap();
+        let q = sdfs.iter().find(|s| s.name == "Quaternion").unwrap();
+        assert_eq!(q.program, 4);
+        assert_eq!(q.power, 2.0);
+        assert_eq!(q.julia_c[3], 0.0);
+        q.validate().unwrap();
+        assert_ne!(julia, mandelbox);
+    }
+
+    #[test]
+    fn render_sdf_validation_names_the_out_of_range_row() {
+        let sdf = RenderSdf {
+            program: 0,
+            power: 8.0,
+            iterations: 10,
+            center: [0.0; 3],
+            scale: 1.0,
+            bounds_min: [-1.5; 3],
+            bounds_max: [1.5; 3],
+            epsilon: 0.001,
+            max_steps: 128,
+            max_distance: 100.0,
+            bailout: 2.0,
+            julia_c: [-0.2, 0.6, 0.2, 0.2],
+            fold_scale: -1.5,
+            min_radius: 0.5,
+            fixed_radius: 1.0,
+            name: "Bulb".into(),
+            material: String::new(),
+            shader: None,
+            placement_problem: None,
+        };
+        sdf.validate().unwrap();
+        let mut bad = sdf.clone();
+        bad.iterations = 65;
+        assert_eq!(bad.validate().unwrap_err(), "iterations must be 1..64");
+        let mut bad = sdf.clone();
+        bad.bounds_max = [-2.0, 1.5, 1.5];
+        assert!(bad.validate().unwrap_err().contains("boundsMin"));
+        let mut bad = sdf.clone();
+        bad.program = 4;
+        bad.power = 2.5;
+        assert!(bad.validate().unwrap_err().contains("Quaternion"));
+        let mut good = sdf.clone();
+        good.program = 10;
+        assert!(good.validate().is_ok());
+        let mut bad = sdf.clone();
+        bad.program = 11;
+        assert!(
+            bad.validate()
+                .unwrap_err()
+                .contains("not a built-in SDF program")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -8739,8 +9291,11 @@ mod material_extras_tests;
 #[cfg(test)]
 mod caustics_tests;
 
+#[cfg(all(test, feature = "cycles"))]
+mod camera_framing_tests;
 #[cfg(test)]
 mod emission_units_tests;
+
 #[cfg(all(test, feature = "cycles"))]
 mod render_fixes_tests;
 
@@ -8764,6 +9319,9 @@ mod node_graph_tests;
 
 #[cfg(test)]
 mod openpbr_tests;
+
+#[cfg(test)]
+mod osl_render_tests;
 
 #[cfg(test)]
 mod patch_render_tests;

@@ -1079,6 +1079,7 @@ impl Operandi {
                     self.sync_uv_tool_space(false);
                     self.view_ui(ui);
                     self.view_properties_popover(ui, view);
+                    self.render_popover(ui, view);
                 }
             });
             self.cameras.insert(view, self.camera.clone());
@@ -1101,6 +1102,7 @@ impl Operandi {
                 } else {
                     self.view_ui(ui);
                     self.view_properties_popover(ui, view);
+                    self.render_popover(ui, view);
                 }
             });
             self.view_passive = false;

@@ -3,6 +3,7 @@
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -27,6 +28,7 @@ Standard
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -51,6 +53,7 @@ Standard
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -75,6 +78,7 @@ Standard
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -99,6 +103,7 @@ Standard
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -123,6 +128,7 @@ Standard
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree
@@ -147,6 +153,7 @@ Standard
   [x] Model (greyed: Finish the open dialog, menu or drag first)
   UV (greyed: Finish the open dialog, menu or drag first)
   Animate (greyed: Finish the open dialog, menu or drag first)
+  Render (greyed: Finish the open dialog, menu or drag first)
 > Panels
   [x] Items (greyed: Finish the open dialog, menu or drag first)
   [x] Shader Tree (greyed: Finish the open dialog, menu or drag first)
@@ -171,6 +178,7 @@ Standard (greyed: Finish the open dialog, menu or drag first)
   [x] Model
   UV
   Animate
+  Render
 > Panels
   [x] Items
   [x] Shader Tree

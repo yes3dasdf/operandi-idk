@@ -511,6 +511,8 @@ impl Operandi {
         settings.denoise = self.editor.scene.render_denoise();
         settings.adaptive_threshold = scene_render.adaptive_threshold as f32;
         settings.rays = operandi_cycles::Rays::from_render(&scene_render);
+        // tetopath's internal film scale; the Cycles path renders at 1.
+        settings.film_scale = scene_render.film_scale;
         // Group D: Light Path Expressions' light groups, Shaded AA
         // Samples' pass, and the notes they leave for the status line.
         let output_context = operandi_cycles::OutputContext::of(&self.editor.scene, &settings);

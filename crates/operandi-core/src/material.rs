@@ -52,6 +52,11 @@ pub struct Material {
     /// Stored only; see SPECIFICATION_QUESTIONS.md (MAT-Q01).
     #[serde(default)]
     pub add_to_library: bool,
+    /// An inline OSL surface for this tag (osl.rs). None keeps the
+    /// ordinary Principled surface. Cycles ignores it and renders the
+    /// Principled values; tetopath compiles it into `Material.osl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub osl: Option<crate::osl::OslShader>,
 }
 impl Default for Material {
     fn default() -> Self {
@@ -65,6 +70,7 @@ impl Default for Material {
             smoothing: true,
             make_default: false,
             add_to_library: false,
+            osl: None,
         }
     }
 }
@@ -76,6 +82,9 @@ impl Material {
         }
         if !unit(self.diffuse) || !unit(self.specular) {
             return Err("Material Diffuse and Specular must be between 0% and 100%".into());
+        }
+        if let Some(osl) = &self.osl {
+            osl.validate()?;
         }
         Ok(())
     }

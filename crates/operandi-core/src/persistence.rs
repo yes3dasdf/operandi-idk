@@ -19,13 +19,56 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = MULTIRES_VERSION;
+const CURRENT_VERSION: u32 = CAMERA_SHAPE_VERSION;
+/// Version 67: the camera's render-only lens shape (aperture aspect,
+/// roundedness, edge, central obstruction, pixel aspect, perspective
+/// correction, optical vignette and Seidel aberrations). A v66 build would
+/// refuse the unknown fields; a camera at their defaults keeps its older
+/// number.
+const CAMERA_SHAPE_VERSION: u32 = 67;
+fn has_v67_camera_shape(scene: &Scene) -> bool {
+    let base = crate::camera_light::CameraSettings::default();
+    scene
+        .items
+        .iter()
+        .filter_map(|i| i.camera.as_ref())
+        .any(|c| {
+            c.aperture_aspect != base.aperture_aspect
+                || c.aperture_roundedness != base.aperture_roundedness
+                || c.aperture_edge != base.aperture_edge
+                || c.central_obstruction != base.central_obstruction
+                || c.pixel_aspect != base.pixel_aspect
+                || c.perspective_correction != base.perspective_correction
+                || c.optical_vignette_distance != base.optical_vignette_distance
+                || c.optical_vignette_scale != base.optical_vignette_scale
+                || c.seidel_aberrations != base.seidel_aberrations
+                || c.spherical_aberration != base.spherical_aberration
+                || c.coma != base.coma
+                || c.astigmatism != base.astigmatism
+                || c.field_curvature != base.field_curvature
+        })
+}
+/// Version 66: tetopath-only kernel rows on the Render item (film scale,
+/// path termination power, adaptive minimum samples, ray-cone filtering).
+/// Cycles has no notion of them; a scene at their defaults keeps its older
+/// number.
+const TETOPATH_KERNEL_VERSION: u32 = 66;
+fn has_v66_tetopath_kernel(scene: &Scene) -> bool {
+    scene.render.has_tetopath_kernel_rows()
+}
 /// Version 64: multiresolution meshes (`Item::multires`, multires.rs). A
 /// v63 build would refuse the unknown field; a scene without one keeps its
 /// older number.
 const MULTIRES_VERSION: u32 = 64;
 fn has_v64_multires(scene: &Scene) -> bool {
     scene.items.iter().any(|i| i.multires.is_some())
+}
+/// Version 65: procedural SDF items (`Item::sdf`, sdf.rs). A v64 build
+/// would refuse the unknown field; a scene without one keeps its older
+/// number.
+const SDF_VERSION: u32 = 65;
+fn has_v65_sdf(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| i.sdf.is_some())
 }
 /// Version 63: character rigs (`Rig::characters`, character_rig.rs) and
 /// their Guide locators. A v62 build would refuse the unknown field.
@@ -602,7 +645,13 @@ fn encode_document(scene: &Scene, preset: Option<&crate::preset::PresetHeader>) 
     let data = serde_json::to_vec_pretty(&Document {
         format: "Operandi".into(),
         preset: preset.cloned(),
-        version: if has_v64_multires(scene) {
+        version: if has_v67_camera_shape(scene) {
+            CAMERA_SHAPE_VERSION
+        } else if has_v66_tetopath_kernel(scene) {
+            TETOPATH_KERNEL_VERSION
+        } else if has_v65_sdf(scene) {
+            SDF_VERSION
+        } else if has_v64_multires(scene) {
             MULTIRES_VERSION
         } else if has_v63_characters(scene) {
             CHARACTER_RIG_VERSION
@@ -769,6 +818,15 @@ fn decode_document(
     }
     if doc.version < RENDER_OUTPUTS_D_VERSION && has_v55_outputs(&doc.scene) {
         return Err("These Render Outputs require native version 55".into());
+    }
+    if doc.version < CAMERA_SHAPE_VERSION && has_v67_camera_shape(&doc.scene) {
+        return Err("Camera lens shape settings require native version 67".into());
+    }
+    if doc.version < TETOPATH_KERNEL_VERSION && has_v66_tetopath_kernel(&doc.scene) {
+        return Err("tetopath kernel settings require native version 66".into());
+    }
+    if doc.version < SDF_VERSION && has_v65_sdf(&doc.scene) {
+        return Err("SDF items require native version 65".into());
     }
     if doc.version < MULTIRES_VERSION && has_v64_multires(&doc.scene) {
         return Err("Multiresolution meshes require native version 64".into());

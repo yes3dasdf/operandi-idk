@@ -9759,3 +9759,7 @@ Built without a behaviour spec (Jason approved the feature; none of this was obs
 - MR-Q06 Topology changes (any tool adding or removing polygons) while the mesh is multiresolution leave the detail unable to follow: stepping and Add Level refuse with a reason, the read-out says "polygons changed", Apply Multiresolution keeps the mesh as it is; undo restores.
 - MR-Q07 Attenuate (SCT-43) fades the current level's detail toward the smoothed level below (the level with no detail of its own); greyed at level 0 and on plain meshes. Its Amount (25 %) is the share of the remaining detail removed per full-weight dab.
 - MR-Q08 Command names are Operandi's own (`operandi.multires.*`) until the name map has the reference's; Convert to Multiresolution and Background to Multiresolution on the painting Utilities tab stay greyed (their behaviour is unknown). Render uses the level you are at (no separate render level). No sculpt layers, no default shortcuts for stepping.
+
+## tetopath additions (2026-12-03, branch m2-osl-authoring)
+
+- TET-Q01 CP-V16 Lens Distortion is stored only, so no sign convention is recorded. tetopath's positive value is barrel and its range is -1..1; the packet sends the camera's value unchanged (clamped to -1..1 and reported outside) and so reads positive as barrel. Provisional.

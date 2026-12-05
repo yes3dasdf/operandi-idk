@@ -50,75 +50,104 @@ pub(super) fn number_text(value: f64, unit: &str) -> String {
 }
 
 impl Operandi {
-    /// A component-mode button. Its width comes from the base label so a
-    /// held modifier never reflows the bar; label, lit state and shortcut
-    /// hint come from whatever the button resolves to (button_variants.rs).
+    /// A component-mode button: a compact icon chip. The label and
+    /// shortcut live in the tooltip; a held modifier names its variant in
+    /// a small bubble over the hovered chip, so the MB-01 swap stays
+    /// visible without widening the bar. The active mode glows
+    /// (Jason, 2026-12-04: smaller buttons in the bottom bar).
     pub(super) fn component_button(
         &mut self,
         ui: &mut Ui,
         button: button_variants::ButtonId,
     ) -> Response {
-        // Wide enough for the base and every variant, so a held key never
-        // reflows the bar (MB: the button keeps its width).
-        let font = crate::typography::standard_font();
-        let label_text = |this: &Self, shown: &button_variants::Shown| {
-            format!(
-                "{}{}",
-                shown.label,
-                this.shortcut(shown.action.shortcut_action().unwrap_or_default())
-            )
-        };
-        let text_width = std::iter::once(button_variants::Mods::NONE)
-            .chain(button_variants::variants(button).iter().map(|v| v.mods))
-            .map(|mods| {
-                let text = label_text(self, &button_variants::resolve(button, mods));
-                ui.painter()
-                    .layout_no_wrap(text, font.clone(), theme::text())
-                    .size()
-                    .x
-            })
-            .fold(0., f32::max);
-        let (rect, response) = ui.allocate_exact_size(vec2(text_width + 30., 22.), Sense::click());
+        // One fixed size, so a held key never reflows the bar (MB: the
+        // button keeps its width).
+        let (rect, response) = ui.allocate_exact_size(vec2(24., 20.), Sense::click());
         let shown = self.shown(button);
-        let text = label_text(self, &shown);
         let active = self.action_active(shown.action);
         let enabled = self.action_enabled(shown.action);
-        ui.painter()
-            .rect_filled(rect, 2., theme::chrome::button_fill(&response, active));
+        let accent = theme::orange();
+        // UIC-23/134: the active mode is drawn in the accent. A soft halo
+        // replaces the old lit fill and label, so the compact chip still
+        // reads as on without a heavy button.
+        if active {
+            for (i, alpha) in [44u8, 26, 14].into_iter().enumerate() {
+                let grow = 1.5 + i as f32 * 1.5;
+                ui.painter().rect_filled(
+                    rect.expand(grow),
+                    4. + grow,
+                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha),
+                );
+            }
+        }
+        let fill = if active {
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 40)
+        } else if response.hovered() {
+            theme::chrome::button_fill(&response, false)
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, 3., fill);
         let mode = match button.base() {
             button_variants::ButtonAction::Mode(mode) => mode,
             _ => Mode::Polygon,
         };
-        icons::paint(
-            ui,
-            Rect::from_min_size(rect.min + vec2(2., 1.), vec2(20., 20.)),
-            match mode {
-                Mode::Vertex => icons::Icon::Vertex,
-                Mode::Edge => icons::Icon::Edge,
-                _ => icons::Icon::Polygon,
-            },
-        );
-        ui.painter().text(
-            rect.left_center() + vec2(25., 0.),
-            Align2::LEFT_CENTER,
-            &text,
-            font,
-            if !enabled {
-                theme::disabled_text()
-            } else if active {
-                theme::chrome::active_text()
-            } else {
-                theme::text()
-            },
-        );
+        let icon = match mode {
+            Mode::Vertex => icons::Icon::Vertex,
+            Mode::Edge => icons::Icon::Edge,
+            _ => icons::Icon::Polygon,
+        };
+        let icon_rect = Rect::from_center_size(rect.center(), vec2(16., 16.));
+        if enabled {
+            icons::paint(ui, icon_rect, icon);
+        } else {
+            icons::paint_faded(ui, icon_rect, icon);
+        }
+        if shown.variant.is_some() && response.hovered() {
+            self.variant_bubble(ui, button, &shown, rect);
+        }
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, enabled, active, &text)
+            WidgetInfo::selected(WidgetType::SelectableLabel, enabled, active, shown.label)
         });
         theme::chrome::own_activation(ui, &response);
         theme::chrome::focus(ui, rect, &response);
         let tooltip = self.variant_tooltip(button);
         let why = self.action_unavailable(shown.action);
         crate::unavailable::explain(response, why).on_hover_text(tooltip)
+    }
+
+    /// The held modifier's name over a hovered icon chip (MB-01): the
+    /// icon-only mode bar still says what the click will do.
+    fn variant_bubble(
+        &self,
+        ui: &Ui,
+        button: button_variants::ButtonId,
+        shown: &button_variants::Shown,
+        chip: Rect,
+    ) {
+        let font = crate::typography::standard_font();
+        let galley = ui
+            .painter()
+            .layout_no_wrap(shown.label.to_owned(), font, theme::text());
+        let pad = vec2(6., 3.);
+        let size = galley.size() + pad * 2.;
+        let mut at = pos2(chip.center().x - size.x / 2., chip.top() - size.y - 4.);
+        if at.y < ui.ctx().content_rect().top() + 2. {
+            at.y = chip.bottom() + 4.;
+        }
+        let bubble = Rect::from_min_size(at, size);
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            Id::new(("mode-variant", button)),
+        ));
+        painter.rect_filled(bubble, 3., theme::chrome::header());
+        painter.rect_stroke(
+            bubble,
+            3.,
+            Stroke::new(1_f32, theme::border()),
+            egui::StrokeKind::Outside,
+        );
+        painter.galley(bubble.min + pad, galley, theme::text());
     }
     pub(super) fn right_sidebar(&mut self, ctx: &Context) {
         let items = !self.is_floating(floating::Panel::Items);
@@ -502,6 +531,9 @@ impl Operandi {
             Some(i) if i.texture.is_some() => vec!["Group"],
             // GL-13: its own tab first, then the shared ones.
             Some(i) if i.is_group_locator() => vec![GROUP_LOCATOR_TAB],
+            Some(i) if i.sdf.is_some() => vec![crate::sdf_ui::tab_name(
+                i.sdf.as_ref().expect("an SDF item has its rows"),
+            )],
             Some(i) if i.replicator.is_some() => vec![crate::replicator_ui::REPLICATOR_TAB],
             // ENVIRONMENT-PLACEMENT §2: only its own tab (Intensity, the
             // Visible to … switches and the LPE label); no Transform and
@@ -1015,6 +1047,8 @@ impl Operandi {
             ui.weak("Holds the scene's Texture Locators.");
         } else if item.is_group_locator() {
             ui.weak("Moves, rotates and scales the items parented under it.");
+        } else if item.sdf.is_some() {
+            self.sdf_properties(ui, &item);
         } else if item.replicator.is_some() {
             self.replicator_properties(ui, &item);
         } else {

@@ -34,6 +34,18 @@ fn float(v: ChannelValue) -> Result<f64> {
 }
 
 macro_rules! camera_channel {
+    ($name:literal, Bool, |$c:ident| $get:expr, $edit:path) => {
+        Channel {
+            name: $name,
+            ty: ChannelType::Bool,
+            applies: is_camera,
+            get: |s, t| camera(s, t).map(|$c| ChannelValue::Bool($get)),
+            set: |_, t, v| match v {
+                ChannelValue::Bool(b) => edit(t, $edit(b)),
+                _ => Err("Expected true or false".into()),
+            },
+        }
+    };
     ($name:literal, $ty:ident, |$c:ident| $get:expr, $edit:path) => {
         Channel {
             name: $name,
@@ -66,4 +78,16 @@ pub static CAMERA: &[Channel] = &[
         CameraEdit::TargetDistance
     ),
     camera_channel!("fStop", Float, |c| c.dof.f_stop, CameraEdit::FStop),
+    camera_channel!(
+        "perspectiveCorrection",
+        Bool,
+        |c| c.perspective_correction,
+        CameraEdit::PerspectiveCorrection
+    ),
+    camera_channel!(
+        "seidelAberrations",
+        Bool,
+        |c| c.seidel_aberrations,
+        CameraEdit::SeidelAberrations
+    ),
 ];

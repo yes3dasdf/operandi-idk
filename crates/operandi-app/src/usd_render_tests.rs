@@ -245,6 +245,7 @@ fn preview_of_a_named_usd_file() {
         width: w,
         height: h,
         view,
+        camera: Some(camera),
         samples: scene.render.preview_samples(saved.samples),
         threshold: saved.threshold,
         denoise: std::env::var("OPERANDI_USD_NO_DENOISE").is_err() && saved.denoise,

@@ -1241,6 +1241,7 @@ pub fn convert(mut raw: Raw<'_>, c: &mut Control<'_>, preset: bool) -> Result<Ca
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             environment: None,
             // Editor Color: the COLR item tag (IC-Q1); missing, "none" or
             // an unknown name is none.
@@ -1295,6 +1296,7 @@ pub fn convert(mut raw: Raw<'_>, c: &mut Control<'_>, preset: bool) -> Result<Ca
             light: None,
             texture: None,
             locator: None,
+            sdf: None,
             environment: None,
             common: Default::default(),
             elements: Default::default(),

@@ -1,0 +1,296 @@
+// Operandi's tetopath C-ABI shim: ot.h over tetopath::RenderSupervisor.
+//
+// Everything here is plain C++ except the tetopath includes; no tetopath
+// type crosses the boundary. Callbacks trampoline straight through: the
+// SupervisorStatus's strings stay alive for the duration of the callback
+// (tetopath passes it by value), which is exactly the ot.h contract.
+
+#include "ot.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "tetopath/supervisor.h"
+
+namespace {
+
+// The real object behind the opaque OtHandle.
+struct OtSession {
+  OtCallbacks cb{};
+  tetopath::Scene scene;
+  std::string base_dir;  // payload paths resolve relative to this
+  bool have_scene = false;
+  std::unique_ptr<tetopath::RenderSupervisor> supervisor;
+  // Worker and control threads both write/read the error string.
+  std::mutex error_mu;
+  std::string last_error;
+
+  void set_error(const std::string& text) {
+    std::lock_guard<std::mutex> lock(error_mu);
+    last_error = text;
+  }
+};
+
+OtSession* as_session(OtHandle* handle) {
+  // OtHandle is an opaque tag; the session object is created as one.
+  return reinterpret_cast<OtSession*>(handle);
+}
+
+int map_state(tetopath::SupervisorState state) {
+  switch (state) {
+    case tetopath::SupervisorState::kIdle: return OT_STATE_IDLE;
+    case tetopath::SupervisorState::kRendering: return OT_STATE_RENDERING;
+    case tetopath::SupervisorState::kPaused: return OT_STATE_PAUSED;
+    case tetopath::SupervisorState::kDone: return OT_STATE_DONE;
+    case tetopath::SupervisorState::kFailed: return OT_STATE_FAILED;
+  }
+  return OT_STATE_IDLE;
+}
+
+OtStatus map_status(const tetopath::SupervisorStatus& status) {
+  OtStatus out{};
+  out.state = map_state(status.state);
+  out.generation = status.generation;
+  out.pass = status.pass;
+  out.passes = status.passes;
+  out.backend = status.backend.c_str();
+  out.error = status.error.c_str();
+  out.scene_reused = status.scene_reused ? 1 : 0;
+  out.plan_reused = status.plan_reused ? 1 : 0;
+  return out;
+}
+
+tetopath::SupervisorConfig map_config(const OtConfig& config,
+                                      const std::string& base_dir) {
+  tetopath::SupervisorConfig out;
+  out.spp = config.spp;
+  out.resolution = std::to_string(config.width) + "x" +
+                   std::to_string(config.height);
+  out.film_scale = config.film_scale;
+  out.base_dir = base_dir;
+  out.aov_mask = config.aov_mask;
+  out.publish_interval_ms = config.publish_interval_ms;
+  out.min_display_samples = config.min_display_samples;
+  out.backend = config.backend == OT_BACKEND_CPU
+                    ? tetopath::SupervisorBackend::kCpu
+                    : tetopath::SupervisorBackend::kMetal;
+  out.start_paused = config.start_paused != 0;
+  out.plan_key = config.plan_key;
+  out.retain_plan = config.retain_plan != 0;
+  out.navigation = config.navigation != 0;
+  out.label = config.label ? config.label : "";
+  return out;
+}
+
+}  // namespace
+
+extern "C" {
+
+OT_API int ot_abi_version(void) { return OT_ABI_VERSION; }
+
+OT_API int ot_struct_size(int id) {
+  switch (id) {
+    case OT_STRUCT_CONFIG: return static_cast<int>(sizeof(OtConfig));
+    case OT_STRUCT_STATUS: return static_cast<int>(sizeof(OtStatus));
+    case OT_STRUCT_CALLBACKS: return static_cast<int>(sizeof(OtCallbacks));
+    default: return 0;
+  }
+}
+
+OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
+  if (!callbacks || !callbacks->on_status) return nullptr;
+  try {
+    auto* session = new OtSession();
+    session->cb = *callbacks;
+    session->supervisor = std::make_unique<tetopath::RenderSupervisor>(
+        // FrameFn: display bytes; the Rust side ignores them for now (the
+        // linear film arrives through on_result / ot_snapshot_film).
+        [](const unsigned char*, int, int, tetopath::SupervisorStatus) {},
+        [session](tetopath::SupervisorStatus status) {
+          const OtStatus mapped = map_status(status);
+          session->cb.on_status(session->cb.user, &mapped);
+        },
+        [session](const tetopath::RenderResult& result) {
+          if (session->cb.on_result && result.linear) {
+            session->cb.on_result(session->cb.user, result.linear,
+                                  result.width, result.height);
+          }
+        });
+    return reinterpret_cast<OtHandle*>(session);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+OT_API int ot_set_scene_json(OtHandle* handle, const char* utf8, size_t len,
+                             const char* base_dir) {
+  auto* session = as_session(handle);
+  if (!session || !utf8) return OT_ERR_ARG;
+  try {
+    tetopath::Scene scene;
+    std::string error;
+    if (!scene.parse_from_text(std::string(utf8, len), &error)) {
+      session->set_error(error.empty() ? "scene parse failed" : error);
+      return OT_ERR_SCENE;
+    }
+    session->base_dir = base_dir ? base_dir : "";
+    // tetopath resolves payloads by concatenating base_dir + path, so the
+    // folder needs its trailing slash (its live server adds one too).
+    if (!session->base_dir.empty() && session->base_dir.back() != '/') {
+      session->base_dir += '/';
+    }
+    session->scene = std::move(scene);
+    session->have_scene = true;
+    return 0;
+  } catch (const std::exception& e) {
+    session->set_error(e.what());
+  } catch (...) {
+    session->set_error("ot_set_scene_json failed");
+  }
+  return OT_ERR_GENERIC;
+}
+
+OT_API int ot_start(OtHandle* handle, const OtConfig* config) {
+  auto* session = as_session(handle);
+  if (!session || !config) return OT_ERR_ARG;
+  if (!session->have_scene || !session->supervisor) {
+    session->set_error("no scene set");
+    return OT_ERR_STATE;
+  }
+  try {
+    const unsigned generation =
+        session->supervisor->start(session->scene,
+                                   map_config(*config, session->base_dir));
+    if (generation == 0) {
+      session->set_error("start failed (scene clone?)");
+      return OT_ERR_GENERIC;
+    }
+    return static_cast<int>(generation);
+  } catch (const std::exception& e) {
+    session->set_error(e.what());
+  } catch (...) {
+    session->set_error("ot_start failed");
+  }
+  return OT_ERR_GENERIC;
+}
+
+OT_API int ot_update_retained_scene(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor) return OT_ERR_ARG;
+  if (!session->have_scene) {
+    session->set_error("no scene set");
+    return OT_ERR_STATE;
+  }
+  try {
+    session->supervisor->update_retained_scene(session->scene);
+    return 0;
+  } catch (const std::exception& e) {
+    session->set_error(e.what());
+  } catch (...) {
+    session->set_error("ot_update_retained_scene failed");
+  }
+  return OT_ERR_GENERIC;
+}
+
+OT_API int ot_start_camera(OtHandle* handle, const OtConfig* config) {
+  auto* session = as_session(handle);
+  if (!session || !config) return OT_ERR_ARG;
+  if (!session->supervisor) {
+    session->set_error("no scene set");
+    return OT_ERR_STATE;
+  }
+  try {
+    const unsigned generation = session->supervisor->start_camera(
+        map_config(*config, session->base_dir));
+    if (generation == 0) {
+      session->set_error("no scene has been started");
+      return OT_ERR_STATE;
+    }
+    return static_cast<int>(generation);
+  } catch (const std::exception& e) {
+    session->set_error(e.what());
+  } catch (...) {
+    session->set_error("ot_start_camera failed");
+  }
+  return OT_ERR_GENERIC;
+}
+
+OT_API int ot_pause(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor) return OT_ERR_ARG;
+  session->supervisor->pause();
+  return 0;
+}
+
+OT_API int ot_resume(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor) return OT_ERR_ARG;
+  session->supervisor->resume();
+  return 0;
+}
+
+OT_API int ot_finish(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor) return OT_ERR_ARG;
+  session->supervisor->request_stop();
+  return 0;
+}
+
+OT_API int ot_cancel(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor) return OT_ERR_ARG;
+  session->supervisor->stop();
+  return 0;
+}
+
+OT_API int ot_snapshot_film(OtHandle* handle, unsigned generation,
+                            int timeout_ms, float** out_rgb, int* w, int* h) {
+  auto* session = as_session(handle);
+  if (!session || !session->supervisor || !out_rgb || !w || !h)
+    return OT_ERR_ARG;
+  try {
+    std::vector<float> film;
+    std::string error;
+    if (!session->supervisor->snapshot_film(generation, timeout_ms, &film, w,
+                                            h, &error)) {
+      session->set_error(error.empty() ? "no film" : error);
+      return OT_ERR_NO_FILM;
+    }
+    auto* copy = static_cast<float*>(malloc(film.size() * sizeof(float)));
+    if (!copy) {
+      session->set_error("out of memory");
+      return OT_ERR_GENERIC;
+    }
+    std::memcpy(copy, film.data(), film.size() * sizeof(float));
+    *out_rgb = copy;
+    return 0;
+  } catch (const std::exception& e) {
+    session->set_error(e.what());
+  } catch (...) {
+    session->set_error("ot_snapshot_film failed");
+  }
+  return OT_ERR_GENERIC;
+}
+
+OT_API void ot_free_film(OtHandle*, float* rgb) { free(rgb); }
+
+OT_API const char* ot_last_error(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session) return "";
+  std::lock_guard<std::mutex> lock(session->error_mu);
+  return session->last_error.c_str();
+}
+
+OT_API void ot_destroy(OtHandle* handle) {
+  auto* session = as_session(handle);
+  if (!session) return;
+  if (session->supervisor) session->supervisor->stop();
+  delete session;
+}
+
+}  // extern "C"

@@ -135,6 +135,10 @@ pub(crate) enum Kind {
     /// Free text (UIC-91). `suggestions` adds a small list of existing
     /// names at the field's right, as a down-triangle.
     Text { suggestions: Vec<String> },
+    /// Multi-line monospace source text (an inline shader, a script). A
+    /// taller row than the other kinds; `rows` is how many lines it shows
+    /// before scrolling.
+    Code { rows: usize },
     /// A linear RGB colour.
     Colour,
     /// A full-width button (UIC-116); its click is reported as a change.
@@ -325,6 +329,10 @@ impl Row {
             Value::Text(default.into()),
         )
     }
+    /// Multi-line monospace source text; `rows` lines are visible.
+    pub(crate) fn code(key: &str, label: &str, default: &str, rows: usize) -> Self {
+        Self::new(key, label, Kind::Code { rows }, Value::Text(default.into()))
+    }
     pub(crate) fn colour(key: &str, label: &str, default: [f64; 3]) -> Self {
         Self::new(key, label, Kind::Colour, Value::Colour(default))
     }
@@ -421,7 +429,7 @@ pub(crate) fn check_rows(rows: &[Row]) -> Result<(), String> {
         let fits = match (&row.kind, &row.default) {
             (Kind::Number { .. }, Value::Number(_))
             | (Kind::Check, Value::Bool(_))
-            | (Kind::Text { .. }, Value::Text(_))
+            | (Kind::Text { .. } | Kind::Code { .. }, Value::Text(_))
             | (Kind::Colour, Value::Colour(_))
             | (Kind::Button | Kind::Message, Value::None) => true,
             (Kind::Choice(o) | Kind::Segments(o), Value::Choice(i)) => *i < o.len().max(1),

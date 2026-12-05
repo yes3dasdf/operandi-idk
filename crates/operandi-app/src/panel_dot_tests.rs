@@ -338,7 +338,7 @@ fn panel_header_menu_floats_and_docks_at_existing_work_area_edges() {
 fn mode_bar_menu_only_offers_top_and_bottom() {
     let (mut a, ctx) = one_view();
     let row = a.layouts.mode_bar_rect.unwrap();
-    let out = right_click_panel(&mut a, &ctx, row.center());
+    let out = right_click_panel(&mut a, &ctx, pos2(row.left() + 8., row.center().y));
     for label in ["Float", "Dock at Left", "Dock at Right"] {
         assert!(menu_label(&out, label).is_none(), "unexpected {label}");
     }

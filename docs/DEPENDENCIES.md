@@ -1040,3 +1040,50 @@ Unsafe Rust: `operandi-python/src/embed.rs` starts the interpreter with an
 isolated `PyConfig` and uses `PyThreadState_SetAsyncExc` for Stop; each
 block carries its safety reason.
 
+## tetopath renderer (2026-12-02, `crates/operandi-tetopath`)
+
+The optional tetopath live-preview renderer links tetopath, the
+maintainer's own clean-room path tracer, as a separate GPL project through
+a small C ABI (`crates/operandi-tetopath/native/ot.h`). It is used only
+with the `tetopath` feature; without it the crate builds with no tetopath.
+
+- tetopath: GPL-3.0-only, built from the maintainer's checkout at
+  `/Volumes/build/devel/projects/tetopath` (its own Git repository with the
+  GitLab remote; `OPERANDI_TETOPATH_SRC` overrides). Operandi's
+  `development/tetopath/src` is a symlink to it, so the docs' relative
+  source links resolve to the same tree; never edit tetopath through a
+  second copy. The checkout carries the TetoRender → tetopath absorption
+  (device config, GLTF PBR material, OSL stdlib/conformance, AOV/MetalFX)
+  and the multi-program SDF transport; tag `operandi-pin-2026-12-04` is the
+  first commit that includes both. Only original source, headers, tests and
+  build tooling are in the tree — no research notes or other projects' code
+  enter it. The `ot_*` bridge is Operandi's, in this crate.
+  **Reproducibility:** build against a tagged tetopath commit (or point
+  `OPERANDI_TETOPATH_SRC` at one) when packaging.
+  **Licence resolution (maintainer, 2026-12-02):** Operandi's own source
+  stays GPL-3.0-or-later. The combined distribution that links tetopath is
+  documented as GPL-3.0-only, because a GPL-3.0-only part cannot grant
+  "or later" for the whole binary. Any shipped build with `--features
+  tetopath` carries that notice; builds without the feature are unaffected.
+  **Operandi patch (2026-12-02):** `native/consume_snapshot.py` edits a
+  *build copy* of tetopath's `src/core/supervisor.cpp` so a served linear
+  snapshot is consumed and the next poll receives the next publish (needed
+  for progressive Preview frames). The script is Operandi's own, applies two
+  exact text replacements and fails loudly on a different revision; the
+  checkout is never modified. `scripts/build-tetopath.sh` compiles that
+  copy in place of the original. This is a behavioural fix to our own use of
+  tetopath's snapshot API, not copied tetopath source.
+- OpenSubdiv: the Catmull-Clark evaluator, statically linked from the
+  system install (Homebrew; `TETOPATH_OPENSUBDIV_PREFIX` overrides).
+  BSD-3-Clause (the FSF-3-clause variant used by the Pixar open-source
+  releases), per its LICENSE.txt in the installed prefix.
+  `TETOPATH_SUBDIV=native` builds tetopath's in-tree evaluator instead and
+  drops this dependency.
+- MaterialX v1.39.5: the `.mtlx` importer, built as static libraries from
+  the pinned fetch (`development/tetopath/src/scripts/fetch_materialx.sh`).
+  Apache-2.0 (with copyright notices retained per the Apache licence).
+- Intel OpenImageDenoise (optional, absent today): picked up from
+  `third_party/oidn` when present; Apache-2.0 with its bundled oneDNN
+  (Apache-2.0) and other upstream licences per its THIRD_PARTY.md. Without
+  it tetopath keeps its bilateral fallback.
+

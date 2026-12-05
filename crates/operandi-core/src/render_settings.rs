@@ -32,6 +32,19 @@ pub const MAX_PREVIEW_MINUTES: f64 = 10_000.0;
 /// Cycles' bounce limits: what an old scene, saved before the ray depth
 /// rows, rendered with.
 pub const LEGACY_DEPTH: u32 = 7;
+/// The internal film scales tetopath accepts (render.cpp): the picture is
+/// accumulated at this multiple of its size and box-resolved back down.
+pub const FILM_SCALES: [u32; 3] = [1, 2, 4];
+/// Largest tetopath Path Termination Power.
+pub const MAX_PATH_TERMINATION_POWER: f64 = 4.0;
+/// Fewest samples tetopath's adaptive gate may take (a variance estimate
+/// needs at least two).
+pub const MIN_ADAPTIVE_SAMPLES: u32 = 2;
+/// tetopath's own default for the adaptive minimum samples; an older scene
+/// (and a fresh Render item) uses it.
+pub const DEFAULT_ADAPTIVE_MIN_SAMPLES: u32 = 16;
+/// Most samples tetopath's adaptive gate may take.
+pub const MAX_ADAPTIVE_SAMPLES: u32 = 1_000_000;
 
 /// RI-S11: which focused light (caustics) bounced rays trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +157,23 @@ pub struct RenderSettings {
     /// Preview tab, Max Render Time (RI-P02) in minutes; 0 is no limit.
     /// Never used by F9.
     pub preview_time_limit: f64,
+    /// tetopath's internal film scale (1, 2 or 4): the render is accumulated
+    /// at that multiple of the picture size and box-resolved back down. It
+    /// trades render time for antialiasing; Cycles ignores it (1).
+    #[serde(skip_serializing_if = "is_film_scale_one")]
+    pub film_scale: u32,
+    /// tetopath's path termination power; 0 leaves the estimator's own
+    /// Russian roulette on. It is a tetopath kernel knob (0..4).
+    #[serde(skip_serializing_if = "is_path_termination_off")]
+    pub path_termination_power: f64,
+    /// Fewest samples tetopath's adaptive gate takes before it may stop a
+    /// pixel (2..1,000,000). Only used while Noise Threshold is above 0.
+    #[serde(skip_serializing_if = "is_adaptive_min_default")]
+    pub adaptive_min_samples: u32,
+    /// tetopath's ray-cone texture filtering (Metal only): mip level follows
+    /// the ray footprint instead of sampling level 0.
+    #[serde(skip_serializing_if = "is_ray_cone_off")]
+    pub ray_cone_filtering: bool,
 }
 
 impl Default for RenderSettings {
@@ -164,6 +194,10 @@ impl Default for RenderSettings {
             // time limit.
             preview_convergence: 1.0,
             preview_time_limit: 0.0,
+            film_scale: 1,
+            path_termination_power: 0.0,
+            adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
+            ray_cone_filtering: false,
         }
     }
 }
@@ -214,6 +248,21 @@ impl RenderSettings {
         if !(self.max_radiance.is_finite() && self.max_radiance >= 0.0) {
             return Err("Maximum Radiance must be 0 or more".into());
         }
+        if !FILM_SCALES.contains(&self.film_scale) {
+            return Err("Film Scale must be 1, 2 or 4".into());
+        }
+        if !(self.path_termination_power.is_finite()
+            && (0.0..=MAX_PATH_TERMINATION_POWER).contains(&self.path_termination_power))
+        {
+            return Err(format!(
+                "Path Termination Power must be 0 to {MAX_PATH_TERMINATION_POWER}"
+            ));
+        }
+        if !(MIN_ADAPTIVE_SAMPLES..=MAX_ADAPTIVE_SAMPLES).contains(&self.adaptive_min_samples) {
+            return Err(format!(
+                "Adaptive Min Samples must be {MIN_ADAPTIVE_SAMPLES} to {MAX_ADAPTIVE_SAMPLES}"
+            ));
+        }
         let dc = &self.direct_caustics;
         if !(1..=MAX_TOTAL_PHOTONS).contains(&dc.total_photons) {
             return Err(format!("Total Photons must be 1 to {MAX_TOTAL_PHOTONS}"));
@@ -238,6 +287,15 @@ impl RenderSettings {
 
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether a tetopath-only kernel row leaves its old-file value (the
+    /// rows Cycles has no notion of). Such a scene needs version 66.
+    pub(crate) fn has_tetopath_kernel_rows(&self) -> bool {
+        self.film_scale != 1
+            || self.path_termination_power != 0.0
+            || self.adaptive_min_samples != DEFAULT_ADAPTIVE_MIN_SAMPLES
+            || self.ray_cone_filtering
     }
 
     /// Whether a row newer than native version 27 (Samples, Denoise and
@@ -304,4 +362,23 @@ impl crate::Editor {
         self.record("Render Settings".into(), before);
         Ok(())
     }
+}
+
+// The tetopath-only rows stay out of the file while they hold what an older
+// build meant, so a scene that never touched them keeps its older version
+// number and still opens there (a v65 build refuses unknown fields).
+fn is_film_scale_one(scale: &u32) -> bool {
+    *scale == 1
+}
+
+fn is_path_termination_off(power: &f64) -> bool {
+    *power == 0.0
+}
+
+fn is_adaptive_min_default(samples: &u32) -> bool {
+    *samples == DEFAULT_ADAPTIVE_MIN_SAMPLES
+}
+
+fn is_ray_cone_off(filtering: &bool) -> bool {
+    !*filtering
 }

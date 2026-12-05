@@ -264,6 +264,7 @@ mod scrub;
 mod sculpt_ui;
 #[cfg(test)]
 mod sculpt_ui_tests;
+mod sdf_ui;
 mod select_panel;
 mod select_tools_ui;
 mod selection_normals;

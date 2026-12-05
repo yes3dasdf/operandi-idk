@@ -106,6 +106,50 @@ pub struct CameraSettings {
     /// CP-V16 Lens Distortion: stored only (CAM-Q03).
     #[serde(default)]
     pub lens_distortion: f64,
+    /// Lens shape (tetopath render-only): X:Y aperture ratio. 1 is round.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub aperture_aspect: f64,
+    /// Aperture roundedness: blends a bladed polygon toward a circle
+    /// (0 polygon, 1 circle).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub aperture_roundedness: f64,
+    /// Aperture rim softness (0 hard edge, 1 fully soft).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub aperture_edge: f64,
+    /// Catadioptric central mirror as a fraction of the aperture radius
+    /// (0 none, up to 0.99). Only used on a circular aperture.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub central_obstruction: f64,
+    /// X:Y ratio of one pixel: above 1 stretches the horizontal film.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub pixel_aspect: f64,
+    /// Level the projection axis so verticals stay parallel.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub perspective_correction: bool,
+    /// Optical vignette: distance from the lens to the barrel opening, in
+    /// metres (0 with scale 1 is off). Needs Depth of Field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub optical_vignette_distance: f64,
+    /// Optical vignette: barrel opening radius relative to the aperture
+    /// radius (1 is the same size).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub optical_vignette_scale: f64,
+    /// Master gate for the four Seidel coefficients below. Needs Depth of
+    /// Field.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub seidel_aberrations: bool,
+    /// Seidel spherical aberration, -1..1 (0 neutral).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub spherical_aberration: f64,
+    /// Seidel coma, -1..1 (0 neutral).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub coma: f64,
+    /// Seidel astigmatism, -1..1 (0 neutral).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub astigmatism: f64,
+    /// Seidel field curvature, -1..1 (0 neutral).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub field_curvature: f64,
     /// CP-E01..E07 Depth of Field (renders only, CP-Q6).
     #[serde(default)]
     pub dof: crate::camera_props::DepthOfField,
@@ -197,6 +241,19 @@ impl Default for CameraSettings {
             clip_far: defaults::CLIP_FAR,
             stored: Default::default(),
             lens_distortion: 0.0,
+            aperture_aspect: 1.0,
+            aperture_roundedness: 0.0,
+            aperture_edge: 0.0,
+            central_obstruction: 0.0,
+            pixel_aspect: 1.0,
+            perspective_correction: false,
+            optical_vignette_distance: 0.0,
+            optical_vignette_scale: 1.0,
+            seidel_aberrations: false,
+            spherical_aberration: 0.0,
+            coma: 0.0,
+            astigmatism: 0.0,
+            field_curvature: 0.0,
             dof: Default::default(),
             resolution: Default::default(),
             background: Default::default(),
@@ -208,6 +265,22 @@ impl Default for CameraSettings {
 
 fn default_focus_distance() -> f64 {
     defaults::FOCUS_DISTANCE
+}
+
+// The lens-shape rows (version 67) stay out of the file while they hold the
+// value an older build meant, so a camera that never touched them keeps the
+// older native version and still opens there.
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+fn one() -> f64 {
+    1.0
+}
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Angle of View across the film width: 2·atan(Film Width / (2·Focal Length)).
@@ -284,6 +357,22 @@ impl CameraSettings {
             || !positive(self.clip_far)
             || self.clip_far <= self.clip_near
             || !(self.lens_distortion.is_finite() && self.lens_distortion.abs() <= 10.0)
+            || !(self.aperture_aspect.is_finite() && (0.1..=10.0).contains(&self.aperture_aspect))
+            || !(self.aperture_roundedness.is_finite()
+                && (0.0..=1.0).contains(&self.aperture_roundedness))
+            || !(self.aperture_edge.is_finite() && (0.0..=1.0).contains(&self.aperture_edge))
+            || !(self.central_obstruction.is_finite()
+                && (0.0..=0.99).contains(&self.central_obstruction))
+            || !(self.pixel_aspect.is_finite() && (0.01..=100.0).contains(&self.pixel_aspect))
+            || !(self.optical_vignette_distance.is_finite()
+                && (0.0..=1.0e6).contains(&self.optical_vignette_distance))
+            || !(self.optical_vignette_scale.is_finite()
+                && (0.0..=100.0).contains(&self.optical_vignette_scale))
+            || !(self.spherical_aberration.is_finite()
+                && (-1.0..=1.0).contains(&self.spherical_aberration))
+            || !(self.coma.is_finite() && (-1.0..=1.0).contains(&self.coma))
+            || !(self.astigmatism.is_finite() && (-1.0..=1.0).contains(&self.astigmatism))
+            || !(self.field_curvature.is_finite() && (-1.0..=1.0).contains(&self.field_curvature))
             || !(self.stored.lens_squeeze.is_finite()
                 && self.stored.lens_squeeze > 0.0
                 && self.stored.lens_squeeze < 1e3)
@@ -1101,6 +1190,32 @@ pub enum CameraEdit {
     ClipNear(f64),
     ClipFar(f64),
     LensDistortion(f64),
+    /// tetopath lens shape: X:Y aperture ratio.
+    ApertureAspect(f64),
+    /// Aperture roundedness, 0..1.
+    ApertureRoundedness(f64),
+    /// Aperture rim softness, 0..1.
+    ApertureEdge(f64),
+    /// Central obstruction, 0..0.99 of the aperture radius.
+    CentralObstruction(f64),
+    /// X:Y pixel ratio (1 square).
+    PixelAspect(f64),
+    /// Keep verticals parallel.
+    PerspectiveCorrection(bool),
+    /// Optical vignette distance in metres (0 with scale 1 is off).
+    OpticalVignetteDistance(f64),
+    /// Optical vignette barrel opening relative to the aperture radius.
+    OpticalVignetteScale(f64),
+    /// Master gate for the four Seidel coefficients.
+    SeidelAberrations(bool),
+    /// Seidel spherical aberration, -1..1.
+    SphericalAberration(f64),
+    /// Seidel coma, -1..1.
+    Coma(f64),
+    /// Seidel astigmatism, -1..1.
+    Astigmatism(f64),
+    /// Seidel field curvature, -1..1.
+    FieldCurvature(f64),
     LensSqueeze(f64),
     /// Radians.
     FilmRoll(f64),
@@ -1198,6 +1313,19 @@ impl CameraEdit {
             CameraEdit::ClipNear(_) => "Clipping Distance",
             CameraEdit::ClipFar(_) => "Far Clip",
             CameraEdit::LensDistortion(_) => "Lens Distortion",
+            CameraEdit::ApertureAspect(_) => "Aperture Aspect",
+            CameraEdit::ApertureRoundedness(_) => "Aperture Roundedness",
+            CameraEdit::ApertureEdge(_) => "Aperture Edge",
+            CameraEdit::CentralObstruction(_) => "Central Obstruction",
+            CameraEdit::PixelAspect(_) => "Pixel Aspect",
+            CameraEdit::PerspectiveCorrection(_) => "Perspective Correction",
+            CameraEdit::OpticalVignetteDistance(_) => "Optical Vignette Distance",
+            CameraEdit::OpticalVignetteScale(_) => "Optical Vignette Scale",
+            CameraEdit::SeidelAberrations(_) => "Seidel Aberrations",
+            CameraEdit::SphericalAberration(_) => "Spherical Aberration",
+            CameraEdit::Coma(_) => "Coma",
+            CameraEdit::Astigmatism(_) => "Astigmatism",
+            CameraEdit::FieldCurvature(_) => "Field Curvature",
             CameraEdit::LensSqueeze(_) => "Lens Squeeze",
             CameraEdit::FilmRoll(_) => "Film Roll",
             CameraEdit::DisplaySize(_) => "Size",
@@ -1458,6 +1586,19 @@ impl CameraSettings {
             CameraEdit::ClipNear(v) => next.clip_near = v,
             CameraEdit::ClipFar(v) => next.clip_far = v,
             CameraEdit::LensDistortion(v) => next.lens_distortion = v,
+            CameraEdit::ApertureAspect(v) => next.aperture_aspect = v,
+            CameraEdit::ApertureRoundedness(v) => next.aperture_roundedness = v,
+            CameraEdit::ApertureEdge(v) => next.aperture_edge = v,
+            CameraEdit::CentralObstruction(v) => next.central_obstruction = v,
+            CameraEdit::PixelAspect(v) => next.pixel_aspect = v,
+            CameraEdit::PerspectiveCorrection(on) => next.perspective_correction = on,
+            CameraEdit::OpticalVignetteDistance(v) => next.optical_vignette_distance = v,
+            CameraEdit::OpticalVignetteScale(v) => next.optical_vignette_scale = v,
+            CameraEdit::SeidelAberrations(on) => next.seidel_aberrations = on,
+            CameraEdit::SphericalAberration(v) => next.spherical_aberration = v,
+            CameraEdit::Coma(v) => next.coma = v,
+            CameraEdit::Astigmatism(v) => next.astigmatism = v,
+            CameraEdit::FieldCurvature(v) => next.field_curvature = v,
             CameraEdit::LensSqueeze(v) => next.stored.lens_squeeze = v,
             CameraEdit::FilmRoll(v) => next.stored.film_roll = v,
             CameraEdit::DisplaySize(v) => next.stored.display_size = v,
@@ -1680,6 +1821,7 @@ impl Item {
             && self.light.is_none()
             && self.texture.is_none()
             && self.locator.is_none()
+            && self.sdf.is_none()
             && self.environment.is_none()
             && self.kit.is_none()
             && self.replicator.is_none()
@@ -1799,6 +1941,7 @@ impl Scene {
             light,
             texture: None,
             locator: None,
+            sdf: None,
             environment: None,
             common: Default::default(),
             elements: Default::default(),
@@ -1873,6 +2016,7 @@ impl Scene {
                 item.camera.is_some(),
                 item.light.is_some(),
                 item.locator.is_some(),
+                item.sdf.is_some(),
             ];
             if kinds.iter().filter(|k| **k).count() > 1 {
                 return Err("An item can only be one kind".into());
@@ -1881,6 +2025,12 @@ impl Scene {
                 && !item.mesh.vertices.is_empty()
             {
                 return Err("Cameras, lights and locators hold no geometry".into());
+            }
+            if item.sdf.is_some() && !item.mesh.vertices.is_empty() {
+                return Err("SDF items hold no geometry".into());
+            }
+            if let Some(sdf) = &item.sdf {
+                sdf.validate()?;
             }
             if let Some(c) = &item.camera {
                 c.validate()?;

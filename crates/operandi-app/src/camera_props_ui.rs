@@ -80,8 +80,13 @@ impl Operandi {
     }
 
     /// Core applies a camera edit to every selected camera as one undo
-    /// step (CP-X3).
+    /// step (CP-X3). The lens-shape switches run `item.channel` (UIC-164),
+    /// the same route as the light rows.
     fn camera_edit(&mut self, id: u64, edit: CameraEdit) {
+        if let Some(line) = operandi_core::channels::camera_line(id, &edit) {
+            self.run_command_line(&line);
+            return;
+        }
         self.run(Command::EditCamera { item: id, edit });
     }
 
@@ -291,7 +296,13 @@ impl Operandi {
                 self.camera_number(ui, id, "aov", "Angle of View", |c| c.angle_of_view(), 0.01..=179.9, "°", deg, 3, CameraEdit::AngleOfView);
                 ui.gated_ui(crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"), |ui| {
                     self.camera_number(ui, id, "distortion", "Lens Distortion", |c| c.lens_distortion, -1.0..=1.0, "", 1., 3, CameraEdit::LensDistortion)
-                        .on_hover_text("Positive barrel, negative pincushion. Stored only: renders ignore it (provisional)");
+                        .on_hover_text("Positive barrel, negative pincushion. The tetopath Preview renders it; Cycles still ignores it (provisional)");
+                });
+                self.camera_number(ui, id, "pixel-aspect", "Pixel Aspect", |c| c.pixel_aspect, 0.01..=100.0, "", 1., 3, CameraEdit::PixelAspect)
+                    .on_hover_text("X:Y ratio of one pixel. Above 1 stretches the horizontal film coverage and keeps the vertical field of view (tetopath only; Cycles ignores it)");
+                ui.gated_ui(crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"), |ui| {
+                    self.camera_check(ui, id, "Perspective Correction", |c| c.perspective_correction, CameraEdit::PerspectiveCorrection);
+                    ui.weak("Perspective Correction levels the view axis so verticals stay parallel (tetopath only)");
                 });
                 if c.projection == Projection::Orthographic {
                     let [w, h] = c.render_size(self.editor.scene.render.frame);
@@ -597,8 +608,8 @@ impl Operandi {
         }
     }
 
-    /// Camera Effects tab: Depth of Field and Clipping Plane. Motion Blur
-    /// waits for animation; Stereo is Tier 3.
+    /// Camera Effects tab: Depth of Field, Lens Shape and Clipping Plane.
+    /// Motion Blur waits for animation; Stereo is Tier 3.
     pub(super) fn camera_effects_tab(&mut self, ui: &mut Ui) {
         let Some(item) = self
             .editor
@@ -734,6 +745,49 @@ impl Operandi {
                     .on_hover_text("Stored; Cycles has no matching control (provisional)");
                 });
                 ui.weak("Renders only; views stay sharp");
+            });
+            // The lens shape is tetopath's C3/C3d/C3e set; Cycles has no
+            // matching controls. Depth of Field gates the aperture, the
+            // optical vignette and the Seidel terms (tetopath refuses them
+            // without a thin lens).
+            Self::camera_section(ui, "Lens Shape", id, true, |ui| {
+                let on = c.dof.enable;
+                ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
+                    self.camera_number(ui, id, "aperture-aspect", "Aperture Aspect", |c| c.aperture_aspect, 0.1..=10.0, "", 1., 3, CameraEdit::ApertureAspect)
+                        .on_hover_text("X:Y ratio of the lens disc: anamorphic bokeh (tetopath only)");
+                    self.camera_number(ui, id, "aperture-rounded", "Aperture Roundedness", |c| c.aperture_roundedness, 0.0..=1.0, "", 1., 3, CameraEdit::ApertureRoundedness)
+                        .on_hover_text("Blends a bladed aperture toward a circle: 0 polygon, 1 circle (tetopath only)");
+                    self.camera_number(ui, id, "aperture-edge", "Aperture Edge", |c| c.aperture_edge, 0.0..=1.0, "", 1., 3, CameraEdit::ApertureEdge)
+                        .on_hover_text("Softens the aperture rim: 0 hard edge, 1 fully soft (tetopath only)");
+                });
+                ui.gated_ui(crate::unavailable::first([
+                    crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                    crate::unavailable::unless(c.dof.iris_blades == 0, "Needs a circular aperture: set Iris Blades to 0"),
+                ]), |ui| {
+                    self.camera_number(ui, id, "obstruction", "Central Obstruction", |c| c.central_obstruction, 0.0..=0.99, "", 1., 3, CameraEdit::CentralObstruction)
+                        .on_hover_text("Catadioptric mirror as a fraction of the aperture radius: donut bokeh (tetopath only)");
+                });
+                ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
+                    self.camera_number(ui, id, "vignette-distance", "Vignette Distance", |c| c.optical_vignette_distance, 0.0..=1e6, " m", 1., 3, CameraEdit::OpticalVignetteDistance)
+                        .on_hover_text("Distance from the lens to the barrel opening; 0 with scale 1 is off (tetopath only)");
+                    self.camera_number(ui, id, "vignette-scale", "Vignette Scale", |c| c.optical_vignette_scale, 0.0..=100.0, "", 1., 3, CameraEdit::OpticalVignetteScale)
+                        .on_hover_text("Barrel opening radius relative to the aperture radius (tetopath only)");
+                });
+                self.camera_check(ui, id, "Seidel Aberrations", |c| c.seidel_aberrations, CameraEdit::SeidelAberrations);
+                ui.gated_ui(crate::unavailable::first([
+                    crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                    crate::unavailable::unless(c.seidel_aberrations, "Turn on Seidel Aberrations first"),
+                ]), |ui| {
+                    self.camera_number(ui, id, "spherical", "Spherical Aberration", |c| c.spherical_aberration, -1.0..=1.0, "", 1., 3, CameraEdit::SphericalAberration)
+                        .on_hover_text("On-axis halo: marginal rays focus closer to the lens (tetopath only)");
+                    self.camera_number(ui, id, "coma", "Coma", |c| c.coma, -1.0..=1.0, "", 1., 3, CameraEdit::Coma)
+                        .on_hover_text("Comet-shaped off-axis bokeh (tetopath only)");
+                    self.camera_number(ui, id, "astigmatism", "Astigmatism", |c| c.astigmatism, -1.0..=1.0, "", 1., 3, CameraEdit::Astigmatism)
+                        .on_hover_text("Tangential and sagittal rays focus at different distances (tetopath only)");
+                    self.camera_number(ui, id, "field-curvature", "Field Curvature", |c| c.field_curvature, -1.0..=1.0, "", 1., 3, CameraEdit::FieldCurvature)
+                        .on_hover_text("Petzval-like focus shift toward the corners (tetopath only)");
+                });
+                ui.weak("Renders only; Cycles ignores the lens shape");
             });
             Self::camera_section(ui, "Clipping Plane", id, true, |ui| {
                 self.camera_check(ui, id, "Enable", |c| c.clipping, CameraEdit::Clipping);

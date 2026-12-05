@@ -28,6 +28,18 @@ pub(crate) fn item_catalog() -> crate::add_browser::Catalog {
         icon: crate::icons::Icon::from_slug(match kind {
             AddItemKind::Light(_) => "tree-light",
             AddItemKind::GroupLocator => "tree-group",
+            // Provisional until the icon studio renders SDF icons.
+            AddItemKind::Mandelbulb
+            | AddItemKind::MengerSponge
+            | AddItemKind::Julia
+            | AddItemKind::Mandelbox
+            | AddItemKind::Quaternion
+            | AddItemKind::Sierpinski
+            | AddItemKind::Bicomplex
+            | AddItemKind::BulbJulia
+            | AddItemKind::BurningShip
+            | AddItemKind::Celtic
+            | AddItemKind::Mandelbar => "tree-mesh",
             AddItemKind::Environment => "tree-environment",
             AddItemKind::Backdrop => "tree-texture",
             AddItemKind::Camera => "render",
@@ -69,7 +81,7 @@ pub(crate) const TOP: [Entry; 3] = [
 
 /// IL-02 categories that have something Operandi can make, in the spec's
 /// order (alphabetical).
-pub(crate) const CATEGORIES: [(&str, &[Entry]); 2] = [
+pub(crate) const CATEGORIES: [(&str, &[Entry]); 3] = [
     (
         "Lights",
         &[
@@ -85,6 +97,22 @@ pub(crate) const CATEGORIES: [(&str, &[Entry]); 2] = [
         ],
     ),
     ("Locators", &[("Group Locator", AddItemKind::GroupLocator)]),
+    (
+        "SDF",
+        &[
+            ("Bicomplex", AddItemKind::Bicomplex),
+            ("Burning Ship", AddItemKind::BurningShip),
+            ("Celtic", AddItemKind::Celtic),
+            ("Julia", AddItemKind::Julia),
+            ("Mandelbar", AddItemKind::Mandelbar),
+            ("Mandelbox", AddItemKind::Mandelbox),
+            ("Mandelbulb", AddItemKind::Mandelbulb),
+            ("Mandelbulb Julia", AddItemKind::BulbJulia),
+            ("Menger Sponge", AddItemKind::MengerSponge),
+            ("Quaternion", AddItemKind::Quaternion),
+            ("Sierpinski", AddItemKind::Sierpinski),
+        ],
+    ),
 ];
 
 /// Every entry whose label contains `find` (case-insensitive), in menu
@@ -527,7 +555,7 @@ mod tests {
         let tops: Vec<_> = TOP.iter().map(|(l, _)| *l).collect();
         assert_eq!(tops, ["Backdrop Item", "Camera", "Mesh"]);
         let names: Vec<_> = CATEGORIES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["Lights", "Locators"]);
+        assert_eq!(names, ["Lights", "Locators", "SDF"]);
         // Entries in each category are alphabetical (IL-02).
         for (name, entries) in CATEGORIES {
             let got: Vec<_> = entries.iter().map(|(l, _)| l.to_lowercase()).collect();

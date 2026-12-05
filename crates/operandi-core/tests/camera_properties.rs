@@ -311,6 +311,95 @@ fn save_and_reopen_keeps_the_new_channels() {
 }
 
 #[test]
+fn lens_shape_edits_save_at_version_67_and_reopen() {
+    let mut e = new_scene();
+    let id = cameras(&e)[0];
+    let edits = [
+        CameraEdit::ApertureAspect(1.5),
+        CameraEdit::ApertureRoundedness(0.25),
+        CameraEdit::ApertureEdge(0.5),
+        CameraEdit::CentralObstruction(0.4),
+        CameraEdit::PixelAspect(2.0),
+        CameraEdit::PerspectiveCorrection(true),
+        CameraEdit::OpticalVignetteDistance(0.08),
+        CameraEdit::OpticalVignetteScale(0.9),
+        CameraEdit::SeidelAberrations(true),
+        CameraEdit::SphericalAberration(-0.2),
+        CameraEdit::Coma(0.3),
+        CameraEdit::Astigmatism(-0.4),
+        CameraEdit::FieldCurvature(0.5),
+    ];
+    let base = camera(&e, id).clone();
+    let undo = e.undo.len();
+    for change in &edits {
+        edit(&mut e, id, change.clone()).unwrap();
+    }
+    assert_eq!(e.undo.len(), undo + edits.len());
+    let c = camera(&e, id);
+    assert_eq!(c.aperture_aspect, 1.5);
+    assert_eq!(c.aperture_roundedness, 0.25);
+    assert_eq!(c.aperture_edge, 0.5);
+    assert_eq!(c.central_obstruction, 0.4);
+    assert_eq!(c.pixel_aspect, 2.0);
+    assert!(c.perspective_correction);
+    assert_eq!(c.optical_vignette_distance, 0.08);
+    assert_eq!(c.optical_vignette_scale, 0.9);
+    assert!(c.seidel_aberrations);
+    assert_eq!(c.spherical_aberration, -0.2);
+    assert_eq!(c.coma, 0.3);
+    assert_eq!(c.astigmatism, -0.4);
+    assert_eq!(c.field_curvature, 0.5);
+
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(text.contains("\"version\": 67"), "{text}");
+    assert_eq!(persistence::decode(&bytes).unwrap(), e.scene);
+
+    // A v66 build refuses the lens-shape fields by name.
+    let old = text.replace("\"version\": 67", "\"version\": 66");
+    let error = persistence::decode(old.as_bytes()).unwrap_err().to_string();
+    assert!(error.contains("version 67"), "{error}");
+
+    // Undo returns every row to the camera's starting values.
+    for _ in 0..edits.len() {
+        e.dispatch(Command::Undo).unwrap();
+    }
+    assert_eq!(camera(&e, id), &base);
+    for _ in 0..edits.len() {
+        e.dispatch(Command::Redo).unwrap();
+    }
+    assert_eq!(persistence::decode(&bytes).unwrap(), e.scene);
+
+    // A scene that never touched the rows keeps its older version.
+    let plain = new_scene();
+    let bytes = persistence::encode(&plain.scene).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 33"));
+}
+
+#[test]
+fn invalid_lens_shape_values_are_refused() {
+    let c = CameraSettings::default();
+    for (edit, ok) in [
+        (CameraEdit::ApertureAspect(0.05), false),
+        (CameraEdit::ApertureRoundedness(1.5), false),
+        (CameraEdit::ApertureEdge(-0.1), false),
+        (CameraEdit::CentralObstruction(1.0), false),
+        (CameraEdit::PixelAspect(0.0), false),
+        (CameraEdit::OpticalVignetteDistance(-1.0), false),
+        (CameraEdit::OpticalVignetteScale(101.0), false),
+        (CameraEdit::SphericalAberration(1.5), false),
+        (CameraEdit::Coma(-1.5), false),
+        (CameraEdit::Astigmatism(2.0), false),
+        (CameraEdit::FieldCurvature(-2.0), false),
+        (CameraEdit::ApertureAspect(10.0), true),
+        (CameraEdit::CentralObstruction(0.99), true),
+        (CameraEdit::FieldCurvature(-1.0), true),
+    ] {
+        assert_eq!(c.clone().apply(edit).is_ok(), ok);
+    }
+}
+
+#[test]
 fn camera_settings_from_before_version_19_read_with_defaults() {
     let mut json = serde_json::to_value(CameraSettings::default()).unwrap();
     let map = json.as_object_mut().unwrap();

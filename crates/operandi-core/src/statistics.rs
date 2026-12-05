@@ -292,9 +292,11 @@ pub enum ItemType {
     Environment,
     Replicator,
     Kit,
+    /// Procedural SDF surfaces (sdf.rs).
+    Sdf,
 }
 impl ItemType {
-    pub const ALL: [ItemType; 10] = [
+    pub const ALL: [ItemType; 11] = [
         ItemType::Mesh,
         ItemType::Instance,
         ItemType::Camera,
@@ -305,6 +307,7 @@ impl ItemType {
         ItemType::Environment,
         ItemType::Replicator,
         ItemType::Kit,
+        ItemType::Sdf,
     ];
     pub fn of(item: &crate::Item) -> ItemType {
         if item.camera.is_some() {
@@ -323,6 +326,8 @@ impl ItemType {
             ItemType::Replicator
         } else if item.kit.is_some() {
             ItemType::Kit
+        } else if item.sdf.is_some() {
+            ItemType::Sdf
         } else if item.instance_of.is_some() {
             ItemType::Instance
         } else {
@@ -341,6 +346,7 @@ impl ItemType {
             ItemType::Environment => "Environment",
             ItemType::Replicator => "Instancer",
             ItemType::Kit => "Kit Item",
+            ItemType::Sdf => "SDF",
         }
     }
     fn word(self) -> &'static str {
@@ -355,6 +361,7 @@ impl ItemType {
             ItemType::Environment => "environment",
             ItemType::Replicator => "replicator",
             ItemType::Kit => "kit",
+            ItemType::Sdf => "sdf",
         }
     }
 }

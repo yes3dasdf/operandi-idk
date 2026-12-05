@@ -795,6 +795,7 @@ mod callback_tests {
                     light: None,
                     texture: None,
                     locator: None,
+                    sdf: None,
                     environment: None,
                     common: Default::default(),
                     elements: Default::default(),

@@ -1744,6 +1744,10 @@ pub struct Surface {
     /// Diffuse Color (OpenPBR switches, native v41).
     pub thin_walled: bool,
     pub subsurface_uses_diffuse: bool,
+    /// The topmost applied Material's Coat Darkening (OpenPBR, linear 0..1:
+    /// the fraction the coat attenuates the base). Not a folded channel:
+    /// Cycles always darkens, so there is nothing to evaluate.
+    pub coat_darkening: f64,
     /// The enclosing groups' Scale factors while folding (group extras
     /// §1), in [`ScaleOf`] order; 1 outside any scaled group. Only the UV
     /// and Size factors are read (texture placement); the distances are
@@ -1804,6 +1808,7 @@ impl Surface {
             use_refractive_index: m.more.use_refractive_index,
             thin_walled: m.openpbr.thin_walled,
             subsurface_uses_diffuse: m.openpbr.subsurface_uses_diffuse,
+            coat_darkening: m.openpbr.coat_darkening,
             scale: [1.; 6],
             node: None,
         }
@@ -2793,6 +2798,7 @@ impl ShaderTree {
                     state.use_refractive_index = m.more.use_refractive_index;
                     state.thin_walled = m.openpbr.thin_walled;
                     state.subsurface_uses_diffuse = m.openpbr.subsurface_uses_diffuse;
+                    state.coat_darkening = m.openpbr.coat_darkening;
                 }
                 NodeKind::Shader(s) => {
                     // Topmost applicable shader wins (§8 item 8), section
@@ -2896,6 +2902,7 @@ impl ShaderTree {
                     state.use_refractive_index = inner.use_refractive_index;
                     state.thin_walled = inner.thin_walled;
                     state.subsurface_uses_diffuse = inner.subsurface_uses_diffuse;
+                    state.coat_darkening = inner.coat_darkening;
                 }
             }
         }
@@ -3054,6 +3061,9 @@ pub struct Principled {
     pub see_through: Option<SeeThrough>,
     /// Rounded Edge Width in metres (Cycles' Bevel normal), `None` for 0.
     pub rounded_edge: Option<f64>,
+    /// The topmost Material's Coat Darkening (OpenPBR, linear 0..1). Not an
+    /// input Cycles can drive; tetopath's `coatDarkening` channel reads it.
+    pub coat_darkening: f64,
     /// Absorption Distance on a see-through Glass: Beer's-law absorption
     /// as Cycles' Volume Absorption (colour, density per metre).
     pub absorption: Option<([f64; 3], f64)>,
@@ -3138,6 +3148,7 @@ impl Principled {
             },
             see_through: self.see_through.clone(),
             rounded_edge: self.rounded_edge,
+            coat_darkening: self.coat_darkening,
             absorption: self.absorption,
             scatter: self.scatter,
             thin_walled: self.thin_walled,
@@ -3367,6 +3378,7 @@ impl Surface {
                 .map_or(1., |v| v[0].clamp(0., 1.)),
             see_through,
             rounded_edge,
+            coat_darkening: self.coat_darkening,
             absorption,
             scatter,
             thin_walled,

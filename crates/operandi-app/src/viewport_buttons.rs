@@ -90,6 +90,10 @@ pub enum Corner {
     Rotate,
     Zoom,
     Maximize,
+    /// The Render popover (preview_ui.rs): engine, playback, quality,
+    /// exposure/LUT and the tetopath kernel without opening the Preview
+    /// window.
+    Render,
     Properties,
     /// The Transparency pop-up button (HT-1): a click toggles the active
     /// meshes between Normal and the last mode, hold or right-click opens
@@ -207,9 +211,11 @@ impl Corner {
             Corner::Pan => Some(input::NavigationKind::Pan),
             Corner::Rotate => Some(input::NavigationKind::Orbit),
             Corner::Zoom => Some(input::NavigationKind::Zoom),
-            Corner::Maximize | Corner::Properties | Corner::Transparency | Corner::Toggle(_) => {
-                None
-            }
+            Corner::Maximize
+            | Corner::Render
+            | Corner::Properties
+            | Corner::Transparency
+            | Corner::Toggle(_) => None,
         }
     }
 }
@@ -278,6 +284,11 @@ pub struct CornerState {
     pub rescale: BTreeMap<u32, f32>,
     /// The Viewport Properties popover (viewport_properties.rs).
     pub properties: viewport_properties::Popover,
+    /// The Render popover's target view, while open (preview_ui.rs). It
+    /// stays open until its button, Escape or a click outside.
+    pub render_popover: Option<u32>,
+    /// The Render popover's rows last frame, by key (tests).
+    pub render_rows: BTreeMap<String, Rect>,
     /// The Transparency button's list, while open (HT-1).
     pub transparency_list: Option<TransparencyList>,
     transparency_press: Option<TransparencyPress>,
@@ -305,6 +316,7 @@ impl Operandi {
         buttons.push(Corner::Zoom);
         // Always shown (Jason, 2026-11-06, answering VB-Q1).
         buttons.push(Corner::Maximize);
+        buttons.push(Corner::Render);
         buttons.push(Corner::Properties);
         buttons
     }
@@ -555,6 +567,7 @@ impl Operandi {
                 .get(&view)
                 .is_none_or(|&(in_group, maximized)| maximized || !in_group),
             Corner::Properties => self.corner.properties.view == Some(view),
+            Corner::Render => self.corner.render_popover.is_some(),
             _ => self
                 .corner
                 .drag
@@ -576,6 +589,13 @@ impl Operandi {
                     hint(&self.bindings, &[viewport_properties::ACTION])
                 ),
             ),
+            Corner::Render => (
+                Glyph::Render,
+                format!(
+                    "Render: engine, playback, exposure and kernel{}",
+                    self.shortcut("Preview")
+                ),
+            ),
             Corner::Maximize => (
                 Glyph::Maximize,
                 format!("Maximise viewport{}", self.maximize_shortcut_hint()),
@@ -589,6 +609,7 @@ impl Operandi {
         if response.clicked() {
             match button {
                 Corner::Maximize => self.request_toggle_maximized(view),
+                Corner::Render => self.toggle_render_popover(view),
                 Corner::Properties => self.toggle_view_properties(view, None),
                 // VB-Q2: a plain click on a drag button does nothing.
                 Corner::Pan
@@ -1431,6 +1452,8 @@ enum Glyph {
     Maximize,
     Restore,
     Gear,
+    /// The Render popover: an aperture, drawn like the other glyphs.
+    Render,
     Transparency(TransparencyMode),
     Weights,
     Distortion,
@@ -1530,6 +1553,16 @@ fn paint_glyph(painter: &Painter, c: Pos2, glyph: Glyph, color: Color32) {
             }
             painter.circle_stroke(c, 4., stroke);
             painter.circle_stroke(c, 1.5, stroke);
+        }
+        // Render: a camera aperture, six blades round a ring.
+        Glyph::Render => {
+            painter.circle_stroke(c, 5.5, stroke);
+            for i in 0..6 {
+                let a = i as f32 * std::f32::consts::TAU / 6.;
+                let dir = vec2(a.cos(), a.sin());
+                let tangent = vec2(-dir.y, dir.x);
+                painter.line_segment([c + dir * 1.4, c + dir * 5.2 + tangent * 2.4], stroke);
+            }
         }
         Glyph::Maximize => {
             painter.rect_stroke(
@@ -1638,10 +1671,14 @@ mod tests {
     const SIZE: Vec2 = vec2(1440., 900.);
 
     fn click(a: &mut Operandi, ctx: &Context, at: Pos2) {
-        draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
-        draw(a, ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
-        draw(a, ctx, SIZE, vec![pointer(at, false, Modifiers::NONE)]);
-        draw(a, ctx, SIZE, vec![]);
+        click_sized(a, ctx, SIZE, at);
+    }
+
+    fn click_sized(a: &mut Operandi, ctx: &Context, size: Vec2, at: Pos2) {
+        draw(a, ctx, size, vec![Event::PointerMoved(at)]);
+        draw(a, ctx, size, vec![pointer(at, true, Modifiers::NONE)]);
+        draw(a, ctx, size, vec![pointer(at, false, Modifiers::NONE)]);
+        draw(a, ctx, size, vec![]);
     }
 
     fn click_held(a: &mut Operandi, ctx: &Context, at: Pos2, held: Modifiers) {
@@ -2016,7 +2053,14 @@ mod tests {
     #[test]
     fn each_view_keeps_its_own_transparency_and_toggles() {
         // XR-3 / HT-10: per view, like the other viewport properties.
+        // A wide window keeps the Transparency group in every pane: the
+        // Render header button moves the width where the group drops out
+        // (it is the first to go, HT-1..3), which this test isn't about.
         let (mut a, ctx) = quad();
+        let size = vec2(2000., 900.);
+        for _ in 0..3 {
+            draw(&mut a, &ctx, size, vec![]);
+        }
         let other = *a
             .corner
             .areas
@@ -2026,7 +2070,7 @@ mod tests {
             })
             .expect("a second view with the button");
         let at = transparency_rect(&a, other).center();
-        click(&mut a, &ctx, at);
+        click_sized(&mut a, &ctx, size, at);
         let mode = |a: &Operandi, v: u32| {
             if v == a.active_view {
                 a.display.settings.active.transparency.mode
