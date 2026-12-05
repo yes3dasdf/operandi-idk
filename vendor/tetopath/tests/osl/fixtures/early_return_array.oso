@@ -1,0 +1,49 @@
+OpenShadingLanguage 1.00
+surface early_return_array
+param	float	Gain	1		%read{15,15} %write{2147483647,-1}
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{16,16}
+oparam	float	roughness	0		%read{2147483647,-1} %write{21,21}
+global	float	u	%read{0,10} %write{2147483647,-1}
+local	float[3]	values	%read{8,20} %write{0,4}
+const	int	$const1	0		%read{0,17} %write{2147483647,-1}
+const	float	$const2	1		%read{1,1} %write{2147483647,-1}
+temp	float	$tmp1	%read{2,2} %write{1,1}
+const	int	$const3	1		%read{2,18} %write{2147483647,-1}
+const	float	$const4	2		%read{3,3} %write{2147483647,-1}
+temp	float	$tmp2	%read{4,4} %write{3,3}
+const	int	$const5	2		%read{4,20} %write{2147483647,-1}
+temp	float	$tmp3	%read{15,15} %write{8,14}
+const	string	$const6	"pick"		%read{5,5} %write{2147483647,-1}
+const	float	$const7	0.5		%read{6,6} %write{2147483647,-1}
+temp	int	$tmp4	%read{7,7} %write{6,6}
+const	float	$const8	0.75		%read{10,10} %write{2147483647,-1}
+temp	int	$tmp5	%read{11,11} %write{10,10}
+temp	float	$tmp6	%read{16,16} %write{15,15}
+temp	float	$tmp7	%read{19,19} %write{17,17}
+temp	float	$tmp8	%read{19,19} %write{18,18}
+temp	float	$tmp9	%read{21,21} %write{19,19}
+temp	float	$tmp10	%read{21,21} %write{20,20}
+code ___main___
+	aassign		values $const1 u 	 %line{18} %argrw{"wrr"}
+	sub		$tmp1 $const2 u 	%argrw{"wrr"}
+	aassign		values $const3 $tmp1 	%argrw{"wrr"}
+	mul		$tmp2 u $const4 	%argrw{"wrr"}
+	aassign		values $const5 $tmp2 	%argrw{"wrr"}
+	functioncall	$const6 15 	%line{19} %argrw{"r"}
+	lt		$tmp4 u $const7 	%line{8} %argrw{"wrr"}
+	if		$tmp4 10 10 	%argrw{"r"}
+	aref		$tmp3 values $const1 	%argrw{"wrr"}
+	return
+	lt		$tmp5 u $const8 	%line{9} %argrw{"wrr"}
+	if		$tmp5 14 14 	%argrw{"r"}
+	aref		$tmp3 values $const3 	%argrw{"wrr"}
+	return
+	aref		$tmp3 values $const5 	%line{10} %argrw{"wrr"}
+	mul		$tmp6 $tmp3 Gain 	%line{19} %argrw{"wrr"}
+	assign		albedo $tmp6 	%argrw{"wr"}
+	aref		$tmp7 values $const1 	%line{20} %argrw{"wrr"}
+	aref		$tmp8 values $const3 	%argrw{"wrr"}
+	add		$tmp9 $tmp7 $tmp8 	%argrw{"wrr"}
+	aref		$tmp10 values $const5 	%argrw{"wrr"}
+	add		roughness $tmp9 $tmp10 	%argrw{"wrr"}
+	end

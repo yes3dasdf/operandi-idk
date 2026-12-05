@@ -1,0 +1,43 @@
+// O2 spline slice: float/color knots, every basis, and splineinverse.
+shader spline_probe(output color albedo = 0, output float roughness = 0,
+                    output color f0 = 0)
+{
+    float x = clamp(u, 0.0, 1.0);
+    float s = clamp(v, 0.0, 1.0);
+
+    float fk[5];
+    fk[0] = 0.0;
+    fk[1] = s;
+    fk[2] = 1.0;
+    fk[3] = 1.0 - s;
+    fk[4] = 0.0;
+
+    color ck[5];
+    ck[0] = color(0.0, 0.0, 0.0);
+    ck[1] = color(1.0, 0.0, 0.0);
+    ck[2] = color(0.0, 1.0, 0.0);
+    ck[3] = color(0.0, 0.0, 1.0);
+    ck[4] = color(1.0, 1.0, 1.0);
+
+    float mk[5];
+    mk[0] = 0.0;
+    mk[1] = 0.25;
+    mk[2] = 0.5;
+    mk[3] = 0.75;
+    mk[4] = 1.0;
+
+    float lin = spline("linear", x, 5, fk);
+    float cat = spline("catmullrom", x, 5, fk);
+    float bez = spline("bezier", x, 5, fk);
+    float bsp = spline("bspline", x, 5, fk);
+    float herm = spline("hermite", x, 5, fk);
+    float con = spline("constant", x, 5, fk);
+    float inv = splineinverse("linear", x, 5, mk);
+    float invc = splineinverse("catmullrom", x, 5, mk);
+    color c = spline("catmullrom", x, 5, ck);
+
+    albedo = c * 0.6 + color(lin, cat, bez) * 0.4;
+    roughness = clamp(bsp * 0.5 + herm * 0.3 + con * 0.1 + inv * 0.1,
+                      0.0, 1.0);
+    f0 = color(invc, lin * cat, bez * bsp);
+}

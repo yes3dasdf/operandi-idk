@@ -1,0 +1,118 @@
+OpenShadingLanguage 1.00
+surface space_transform_probe
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{25,25}
+oparam	float	roughness	0		%read{2147483647,-1} %write{38,38}
+oparam	color	f0	0 0 0		%read{2147483647,-1} %write{48,48}
+global	point	P	%read{1,13} %write{2147483647,-1}
+global	vector	I	%read{8,8} %write{2147483647,-1}
+global	normal	N	%read{10,11} %write{2147483647,-1}
+local	point	pw	%read{2,39} %write{1,1}
+local	point	po	%read{16,41} %write{2,2}
+local	point	pi	%read{2147483647,-1} %write{4,4}
+local	point	pc	%read{6,21} %write{5,5}
+local	point	pcw	%read{22,43} %write{6,6}
+local	vector	dw	%read{26,26} %write{8,8}
+local	normal	nw	%read{28,28} %write{10,10}
+local	normal	ncam	%read{12,32} %write{11,11}
+local	normal	nco	%read{45,45} %write{12,12}
+local	point	pco	%read{14,20} %write{13,13}
+local	point	poc	%read{17,17} %write{14,14}
+const	string	$const1	"world"		%read{1,10} %write{2147483647,-1}
+const	string	$const2	"transform"		%read{0,9} %write{2147483647,-1}
+const	string	$const3	"common"		%read{1,10} %write{2147483647,-1}
+const	string	$const4	"object"		%read{2,14} %write{2147483647,-1}
+const	string	$const5	"camera"		%read{5,14} %write{2147483647,-1}
+temp	color	$tmp1	%read{19,19} %write{18,18}
+const	int	$const6	0		%read{15,39} %write{2147483647,-1}
+temp	float	$tmp2	%read{18,18} %write{15,15}
+const	int	$const7	1		%read{16,45} %write{2147483647,-1}
+temp	float	$tmp3	%read{18,18} %write{16,16}
+const	int	$const8	2		%read{17,43} %write{2147483647,-1}
+temp	float	$tmp4	%read{18,18} %write{17,17}
+const	float	$const9	0.25		%read{19,19} %write{2147483647,-1}
+temp	color	$tmp5	%read{25,25} %write{19,19}
+temp	color	$tmp6	%read{24,24} %write{23,23}
+temp	float	$tmp7	%read{23,23} %write{20,20}
+temp	float	$tmp8	%read{23,23} %write{21,21}
+temp	float	$tmp9	%read{23,23} %write{22,22}
+const	float	$const10	0.75		%read{24,24} %write{2147483647,-1}
+temp	color	$tmp10	%read{25,25} %write{24,24}
+temp	float	$tmp11	%read{27,27} %write{26,26}
+const	float	$const11	0.100000001		%read{27,27} %write{2147483647,-1}
+temp	float	$tmp12	%read{31,31} %write{27,27}
+temp	float	$tmp13	%read{30,30} %write{29,29}
+temp	float	$tmp14	%read{29,29} %write{28,28}
+const	float	$const12	0.200000003		%read{30,30} %write{2147483647,-1}
+temp	float	$tmp15	%read{31,31} %write{30,30}
+temp	float	$tmp16	%read{35,35} %write{31,31}
+temp	float	$tmp17	%read{34,34} %write{33,33}
+temp	float	$tmp18	%read{33,33} %write{32,32}
+const	float	$const13	0.300000012		%read{34,34} %write{2147483647,-1}
+temp	float	$tmp19	%read{35,35} %write{34,34}
+temp	float	$tmp20	%read{37,37} %write{35,35}
+const	float	$const14	0		%read{38,38} %write{2147483647,-1}
+const	float	$const15	1		%read{37,37} %write{2147483647,-1}
+const	string	$const16	"clamp"		%read{36,36} %write{2147483647,-1}
+temp	float	$tmp21	%read{38,38} %write{37,37}
+temp	float	$tmp22	%read{40,40} %write{39,39}
+const	float	$const17	0.0500000007		%read{40,44} %write{2147483647,-1}
+temp	float	$tmp23	%read{48,48} %write{40,40}
+temp	float	$tmp24	%read{42,42} %write{41,41}
+temp	float	$tmp25	%read{48,48} %write{42,42}
+temp	float	$tmp26	%read{44,44} %write{43,43}
+temp	float	$tmp27	%read{47,47} %write{44,44}
+temp	float	$tmp28	%read{46,46} %write{45,45}
+const	float	$const18	0.0199999996		%read{46,46} %write{2147483647,-1}
+temp	float	$tmp29	%read{47,47} %write{46,46}
+temp	float	$tmp30	%read{48,48} %write{47,47}
+code ___main___
+	functioncall	$const2 2 	 %line{15} %argrw{"r"}
+	transform	pw $const3 $const1 P 	 %line{263} %argrw{"wrrr"}
+	transform	po $const1 $const4 pw 	 %line{16} %argrw{"wrrr"}
+	functioncall	$const2 5 	%line{17} %argrw{"r"}
+	transform	pi $const3 $const4 P 	 %line{263} %argrw{"wrrr"}
+	transform	pc $const1 $const5 pw 	 %line{18} %argrw{"wrrr"}
+	transform	pcw $const5 $const1 pc 	%line{19} %argrw{"wrrr"}
+	functioncall	$const2 9 	%line{20} %argrw{"r"}
+	transformv	dw $const3 $const1 I 	 %line{262} %argrw{"wrrr"}
+	functioncall	$const2 11 	 %line{21} %argrw{"r"}
+	transformn	nw $const3 $const1 N 	 %line{261} %argrw{"wrrr"}
+	transformn	ncam $const4 $const5 N 	 %line{26} %argrw{"wrrr"}
+	transformn	nco $const5 $const4 ncam 	%line{27} %argrw{"wrrr"}
+	transform	pco $const4 $const5 P 	%line{30} %argrw{"wrrr"}
+	transform	poc $const5 $const4 pco 	%line{31} %argrw{"wrrr"}
+	compref		$tmp2 pw $const6 	%line{33} %argrw{"wrr"}
+	compref		$tmp3 po $const7 	%argrw{"wrr"}
+	compref		$tmp4 poc $const8 	%argrw{"wrr"}
+	color		$tmp1 $tmp2 $tmp3 $tmp4 	%argrw{"wrrr"}
+	mul		$tmp5 $tmp1 $const9 	%argrw{"wrr"}
+	compref		$tmp7 pco $const6 	%line{34} %argrw{"wrr"}
+	compref		$tmp8 pc $const8 	%argrw{"wrr"}
+	compref		$tmp9 pcw $const7 	%argrw{"wrr"}
+	color		$tmp6 $tmp7 $tmp8 $tmp9 	%argrw{"wrrr"}
+	mul		$tmp10 $tmp6 $const10 	%argrw{"wrr"}
+	add		albedo $tmp5 $tmp10 	%line{33} %argrw{"wrr"}
+	length		$tmp11 dw 	%line{35} %argrw{"wr"}
+	mul		$tmp12 $tmp11 $const11 	%argrw{"wrr"}
+	compref		$tmp14 nw $const7 	%argrw{"wrr"}
+	abs		$tmp13 $tmp14 	%argrw{"wr"}
+	mul		$tmp15 $tmp13 $const12 	%argrw{"wrr"}
+	add		$tmp16 $tmp12 $tmp15 	%argrw{"wrr"}
+	compref		$tmp18 ncam $const8 	%argrw{"wrr"}
+	abs		$tmp17 $tmp18 	%argrw{"wr"}
+	mul		$tmp19 $tmp17 $const13 	%argrw{"wrr"}
+	add		$tmp20 $tmp16 $tmp19 	%argrw{"wrr"}
+	functioncall	$const16 39 	%argrw{"r"}
+	min		$tmp21 $tmp20 $const15 	 %line{141} %argrw{"wrr"}
+	max		roughness $tmp21 $const14 	%argrw{"wrr"}
+	compref		$tmp22 pw $const6 	 %line{37} %argrw{"wrr"}
+	mul		$tmp23 $tmp22 $const17 	%argrw{"wrr"}
+	compref		$tmp24 po $const7 	%argrw{"wrr"}
+	mul		$tmp25 $tmp24 $const17 	%argrw{"wrr"}
+	compref		$tmp26 pcw $const8 	%argrw{"wrr"}
+	mul		$tmp27 $tmp26 $const17 	%argrw{"wrr"}
+	compref		$tmp28 nco $const7 	%argrw{"wrr"}
+	mul		$tmp29 $tmp28 $const18 	%argrw{"wrr"}
+	add		$tmp30 $tmp27 $tmp29 	%argrw{"wrr"}
+	color		f0 $tmp23 $tmp25 $tmp30 	%argrw{"wrrr"}
+	end

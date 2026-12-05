@@ -1,0 +1,20 @@
+// Fixture for the pattern role (docs/design/osomsl.md §8, docs/design/29-osl-gpu-compiler.md
+// O6). A pattern shader produces arbitrary outputs rather than the closed
+// Stage A Material slot set or a Stage B closure packet. The four outputs cover
+// every value shape the role reflects: float, color, vector and int.
+#include <stdosl.h>
+
+shader pattern_probe(
+        float gain = 1.0,
+        color tint = color(0.5, 0.25, 0.125),
+        output float Fac = 0.0,
+        output color Color = 0.0,
+        output vector Transformed = 0.0,
+        output int Count = 0)
+{
+    float shade = 0.5 + 0.5 * N[1];
+    Fac = gain * shade + 0.1 * u;
+    Color = tint * Fac + color(0.05 * P[0], 0.05 * P[1], 0.05 * P[2]);
+    Transformed = vector(P[0] + gain, P[1] - 0.5 * u, P[2] + v);
+    Count = int(Fac * 10.0);
+}

@@ -1,0 +1,230 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <!-- Constant arithmetic folds into inline channels. -->
+  <nodegraph name="NG_Folded">
+    <constant name="tint" type="color3">
+      <input name="value" type="color3" value="0.4, 0.2, 0.1" />
+    </constant>
+    <multiply name="scaled" type="color3">
+      <input name="in1" type="color3" nodename="tint" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <constant name="rough_a" type="float">
+      <input name="value" type="float" value="0.1" />
+    </constant>
+    <constant name="rough_b" type="float">
+      <input name="value" type="float" value="2.0" />
+    </constant>
+    <multiply name="rough" type="float">
+      <input name="in1" type="float" nodename="rough_a" />
+      <input name="in2" type="float" nodename="rough_b" />
+    </multiply>
+    <constant name="metal" type="float">
+      <input name="value" type="float" value="1.0" />
+    </constant>
+    <output name="base_output" type="color3" nodename="scaled" />
+    <output name="rough_output" type="float" nodename="rough" />
+    <output name="metal_output" type="float" nodename="metal" />
+  </nodegraph>
+  <standard_surface name="SR_folded" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_Folded"
+           output="base_output" />
+    <input name="specular_roughness" type="float" nodegraph="NG_Folded"
+           output="rough_output" />
+    <input name="metalness" type="float" nodegraph="NG_Folded"
+           output="metal_output" />
+  </standard_surface>
+  <surfacematerial name="Folded" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_folded" />
+  </surfacematerial>
+
+  <!-- A constant mix selects the fg image, so the texture stays a texture. -->
+  <image name="tex_a" type="color3">
+    <input name="file" type="filename" value="textures/a.png"
+           colorspace="srgb_texture" />
+  </image>
+  <image name="tex_b" type="color3">
+    <input name="file" type="filename" value="textures/b.png"
+           colorspace="srgb_texture" />
+  </image>
+  <constant name="pick_a" type="float">
+    <input name="value" type="float" value="1.0" />
+  </constant>
+  <mix name="picked" type="color3">
+    <input name="fg" type="color3" nodename="tex_a" />
+    <input name="bg" type="color3" nodename="tex_b" />
+    <input name="mix" type="float" nodename="pick_a" />
+  </mix>
+  <standard_surface name="SR_picked" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="picked" />
+  </standard_surface>
+  <surfacematerial name="Picked" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_picked" />
+  </surfacematerial>
+
+  <!-- tiledimage is the same texture node with tiling/offset inputs. -->
+  <tiledimage name="tiled_base" type="color3" fileprefix="assets/">
+    <input name="file" type="filename" value="textures/tiled.png"
+           colorspace="srgb_texture" />
+    <input name="uvtiling" type="vector2" value="2.0, 3.0" />
+    <input name="uvoffset" type="vector2" value="0.1, 0.2" />
+  </tiledimage>
+  <standard_surface name="SR_tiled" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="tiled_base" />
+  </standard_surface>
+  <surfacematerial name="Tiled" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_tiled" />
+  </surfacematerial>
+
+  <!-- Constant UV transforms compose into the native scale/rotation/offset:
+       multiply, add, rotate2d, and a pivot-free SRT place2d. -->
+  <texcoord name="uv0" type="vector2" />
+  <rotate2d name="rotated_uv" type="vector2">
+    <input name="in" type="vector2" nodename="uv0" />
+    <input name="amount" type="float" value="90" />
+  </rotate2d>
+  <image name="rotated_base" type="color3">
+    <input name="file" type="filename" value="textures/rotated.png"
+           colorspace="srgb_texture" />
+    <input name="texcoord" type="vector2" nodename="rotated_uv" />
+  </image>
+  <standard_surface name="SR_rotated" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="rotated_base" />
+  </standard_surface>
+  <surfacematerial name="Rotated" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_rotated" />
+  </surfacematerial>
+
+  <place2d name="placed_uv" type="vector2">
+    <input name="texcoord" type="vector2" nodename="uv0" />
+    <input name="scale" type="vector2" value="2.0, 4.0" />
+    <input name="rotate" type="float" value="30" />
+    <input name="offset" type="vector2" value="0.1, 0.2" />
+  </place2d>
+  <image name="placed_base" type="color3">
+    <input name="file" type="filename" value="textures/placed.png"
+           colorspace="srgb_texture" />
+    <input name="texcoord" type="vector2" nodename="placed_uv" />
+  </image>
+  <standard_surface name="SR_placed" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="placed_base" />
+  </standard_surface>
+  <surfacematerial name="Placed" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_placed" />
+  </surfacematerial>
+
+  <multiply name="offset_scale" type="vector2">
+    <input name="in1" type="vector2" nodename="uv0" />
+    <input name="in2" type="vector2" value="2.0, 3.0" />
+  </multiply>
+  <add name="offset_uv" type="vector2">
+    <input name="in1" type="vector2" nodename="offset_scale" />
+    <input name="in2" type="vector2" value="0.1, 0.2" />
+  </add>
+  <image name="offset_base" type="color3">
+    <input name="file" type="filename" value="textures/offset.png"
+           colorspace="srgb_texture" />
+    <input name="texcoord" type="vector2" nodename="offset_uv" />
+  </image>
+  <standard_surface name="SR_offset" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="offset_base" />
+  </standard_surface>
+  <surfacematerial name="Offset" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_offset" />
+  </surfacematerial>
+
+  <!-- A pivot is not representable by the native UV transform: keep the
+       texture and report it instead of silently dropping the pivot. -->
+  <place2d name="pivot_uv" type="vector2">
+    <input name="texcoord" type="vector2" nodename="uv0" />
+    <input name="pivot" type="vector2" value="0.5, 0.5" />
+    <input name="scale" type="vector2" value="2.0, 2.0" />
+  </place2d>
+  <image name="pivot_base" type="color3">
+    <input name="file" type="filename" value="textures/pivot.png"
+           colorspace="srgb_texture" />
+    <input name="texcoord" type="vector2" nodename="pivot_uv" />
+  </image>
+  <standard_surface name="SR_pivot" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="pivot_base" />
+  </standard_surface>
+  <surfacematerial name="PivotPlace2d" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_pivot" />
+  </surfacematerial>
+
+  <!-- A scalar channel has no texture slot: the image is kept out of the
+       channel and the default is used, with an unsupported report row. -->
+  <image name="unfolded_metal" type="float">
+    <input name="file" type="filename" value="textures/metal.png" />
+  </image>
+  <standard_surface name="SR_unfolded" type="surfaceshader">
+    <input name="metalness" type="float" nodename="unfolded_metal" />
+    <input name="specular" type="float" value="0" />
+  </standard_surface>
+  <surfacematerial name="Unfolded" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_unfolded" />
+  </surfacematerial>
+
+  <!-- Modern MaterialX surface families. -->
+  <open_pbr_surface name="SR_open" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.1, 0.6, 0.9" />
+    <input name="specular_ior" type="float" value="1.6" />
+    <input name="specular_roughness" type="float" value="0.3" />
+    <input name="coat_weight" type="float" value="1" />
+    <input name="coat_roughness" type="float" value="0.02" />
+    <input name="coat_ior" type="float" value="1.6" />
+    <input name="transmission_weight" type="float" value="0.9" />
+    <input name="transmission_color" type="color3" value="0.8, 0.95, 0.9" />
+    <input name="transmission_depth" type="float" value="2.5" />
+    <input name="transmission_dispersion_scale" type="float" value="0.5" />
+    <input name="transmission_dispersion_abbe_number" type="float" value="45" />
+  </open_pbr_surface>
+  <surfacematerial name="OpenPbrGlass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_open" />
+  </surfacematerial>
+
+  <gltf_pbr name="SR_gltf" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.05, 0.3, 0.4" />
+    <input name="metallic" type="float" value="0" />
+    <input name="roughness" type="float" value="0.4" />
+    <input name="specular" type="float" value="0" />
+    <input name="clearcoat" type="float" value="1" />
+    <input name="clearcoat_roughness" type="float" value="0.2" />
+    <input name="sheen_color" type="color3" value="0.5, 0.6, 0.7" />
+    <input name="sheen_roughness" type="float" value="0.4" />
+  </gltf_pbr>
+  <surfacematerial name="GltfCarPaint" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_gltf" />
+  </surfacematerial>
+
+  <disney_principled name="SR_disney" type="surfaceshader">
+    <input name="baseColor" type="color3" value="0.1, 0.2, 0.3" />
+    <input name="roughness" type="float" value="0.35" />
+    <input name="metallic" type="float" value="0" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specTrans" type="float" value="1" />
+    <input name="ior" type="float" value="1.52" />
+    <input name="sheen" type="float" value="0.2" />
+    <input name="sheenTint" type="float" value="0.5" />
+    <input name="clearcoat" type="float" value="1" />
+    <input name="clearcoatGloss" type="float" value="0.9" />
+  </disney_principled>
+  <surfacematerial name="DisneyGlass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_disney" />
+  </surfacematerial>
+
+  <!-- Real USD documents spell the node category `UsdPreviewSurface`. -->
+  <UsdPreviewSurface name="SR_usd" type="surfaceshader">
+    <input name="diffuseColor" type="color3" value="0.2, 0.25, 0.3" />
+    <input name="metallic" type="float" value="0" />
+    <input name="roughness" type="float" value="0.3" />
+    <input name="useSpecularWorkflow" type="integer" value="1" />
+    <input name="specularColor" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="clearcoat" type="float" value="0.5" />
+    <input name="clearcoatRoughness" type="float" value="0.15" />
+    <input name="ior" type="float" value="1.5" />
+  </UsdPreviewSurface>
+  <surfacematerial name="UsdPlastic" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_usd" />
+  </surfacematerial>
+</materialx>

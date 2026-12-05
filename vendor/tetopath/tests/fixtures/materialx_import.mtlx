@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <!-- Metal: constant standard-surface inputs. -->
+  <standard_surface name="SR_steel" type="surfaceshader">
+    <input name="base" type="float" value="1.0" />
+    <input name="base_color" type="color3" value="0.62, 0.64, 0.68" />
+    <input name="metalness" type="float" value="1.0" />
+    <input name="specular" type="float" value="1.0" />
+    <input name="specular_roughness" type="float" value="0.25" />
+    <input name="specular_IOR" type="float" value="1.5" />
+  </standard_surface>
+  <surfacematerial name="Steel" type="material" icon="icons/steel.png">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_steel" />
+  </surfacematerial>
+
+  <!-- Textured: node graph with color, scalar, and normal-map inputs. -->
+  <nodegraph name="NG_Painted">
+    <image name="base_image" type="color3">
+      <input name="file" type="filename" value="textures/paint_base.png"
+             colorspace="srgb_texture" />
+    </image>
+    <image name="rough_image" type="float">
+      <input name="file" type="filename" value="textures/paint_rough.png" />
+      <input name="uaddressmode" type="string" value="clamp" />
+      <input name="vaddressmode" type="string" value="clamp" />
+    </image>
+    <image name="normal_image" type="vector3">
+      <input name="file" type="filename" value="textures/paint_normal.png" />
+    </image>
+    <normalmap name="normal_map" type="vector3">
+      <input name="in" type="vector3" nodename="normal_image" />
+      <input name="scale" type="float" value="0.75" />
+    </normalmap>
+    <output name="base_color_output" type="color3" nodename="base_image" />
+    <output name="roughness_output" type="float" nodename="rough_image" />
+    <output name="normal_output" type="vector3" nodename="normal_map" />
+  </nodegraph>
+  <standard_surface name="SR_painted" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_Painted"
+           output="base_color_output" />
+    <input name="metalness" type="float" value="0.0" />
+    <input name="specular" type="float" value="1.0" />
+    <input name="specular_roughness" type="float" nodegraph="NG_Painted"
+           output="roughness_output" />
+    <input name="normal" type="vector3" nodegraph="NG_Painted"
+           output="normal_output" />
+    <input name="emission" type="float" value="0.4" />
+  </standard_surface>
+  <surfacematerial name="Painted" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_painted" />
+  </surfacematerial>
+
+  <!-- Glass: transmission channels map directly. -->
+  <standard_surface name="SR_glass" type="surfaceshader">
+    <input name="base" type="float" value="1.0" />
+    <input name="base_color" type="color3" value="0.9, 0.9, 0.9" />
+    <input name="metalness" type="float" value="0.0" />
+    <input name="specular" type="float" value="1.0" />
+    <input name="specular_roughness" type="float" value="0.05" />
+    <input name="specular_IOR" type="float" value="1.45" />
+    <input name="transmission" type="float" value="0.9" />
+    <input name="transmission_color" type="color3" value="0.8, 0.95, 0.9" />
+    <input name="transmission_depth" type="float" value="2.5" />
+  </standard_surface>
+  <surfacematerial name="Glass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_glass" />
+  </surfacematerial>
+
+  <!-- Outside the supported shader slice: must be reported, not dropped. -->
+  <surface name="SR_unknown" type="surfaceshader">
+    <input name="bsdf" type="BSDF" value="0.4, 0.2, 0.1" />
+  </surface>
+  <surfacematerial name="UnknownShader" type="material" icon="icons/missing.png">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_unknown" />
+  </surfacematerial>
+</materialx>

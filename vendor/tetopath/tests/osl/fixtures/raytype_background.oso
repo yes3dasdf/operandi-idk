@@ -1,0 +1,22 @@
+OpenShadingLanguage 1.00
+surface raytype_background
+param	color	Cin	1 1 1		%read{0,0} %write{2147483647,-1}
+param	string	envmap_filename	"tests/osl/fixtures/texture_grid.ppm"		%read{4,4} %write{2147483647,-1}
+global	vector	I	%read{4,4} %write{2147483647,-1} %derivs
+global	closure color	Ci	%read{2147483647,-1} %write{6,6}
+local	color	bgColor	%read{6,6} %write{0,4}
+temp	int	$tmp1	%read{2,2} %write{1,1}
+const	string	$const1	"camera"		%read{1,1} %write{2147483647,-1}
+temp	int	$tmp2	%read{3,3} %write{2,2}
+const	int	$const2	0		%read{2,2} %write{2147483647,-1}
+temp	closure color	$tmp3	%read{6,6} %write{5,5}
+const	string	$const3	"emission"		%read{5,5} %write{2147483647,-1}
+code ___main___
+	assign		bgColor Cin 	 %line{13} %argrw{"wr"}
+	raytype		$tmp1 $const1 	%line{14} %argrw{"wr"}
+	eq		$tmp2 $tmp1 $const2 	%argrw{"wrr"}
+	if		$tmp2 5 5 	%argrw{"r"}
+	environment	bgColor envmap_filename I 	%line{16} %argrw{"wrr"} %argderivs{2}
+	closure		$tmp3 $const3 	%line{18} %argrw{"wr"}
+	mul		Ci $tmp3 bgColor 	%argrw{"wrr"}
+	end

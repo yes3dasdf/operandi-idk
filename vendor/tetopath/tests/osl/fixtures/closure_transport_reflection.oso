@@ -1,0 +1,11 @@
+OpenShadingLanguage 1.00
+shader closure_transport_reflection
+oparam	closure color	Ci	0
+global	normal	N
+const	string	$cr	"reflection"
+const	float	$eta	1.5
+temp	closure color	$r
+code ___main___
+	closure	$r	$cr	N	$eta
+	assign	Ci	$r
+	end

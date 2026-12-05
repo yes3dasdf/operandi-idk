@@ -1,0 +1,531 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Teto Nodes - Add Node catalog (docs/design/45).
+
+  This file is authoring data, not document data. Groups nest; every leaf is
+  either one node (<entry>) or a subchain (<chain>: several nodes plus the
+  links between them). The reader is strict: unknown elements, duplicate ids,
+  dangling link endpoints and malformed channel values fail with a line number.
+
+  Honesty rules:
+    * An enabled entry is renderable by tetopath today. A standalone node has
+      no consumer, but the node itself is complete; chains are wired.
+    * A family tetopath does not evaluate yet stays visible with
+      enabled="false" and a reason. It is never a placebo control.
+    * Library *assets* (the real meshes and shaders under library/) are added
+      dynamically by the Teto Nodes window under Add Node > Integrations, not
+      duplicated here. Each asset is a wired subchain: meshes are
+      MeshFile -> MeshRef -> Material (OBJ also gets a Catmull-Clark 2
+      variant), and shaders keep their imported graph plus a preview Sphere
+      consumer. Those generated chains use absolute paths, so this XML stays
+      portable across the app bundle, build dir, and repo root.
+
+  Sources:
+    * example1.lxo translation table - docs/design/15-lxo-node-import.md §3.
+    * Native node/channel vocabulary - docs/design/02-node-editor.md and
+      docs/design/04-materials.md.
+-->
+<node-catalog format="tetopath-node-catalog" version="1" label="Add Node">
+
+  <!-- ── Geometry ─────────────────────────────────────────────────────── -->
+  <group id="geometry" label="Geometry">
+    <group id="geometry.mesh-io" label="Mesh IO">
+      <entry id="mesh-obj" label="OBJ…" command="import-mesh" accept=".obj"
+             source="tetopath::load_mesh - Wavefront OBJ triangulation"/>
+      <entry id="mesh-gltf" label="glTF / GLB…" command="import-mesh"
+             accept=".gltf,.glb"
+             source="tetopath::load_mesh - glTF 2.0 and binary GLB"/>
+      <entry id="mesh-obj-subdiv" label="OBJ + Catmull-Clark…"
+             command="import-mesh" accept=".obj" subdivision="2"
+             source="load_obj_cage + catmull_clark at the authored level (OBJ control cages only)"/>
+    </group>
+    <group id="geometry.primitives" label="Primitives">
+      <entry id="prim-sphere" label="Sphere">
+        <node id="sphere" type="Sphere" name="Sphere">
+          <channel name="center" type="vec3" value="0 1 0"/>
+          <channel name="radius" type="float" value="1"/>
+        </node>
+      </entry>
+      <entry id="prim-plane" label="Plane">
+        <node id="plane" type="Plane" name="Floor">
+          <channel name="y" type="float" value="0"/>
+        </node>
+      </entry>
+    </group>
+    <group id="geometry.subdivision" label="Subdivision">
+      <entry id="subdiv-level-1" label="Catmull-Clark level 1…" command="import-mesh"
+             accept=".obj" subdivision="1"
+             source="OBJ control cage refined once (docs/design/18)"/>
+      <entry id="subdiv-level-2" label="Catmull-Clark level 2…" command="import-mesh"
+             accept=".obj" subdivision="2"
+             source="OBJ control cage refined twice (docs/design/18)"/>
+      <entry id="subdiv-level-3" label="Catmull-Clark level 3…" command="import-mesh"
+             accept=".obj" subdivision="3"
+             source="OBJ control cage refined three times; native cap is 8"/>
+      <entry id="subdiv-gltf-note" label="glTF subdivision" enabled="false"
+             reason="Catmull-Clark is evaluated from an OBJ control cage; glTF/GLB meshes import at subdivision 0."/>
+    </group>
+  </group>
+
+  <!-- ── Materials ────────────────────────────────────────────────────── -->
+  <group id="materials" label="Materials">
+    <group id="materials.native" label="Native">
+      <entry id="material-diffuse" label="Diffuse Material">
+        <node id="material" type="Material" name="Diffuse Material">
+          <channel name="model" type="string" value="Diffuse"/>
+          <channel name="albedo" type="color" value="0.8 0.8 0.8"/>
+          <channel name="roughness" type="float" value="0.6"/>
+        </node>
+      </entry>
+      <entry id="material-metal" label="Metal Material">
+        <node id="material" type="Material" name="Metal Material">
+          <channel name="model" type="string" value="Metal"/>
+          <channel name="albedo" type="color" value="0.95 0.65 0.25"/>
+          <channel name="roughness" type="float" value="0.28"/>
+        </node>
+      </entry>
+      <entry id="material-specular" label="Specular Material">
+        <node id="material" type="Material" name="Specular Material">
+          <channel name="model" type="string" value="Specular"/>
+          <channel name="albedo" type="color" value="0.8 0.8 0.8"/>
+          <channel name="roughness" type="float" value="0.3"/>
+        </node>
+      </entry>
+      <entry id="material-emissive" label="Emissive Material">
+        <node id="material" type="Material" name="Emissive Material">
+          <channel name="model" type="string" value="Diffuse"/>
+          <channel name="albedo" type="color" value="0 0 0"/>
+          <channel name="roughness" type="float" value="1"/>
+          <channel name="emissionColor" type="color" value="1 0.9 0.7"/>
+          <channel name="emissionWeight" type="float" value="5"/>
+        </node>
+      </entry>
+      <entry id="material-override" label="Material Override"
+             source="node-level override of an upstream shader-tree material (docs/design/46 §16)">
+        <node id="override" type="MaterialOverride" name="Material Override">
+          <channel name="enabled" type="bool" value="true"/>
+        </node>
+      </entry>
+    </group>
+    <group id="materials.spectral" label="Spectral">
+      <entry id="spectral-universal" label="Universal Material"
+             source="cmOctaneUniversalmat → Material (docs/design/15 §3.2)">
+        <node id="material" type="Material" name="Universal Material">
+          <channel name="model" type="string" value="Specular"/>
+          <channel name="albedo" type="color" value="0.5 0.5 0.5"/>
+          <channel name="roughness" type="float" value="0.35"/>
+          <channel name="specular" type="float" value="1"/>
+          <channel name="ior" type="float" value="1.45"/>
+        </node>
+      </entry>
+      <entry id="spectral-metallic" label="Metallic Material"
+             source="Spectral metallic material → native Metal model">
+        <node id="material" type="Material" name="Metallic Material">
+          <channel name="model" type="string" value="Metal"/>
+          <channel name="albedo" type="color" value="0.9 0.9 0.92"/>
+          <channel name="roughness" type="float" value="0.2"/>
+        </node>
+      </entry>
+      <entry id="spectral-standard" label="Standard Surface Material" enabled="false"
+             reason="Standard Surface's non-albedo colour inputs have no native consumer yet; use Native → Diffuse or Metal, or the imported shader library."/>
+      <entry id="spectral-mix" label="Mix Material" enabled="false"
+             reason="Material mixing is not implemented; tetopath plans one material per shape."/>
+      <entry id="spectral-emission" label="Emission Material" enabled="false"
+             reason="Use Native → Emissive Material: emission colour and weight are native Material channels."/>
+      <entry id="spectral-scattering" label="Scattering Medium" enabled="false"
+             reason="Volumetric scattering media are not implemented."/>
+      <entry id="spectral-toon" label="Toon Material" enabled="false"
+             reason="There is no toon shading model in tetopath."/>
+      <entry id="spectral-shadow-catcher" label="Shadow Catcher" enabled="false"
+             reason="Shadow-catcher compositing is not implemented."/>
+    </group>
+  </group>
+
+  <!-- ── Textures ─────────────────────────────────────────────────────── -->
+  <group id="textures" label="Textures">
+    <group id="textures.color" label="Color">
+      <entry id="texture-color" label="Color (RGB Spectrum)"
+             source="cmOctaneRgbSpectrum → TexConstant">
+        <node id="texture" type="TexConstant" name="Color">
+          <channel name="value" type="color" value="0.8 0.8 0.8"/>
+        </node>
+      </entry>
+      <entry id="texture-checker" label="Checker">
+        <node id="texture" type="TexChecker" name="Checker">
+          <channel name="colorA" type="color" value="0.85 0.85 0.8"/>
+          <channel name="colorB" type="color" value="0.12 0.28 0.5"/>
+          <channel name="scale" type="vec3" value="2 2 2"/>
+          <channel name="projection" type="string" value="Object"/>
+        </node>
+      </entry>
+      <entry id="texture-noise-value" label="Value Noise">
+        <node id="texture" type="TexNoise" name="Value Noise">
+          <channel name="noiseType" type="string" value="Value"/>
+          <channel name="colorA" type="float" value="0.15"/>
+          <channel name="colorB" type="float" value="0.45"/>
+          <channel name="scale" type="vec3" value="3 3 3"/>
+          <channel name="octaves" type="int" value="4"/>
+          <channel name="lacunarity" type="float" value="2"/>
+          <channel name="gain" type="float" value="0.5"/>
+          <channel name="seed" type="int" value="7"/>
+          <channel name="projection" type="string" value="Object"/>
+        </node>
+      </entry>
+      <entry id="texture-image" label="Image Texture"
+             source="cmOctaneRgbImage → TexImage; replace the sample path with your own image">
+        <node id="texture" type="TexImage" name="Image Texture">
+          <channel name="file" type="string"
+                   value="tests/fixtures/texture.png"/>
+          <channel name="wrap" type="string" value="Repeat"/>
+          <channel name="colorSpace" type="string" value="sRGB"/>
+          <channel name="projection" type="string" value="UV"/>
+        </node>
+      </entry>
+    </group>
+
+    <!-- The Procedural noise names are evidence, not a promise. The fitted families
+         are enabled; the rest stay visible with their honest reason. -->
+    <group id="textures.procedural-noise" label="Procedural Noise">
+      <group id="textures.procedural-noise.fitted" label="Fitted">
+        <entry id="procedural-box-noise-3d" label="Box Noise 3D"
+               source="proceduralBoxNoise3d → TexNoise noiseType=BoxNoise3d">
+          <node id="texture" type="TexNoise" name="Box Noise 3D">
+            <channel name="noiseType" type="string" value="BoxNoise3d"/>
+            <channel name="colorA" type="float" value="0"/>
+            <channel name="colorB" type="float" value="1"/>
+            <channel name="scale" type="vec3" value="4 4 4"/>
+            <channel name="octaves" type="int" value="4"/>
+            <channel name="gain" type="float" value="0.5"/>
+            <channel name="seed" type="int" value="0"/>
+            <channel name="projection" type="string" value="Object"/>
+          </node>
+        </entry>
+        <entry id="procedural-cell-noise-3d" label="Cell Noise 3D"
+               source="proceduralCellNoise3d → TexNoise noiseType=CellNoise3d">
+          <node id="texture" type="TexNoise" name="Cell Noise 3D">
+            <channel name="noiseType" type="string" value="CellNoise3d"/>
+            <channel name="colorA" type="float" value="0"/>
+            <channel name="colorB" type="float" value="1"/>
+            <channel name="scale" type="vec3" value="4 4 4"/>
+            <channel name="octaves" type="int" value="4"/>
+            <channel name="gain" type="float" value="0.5"/>
+            <channel name="seed" type="int" value="0"/>
+            <channel name="projection" type="string" value="Object"/>
+          </node>
+        </entry>
+      </group>
+      <group id="textures.procedural-noise.unfitted" label="Not Fitted Yet">
+        <entry id="procedural-box-noise-4d" label="Box Noise 4D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-cell-noise-4d" label="Cell Noise 4D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-cell-voronoi" label="Cell Voronoi" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-buya-noise" label="Buya Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-cranal-noise" label="Cranal Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-dents-noise" label="Dents Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-fbm-noise" label="FBM Noise" enabled="false"
+               reason="Recognized but not fitted yet; value-noise octaves are the current fBm shape."/>
+        <entry id="procedural-turbulence-noise" label="Turbulence Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-ridged-multifractal-noise" label="Ridged Multifractal Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-fire-noise" label="Fire Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-electric-noise" label="Electric Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-nutous-noise" label="Nutous Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-naki-noise" label="Naki Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-hama-noise" label="Hama Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-luka-noise" label="Luka Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-ober-noise" label="Ober Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-pezo-noise" label="Pezo Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-poxo-noise" label="Poxo Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-sema-noise" label="Sema Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-stupl-noise" label="Stupl Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-zada-noise" label="Zada Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-voronoi" label="Voronoi" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-gaseous-noise" label="Gaseous Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-blistered-turbulence" label="Blistered Turbulence" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-wavy-turbulence" label="Wavy Turbulence" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-mod-noise-3d" label="Mod Noise 3D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-mod-noise-4d" label="Mod Noise 4D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-vl-noise-3d" label="VL Noise 3D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-vl-noise-4d" label="VL Noise 4D" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-noise-noise" label="Noise Noise" enabled="false"
+               reason="Recognized but not fitted yet (docs/design/04-materials.md §TexNoise)."/>
+        <entry id="procedural-displaced-turbulence" label="Displaced Turbulence" enabled="false"
+               reason="A noise shader, not geometry displacement; recognized but not fitted yet."/>
+        <entry id="procedural-displaced-voronoi-3d" label="Displaced Voronoi 3D" enabled="false"
+               reason="A noise shader, not geometry displacement; recognized but not fitted yet."/>
+        <entry id="procedural-displaced-voronoi-4d" label="Displaced Voronoi 4D" enabled="false"
+               reason="A noise shader, not geometry displacement; recognized but not fitted yet."/>
+      </group>
+    </group>
+
+    <group id="textures.aux" label="Auxiliary">
+      <entry id="aux-float" label="Float Value"
+             source="cmOctaneFloat → FloatValue">
+        <node id="float" type="FloatValue" name="Float Value">
+          <channel name="value" type="float" value="0.5"/>
+        </node>
+      </entry>
+      <entry id="aux-transform" label="Transform Value"
+             source="cmOctaneTransformValue → TransformValue">
+        <node id="transform" type="TransformValue" name="Transform Value">
+          <channel name="scale" type="vec3" value="1 1 1"/>
+          <channel name="translation" type="vec3" value="0 0 0"/>
+          <channel name="rotation" type="vec3" value="0 0 0"/>
+          <channel name="order" type="string" value="XYZ"/>
+        </node>
+      </entry>
+      <entry id="aux-uvw-projection" label="Mesh UV Projection"
+             source="cmOctaneUvwProj → UvwProj; tetopath meshes carry one UV set">
+        <node id="projection" type="UvwProj" name="Mesh UV Projection">
+          <channel name="uvSet" type="int" value="1"/>
+        </node>
+      </entry>
+    </group>
+
+    <group id="textures.spectral" label="Spectral">
+      <entry id="spectral-texture-mix" label="Mix Texture" enabled="false"
+             reason="Texture mixing is not implemented; the plan evaluates one texture per material input."/>
+      <entry id="spectral-texture-falloff" label="Falloff Map" enabled="false"
+             reason="Falloff maps have no native evaluator."/>
+      <entry id="spectral-texture-color-correction" label="Color Correction" enabled="false"
+             reason="Colour-correction nodes have no native evaluator."/>
+      <entry id="spectral-texture-gradient" label="Gradient" enabled="false"
+             reason="Gradients are folded by the importer; there is no native gradient node."/>
+      <entry id="spectral-texture-dirt" label="Dirt" enabled="false"
+             reason="Dirt maps have no native evaluator."/>
+    </group>
+  </group>
+
+  <!-- ── Render ───────────────────────────────────────────────────────── -->
+  <group id="render" label="Render">
+    <group id="render.camera" label="Camera">
+      <entry id="render-camera" label="Camera" enabled="false"
+             reason="The Teto scene bridge owns the render camera; choose it in Teto Render Settings instead of adding a second camera node."/>
+      <entry id="render-camera-rig" label="Camera Rig" enabled="false"
+             reason="Camera rigs are not authored in the node graph yet."/>
+    </group>
+    <group id="render.lights" label="Lights">
+      <entry id="light-sun" label="Sun Light">
+        <node id="light" type="SunLight" name="Sun">
+          <channel name="direction" type="vec3" value="-0.35 -1 -0.55"/>
+          <channel name="color" type="color" value="1 0.96 0.9"/>
+          <channel name="intensity" type="float" value="2.6"/>
+        </node>
+      </entry>
+      <entry id="light-directional" label="Directional Light">
+        <node id="light" type="DirectionalLight" name="Directional Light">
+          <channel name="direction" type="vec3" value="-0.4 -1 -0.3"/>
+          <channel name="color" type="color" value="1 1 1"/>
+          <channel name="intensity" type="float" value="2"/>
+        </node>
+      </entry>
+      <entry id="light-point" label="Point Light">
+        <node id="light" type="PointLight" name="Point Light">
+          <channel name="position" type="vec3" value="2 2 2"/>
+          <channel name="color" type="color" value="1 0.95 0.85"/>
+          <channel name="intensity" type="float" value="12"/>
+          <channel name="range" type="float" value="0"/>
+        </node>
+      </entry>
+      <entry id="light-spot" label="Spot Light">
+        <node id="light" type="SpotLight" name="Spot Light">
+          <channel name="position" type="vec3" value="0 4 1"/>
+          <channel name="direction" type="vec3" value="0 -1 -0.2"/>
+          <channel name="color" type="color" value="1 1 1"/>
+          <channel name="intensity" type="float" value="20"/>
+          <channel name="coneAngle" type="float" value="40"/>
+          <channel name="penumbra" type="float" value="0.25"/>
+        </node>
+      </entry>
+      <entry id="light-area" label="Area Light">
+        <node id="light" type="AreaLight" name="Area Light">
+          <channel name="position" type="vec3" value="0 3 0"/>
+          <channel name="direction" type="vec3" value="0 -1 0"/>
+          <channel name="color" type="color" value="1 1 1"/>
+          <channel name="intensity" type="float" value="8"/>
+          <channel name="sizeX" type="float" value="1"/>
+          <channel name="sizeY" type="float" value="1"/>
+        </node>
+      </entry>
+    </group>
+    <group id="render.environment" label="Environment">
+      <entry id="environment-sky" label="Sky Environment">
+        <node id="light" type="SkyLight" name="Sky">
+          <channel name="skyColor" type="color" value="0.22 0.32 0.5"/>
+          <channel name="groundColor" type="color" value="0.03 0.03 0.035"/>
+          <channel name="intensity" type="float" value="1"/>
+        </node>
+      </entry>
+    </group>
+    <group id="render.kernel" label="Kernel">
+      <entry id="render-kernel-settings" label="Kernel Settings" enabled="false"
+             reason="One KernelSettings per snapshot; edit it in Teto Render Settings so the render and the pane cannot disagree."/>
+    </group>
+  </group>
+
+  <!-- ── Chains (subchains) ───────────────────────────────────────────── -->
+  <group id="chains" label="Chains">
+    <group id="chains.material" label="Materials">
+      <chain id="chain-metal-noise" label="Metal + Noise Roughness"
+             source="example1.lxo: noise-driven metal roughness (docs/design/15 §3)">
+        <node id="noise" type="TexNoise" name="Noise Roughness">
+          <channel name="noiseType" type="string" value="Value"/>
+          <channel name="colorA" type="float" value="0.15"/>
+          <channel name="colorB" type="float" value="0.45"/>
+          <channel name="scale" type="vec3" value="3 3 3"/>
+          <channel name="octaves" type="int" value="4"/>
+          <channel name="gain" type="float" value="0.5"/>
+          <channel name="seed" type="int" value="7"/>
+          <channel name="projection" type="string" value="Object"/>
+        </node>
+        <node id="material" type="Material" name="Noisy Metal">
+          <channel name="model" type="string" value="Metal"/>
+          <channel name="albedo" type="color" value="0.95 0.65 0.25"/>
+          <channel name="roughness" type="float" value="0.28"/>
+        </node>
+        <link from="noise" from-channel="output" to="material" to-channel="roughness"/>
+      </chain>
+
+      <chain id="chain-scratched-material" label="Layered Scratches Material"
+             source="example1.lxo Spectral Scratches subgraph (docs/architecture/12 §2)">
+        <node id="color" type="TexConstant" name="Scratch Color">
+          <channel name="value" type="color" value="1 1 1"/>
+        </node>
+        <node id="frequency" type="FloatValue" name="Scratch Frequency">
+          <channel name="value" type="float" value="0.5"/>
+        </node>
+        <node id="steps" type="FloatValue" name="Scratch Steps">
+          <channel name="value" type="float" value="0.25"/>
+        </node>
+        <node id="transform" type="TransformValue" name="Scratch Transform">
+          <channel name="scale" type="vec3" value="1 1 1"/>
+          <channel name="translation" type="vec3" value="0 0 0"/>
+          <channel name="rotation" type="vec3" value="0 0 0"/>
+          <channel name="order" type="string" value="XYZ"/>
+        </node>
+        <node id="projection" type="UvwProj" name="Mesh UV Projection">
+          <channel name="uvSet" type="int" value="1"/>
+        </node>
+        <node id="scratches" type="TexScratches" name="Scratches">
+          <channel name="texture" type="color" value="1 1 1"/>
+          <channel name="layers" type="int" value="4"/>
+          <channel name="curvature" type="float" value="0.1"/>
+          <channel name="patternRotation" type="float" value="0"/>
+          <channel name="seed" type="int" value="0"/>
+          <channel name="projection" type="string" value="UV"/>
+        </node>
+        <node id="material" type="Material" name="Scratched Metal">
+          <channel name="model" type="string" value="Metal"/>
+          <channel name="albedo" type="color" value="0.95 0.65 0.25"/>
+          <channel name="roughness" type="float" value="0.35"/>
+        </node>
+        <link from="color" from-channel="output" to="scratches" to-channel="texture"/>
+        <link from="frequency" from-channel="output" to="scratches" to-channel="frequency"/>
+        <link from="steps" from-channel="output" to="scratches" to-channel="steps"/>
+        <link from="transform" from-channel="output" to="scratches" to-channel="transform"/>
+        <link from="projection" from-channel="output" to="scratches" to-channel="projection"/>
+        <link from="scratches" from-channel="output" to="material" to-channel="albedo"/>
+      </chain>
+
+      <chain id="chain-material-override" label="Base Material + Override"
+             source="node-level override chain (docs/design/46 §16)">
+        <node id="material" type="Material" name="Base Material">
+          <channel name="model" type="string" value="Metal"/>
+          <channel name="albedo" type="color" value="0.9 0.7 0.3"/>
+          <channel name="roughness" type="float" value="0.35"/>
+        </node>
+        <node id="override" type="MaterialOverride" name="Roughness Override">
+          <channel name="enabled" type="bool" value="true"/>
+          <channel name="roughness" type="float" value="0.12"/>
+        </node>
+        <link from="material" from-channel="output" to="override" to-channel="material"/>
+      </chain>
+    </group>
+
+    <group id="chains.shading" label="Shading">
+      <chain id="chain-height-displacement" label="Height Displacement"
+             source="example1.lxo displacement subgraph (docs/design/38)">
+        <node id="noise" type="TexNoise" name="Displacement Noise">
+          <channel name="noiseType" type="string" value="Value"/>
+          <channel name="colorA" type="float" value="0"/>
+          <channel name="colorB" type="float" value="1"/>
+          <channel name="scale" type="vec3" value="4 4 4"/>
+          <channel name="octaves" type="int" value="4"/>
+          <channel name="gain" type="float" value="0.5"/>
+          <channel name="seed" type="int" value="11"/>
+          <channel name="projection" type="string" value="UV"/>
+        </node>
+        <node id="amount" type="FloatValue" name="Amount">
+          <channel name="value" type="float" value="0.05"/>
+        </node>
+        <node id="zero" type="FloatValue" name="Zero">
+          <channel name="value" type="float" value="0.5"/>
+        </node>
+        <node id="displacement" type="Displacement" name="Displacement">
+          <channel name="direction" type="string" value="FollowVertexNormals"/>
+          <channel name="uvSet" type="int" value="1"/>
+          <channel name="lod" type="int" value="0"/>
+          <channel name="filter" type="string" value="None"/>
+          <channel name="system" type="string" value="High"/>
+          <channel name="mapType" type="string" value="Height"/>
+          <channel name="clamp" type="bool" value="false"/>
+        </node>
+        <node id="material" type="Material" name="Displaced">
+          <channel name="model" type="string" value="Diffuse"/>
+          <channel name="albedo" type="color" value="0.7 0.7 0.7"/>
+          <channel name="roughness" type="float" value="0.5"/>
+        </node>
+        <link from="noise" from-channel="output" to="displacement" to-channel="texture"/>
+        <link from="amount" from-channel="output" to="displacement" to-channel="amount"/>
+        <link from="zero" from-channel="output" to="displacement" to-channel="zero"/>
+        <link from="displacement" from-channel="output" to="material" to-channel="displacement"/>
+      </chain>
+
+      <chain id="chain-rounded-edges" label="Rounded Edges Material"
+             source="example1.lxo Spectral Round Edges (shading-only mode)">
+        <node id="radius" type="FloatValue" name="Radius">
+          <channel name="value" type="float" value="0.02"/>
+        </node>
+        <node id="round-edges" type="RoundEdges" name="Round Edges">
+          <channel name="mode" type="string" value="Shading"/>
+          <channel name="radius" type="float" value="0.02"/>
+          <channel name="roundness" type="float" value="1"/>
+        </node>
+        <node id="material" type="Material" name="Rounded Material">
+          <channel name="model" type="string" value="Specular"/>
+          <channel name="albedo" type="color" value="0.8 0.8 0.8"/>
+          <channel name="roughness" type="float" value="0.35"/>
+        </node>
+        <link from="radius" from-channel="output" to="round-edges" to-channel="radius"/>
+        <link from="round-edges" from-channel="output" to="material" to-channel="roundEdges"/>
+      </chain>
+    </group>
+  </group>
+
+</node-catalog>

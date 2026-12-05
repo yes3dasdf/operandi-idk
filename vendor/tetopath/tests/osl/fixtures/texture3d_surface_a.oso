@@ -1,0 +1,13 @@
+OpenShadingLanguage 1.00
+surface texture3d_surface_a
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{2,2}
+global	point	P	%read{0,0} %write{2147483647,-1} %derivs
+const	string	$const1	"build/osl_texture3d_volume.tvox"		%read{2,2} %write{2147483647,-1}
+const	float	$const2	0.5		%read{0,1} %write{2147483647,-1}
+temp	point	$tmp1	%read{1,1} %write{0,0} %derivs
+temp	point	$tmp2	%read{2,2} %write{1,1} %derivs
+code ___main___
+	mul		$tmp1 P $const2 	 %line{11} %argrw{"wrr"}
+	add		$tmp2 $tmp1 $const2 	%argrw{"wrr"}
+	texture3d	albedo $const1 $tmp2 	%argrw{"wrr"} %argderivs{2}
+	end

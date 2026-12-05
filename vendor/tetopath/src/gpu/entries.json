@@ -1,0 +1,1363 @@
+{
+  "schema": 2,
+  "contract_version": 20,
+  "entries": [
+    {
+      "name": "render_sample",
+      "role": "transport",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "Frame": 496,
+        "Sphere": 32,
+        "Plane": 16,
+        "OslSdf": 112,
+        "TriGeom": 48,
+        "TriShade": 128,
+        "Node": 32,
+        "MeshRef": 64,
+        "Material": 224,
+        "LayerOp": 64,
+        "Texture": 160,
+        "ImageDesc": 16,
+        "Light": 144,
+        "PhotonVote": 32,
+        "NrcParams": 32,
+        "NrcSample": 64,
+        "NrcStats": 16,
+        "EnvRecord": 112
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "Frame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "Sphere",
+          "role": "spheres",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Plane",
+          "role": "planes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "TriGeom",
+          "role": "tri_geom",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 3
+        },
+        {
+          "set": 0,
+          "binding": 4,
+          "type": "Node",
+          "role": "nodes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 4
+        },
+        {
+          "set": 0,
+          "binding": 5,
+          "type": "TriShade",
+          "role": "tri_shade",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 5
+        },
+        {
+          "set": 0,
+          "binding": 6,
+          "type": "MeshRef",
+          "role": "meshes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 6
+        },
+        {
+          "set": 0,
+          "binding": 7,
+          "type": "float",
+          "role": "accum",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 7
+        },
+        {
+          "set": 0,
+          "binding": 8,
+          "type": "Material",
+          "role": "materials",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 8
+        },
+        {
+          "set": 0,
+          "binding": 9,
+          "type": "Texture",
+          "role": "textures",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 9
+        },
+        {
+          "set": 0,
+          "binding": 10,
+          "type": "float4",
+          "role": "aov_geometry",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 10
+        },
+        {
+          "set": 0,
+          "binding": 11,
+          "type": "float4",
+          "role": "aov_surface",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 11
+        },
+        {
+          "set": 0,
+          "binding": 12,
+          "type": "float4",
+          "role": "adaptive",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 12
+        },
+        {
+          "set": 0,
+          "binding": 13,
+          "type": "ImageDesc",
+          "role": "images",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 13
+        },
+        {
+          "set": 0,
+          "binding": 14,
+          "type": "ImageTextures",
+          "role": "image_textures",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 14
+        },
+        {
+          "set": 0,
+          "binding": 15,
+          "type": "acceleration_structure",
+          "role": "acceleration",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 15
+        },
+        {
+          "set": 0,
+          "binding": 16,
+          "type": "Light",
+          "role": "lights",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 16
+        },
+        {
+          "set": 0,
+          "binding": 17,
+          "type": "int",
+          "role": "tri_light",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 17
+        },
+        {
+          "set": 0,
+          "binding": 18,
+          "type": "CausticParams",
+          "role": "caustic_params",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 18
+        },
+        {
+          "set": 0,
+          "binding": 19,
+          "type": "Photon",
+          "role": "caustic_photons",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 19
+        },
+        {
+          "set": 0,
+          "binding": 20,
+          "type": "int",
+          "role": "caustic_heads",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 20
+        },
+        {
+          "set": 0,
+          "binding": 21,
+          "type": "int",
+          "role": "caustic_next",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 21
+        },
+        {
+          "set": 0,
+          "binding": 22,
+          "type": "NrcParams",
+          "role": "nrc_params",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 22
+        },
+        {
+          "set": 0,
+          "binding": 23,
+          "type": "float",
+          "role": "nrc_weights",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 23
+        },
+        {
+          "set": 0,
+          "binding": 24,
+          "type": "NrcSample",
+          "role": "nrc_samples",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 24
+        },
+        {
+          "set": 0,
+          "binding": 25,
+          "type": "NrcStats",
+          "role": "nrc_stats",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 25
+        },
+        {
+          "set": 0,
+          "binding": 26,
+          "type": "PhotonVote",
+          "role": "photon_votes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 26
+        },
+        {
+          "set": 0,
+          "binding": 27,
+          "type": "uint",
+          "role": "photon_vote_count",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 27
+        },
+        {
+          "set": 0,
+          "binding": 28,
+          "type": "OslSdf",
+          "role": "sdfs",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 28
+        },
+        {
+          "set": 0,
+          "binding": 29,
+          "type": "EnvRecord",
+          "role": "env_records",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 29
+        },
+        {
+          "set": 0,
+          "binding": 30,
+          "type": "argument_buffer",
+          "role": "osl_resources",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 30
+        }
+      ],
+      "function_constants": [
+        { "index": 0, "name": "aov_geometry", "type": "bool" },
+        { "index": 1, "name": "aov_surface", "type": "bool" },
+        { "index": 2, "name": "adaptive", "type": "bool" },
+        { "index": 3, "name": "images", "type": "bool" },
+        { "index": 4, "name": "mesh_bvh", "type": "bool" }
+      ]
+    },
+    {
+      "name": "resolve_film",
+      "role": "film",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "FilmFrame": 32
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "FilmFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float4",
+          "role": "counts",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "float",
+          "role": "film",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "float",
+          "role": "samples",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 3
+        }
+      ],
+      "function_constants": [
+        { "index": 2, "name": "adaptive", "type": "bool" }
+      ]
+    },
+    {
+      "name": "display_film",
+      "role": "display",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "film",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "uchar",
+          "role": "out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "float",
+          "role": "chain",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 3
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_seed",
+      "role": "post-seed",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_bloom_level",
+      "role": "post-bloom-level",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_bloom_add",
+      "role": "post-bloom-add",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_box3",
+      "role": "post-box3",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_flare_sources",
+      "role": "post-flare-sources",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_flare_add",
+      "role": "post-flare-add",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_glare_level",
+      "role": "post-glare-level",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_glare_accumulate",
+      "role": "post-glare-accumulate",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_glare_add",
+      "role": "post-glare-add",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_chroma",
+      "role": "post-chroma",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "post_vignette",
+      "role": "post-vignette",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DisplayFrame": 320
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DisplayFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "chain",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Texture",
+          "role": "mask",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "trace_caustic_photons",
+      "role": "caustic-trace",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        64,
+        1,
+        1
+      ],
+      "structs": {
+        "Photon": 32,
+        "PhotonVote": 32,
+        "CausticParams": 48,
+        "EnvRecord": 112,
+        "LayerOp": 64
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "CausticParams",
+          "role": "params",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "Frame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "Sphere",
+          "role": "spheres",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "Plane",
+          "role": "planes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 3
+        },
+        {
+          "set": 0,
+          "binding": 4,
+          "type": "TriGeom",
+          "role": "tri_geom",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 4
+        },
+        {
+          "set": 0,
+          "binding": 5,
+          "type": "Node",
+          "role": "nodes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 5
+        },
+        {
+          "set": 0,
+          "binding": 6,
+          "type": "TriShade",
+          "role": "tri_shade",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 6
+        },
+        {
+          "set": 0,
+          "binding": 7,
+          "type": "MeshRef",
+          "role": "meshes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 7
+        },
+        {
+          "set": 0,
+          "binding": 8,
+          "type": "Material",
+          "role": "materials",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 8
+        },
+        {
+          "set": 0,
+          "binding": 9,
+          "type": "Texture",
+          "role": "textures",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 9
+        },
+        {
+          "set": 0,
+          "binding": 10,
+          "type": "ImageDesc",
+          "role": "images",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 10
+        },
+        {
+          "set": 0,
+          "binding": 11,
+          "type": "ImageTextures",
+          "role": "image_textures",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 11
+        },
+        {
+          "set": 0,
+          "binding": 12,
+          "type": "Light",
+          "role": "lights",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 12
+        },
+        {
+          "set": 0,
+          "binding": 13,
+          "type": "Photon",
+          "role": "photons",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 13
+        },
+        {
+          "set": 0,
+          "binding": 14,
+          "type": "int",
+          "role": "heads",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 14
+        },
+        {
+          "set": 0,
+          "binding": 15,
+          "type": "int",
+          "role": "next",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 15
+        },
+        {
+          "set": 0,
+          "binding": 16,
+          "type": "int",
+          "role": "deposited",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 16
+        },
+        {
+          "set": 0,
+          "binding": 17,
+          "type": "PhotonVote",
+          "role": "photon_votes",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 17
+        },
+        {
+          "set": 0,
+          "binding": 18,
+          "type": "uint",
+          "role": "photon_vote_count",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 18
+        },
+        {
+          "set": 0,
+          "binding": 19,
+          "type": "EnvRecord",
+          "role": "env_records",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 19
+        },
+        {
+          "set": 0,
+          "binding": 20,
+          "type": "LayerOp",
+          "role": "layer_ops",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 20
+        }
+      ],
+      "function_constants": [
+        { "index": 3, "name": "images", "type": "bool" },
+        { "index": 4, "name": "mesh_bvh", "type": "bool" }
+      ]
+    },
+    {
+      "name": "nrc_train",
+      "role": "nrc-train",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        128,
+        1,
+        1
+      ],
+      "structs": {
+        "NrcParams": 32,
+        "NrcSample": 64,
+        "NrcStats": 16
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "NrcParams",
+          "role": "params",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "weights",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "float",
+          "role": "adam_m",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "float",
+          "role": "adam_v",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 3
+        },
+        {
+          "set": 0,
+          "binding": 4,
+          "type": "NrcSample",
+          "role": "samples",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 4
+        },
+        {
+          "set": 0,
+          "binding": 5,
+          "type": "NrcStats",
+          "role": "stats",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 5
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "denoise_prepare",
+      "role": "denoise-prepare",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DenoiseFrame": 16
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DenoiseFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "film",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "float",
+          "role": "albedo",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 2
+        },
+        {
+          "set": 0,
+          "binding": 3,
+          "type": "float",
+          "role": "normal",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 3
+        },
+        {
+          "set": 0,
+          "binding": 4,
+          "type": "float",
+          "role": "depth",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 4
+        },
+        {
+          "set": 0,
+          "binding": 5,
+          "type": "float",
+          "role": "motion",
+          "optional": true,
+          "dummy_bytes": 16,
+          "msl_index": 5
+        },
+        {
+          "set": 0,
+          "binding": 6,
+          "type": "texture2d<half>",
+          "role": "color_out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 6
+        },
+        {
+          "set": 0,
+          "binding": 7,
+          "type": "texture2d<half>",
+          "role": "albedo_out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 7
+        },
+        {
+          "set": 0,
+          "binding": 8,
+          "type": "texture2d<half>",
+          "role": "normal_out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 8
+        },
+        {
+          "set": 0,
+          "binding": 9,
+          "type": "texture2d<float>",
+          "role": "depth_out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 9
+        },
+        {
+          "set": 0,
+          "binding": 10,
+          "type": "texture2d<half>",
+          "role": "motion_out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 10
+        }
+      ],
+      "function_constants": []
+    },
+    {
+      "name": "denoise_resolve",
+      "role": "denoise-resolve",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [
+        16,
+        16,
+        1
+      ],
+      "structs": {
+        "DenoiseFrame": 16
+      },
+      "bindings": [
+        {
+          "set": 0,
+          "binding": 0,
+          "type": "DenoiseFrame",
+          "role": "frame",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 0
+        },
+        {
+          "set": 0,
+          "binding": 1,
+          "type": "float",
+          "role": "out",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 1
+        },
+        {
+          "set": 0,
+          "binding": 2,
+          "type": "texture2d<half>",
+          "role": "denoised",
+          "optional": false,
+          "dummy_bytes": 0,
+          "msl_index": 2
+        }
+      ],
+      "function_constants": []
+    }
+  ]
+}

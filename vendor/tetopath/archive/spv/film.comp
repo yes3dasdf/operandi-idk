@@ -1,0 +1,60 @@
+// tetopath — film resolve kernel (SPIR-V family: film).
+//
+// Mirrors the reference "setup/film" family role: the accumulated sample
+// buffer and the per-pixel sample count are explicit inputs, and the resolved
+// linear film is an explicit output buffer. Authored in GLSL 450 so the build
+// can emit SPIR-V, reflect descriptor sets, and cross-compile to MSL.
+//
+// Contract (docs/design/21-kernel-shader-load.md):
+//   set 0 binding 0  _FrameBlock   uniform, 32 bytes
+//   set 0 binding 1  _SampleBuffer read-only float3[pixels]
+//   set 0 binding 2  _CountBuffer  read-only float4[pixels] (w = adaptive flag)
+//   set 1 binding 0  _FilmBuffer   write-only float3[pixels]
+//
+// The host binds a 16-byte dummy for _CountBuffer when adaptive sampling is
+// off; `adaptive` is then 0 and the branch that reads it is never taken.
+
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform _FrameBlock {
+  uint width;
+  uint height;
+  uint sample_count;  // uniform count when adaptive == 0
+  uint adaptive;      // 0 = use sample_count, otherwise counts[i].z
+  uint film_stride;   // 3 (rgb)
+  uint pad0;
+  uint pad1;
+  uint pad2;
+} frame;
+
+layout(set = 0, binding = 1, std430) readonly buffer _SampleBuffer {
+  float samples[];
+} sample_buffer;
+
+layout(set = 0, binding = 2, std430) readonly buffer _CountBuffer {
+  float counts[];
+} count_buffer;
+
+layout(set = 1, binding = 0, std430) writeonly buffer _FilmBuffer {
+  float film[];
+} film_buffer;
+
+void main() {
+  const uvec2 pixel = gl_GlobalInvocationID.xy;
+  if (pixel.x >= frame.width || pixel.y >= frame.height) return;
+
+  const uint idx = pixel.y * frame.width + pixel.x;
+  uint n = frame.sample_count;
+  if (frame.adaptive != 0u) {
+    // adaptive_state is float4 per pixel: x sum lum, y sum sq, z count, w done.
+    n = uint(max(1.0, count_buffer.counts[idx * 4u + 2u]));
+  }
+  n = max(n, 1u);
+  const float inv = 1.0 / float(n);
+  const uint base = idx * frame.film_stride;
+  film_buffer.film[base + 0u] = sample_buffer.samples[base + 0u] * inv;
+  film_buffer.film[base + 1u] = sample_buffer.samples[base + 1u] * inv;
+  film_buffer.film[base + 2u] = sample_buffer.samples[base + 2u] * inv;
+}

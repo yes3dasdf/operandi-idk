@@ -1,0 +1,10 @@
+// O0 corpus — a texture lookup with an alpha output.
+shader o0_texture_lookup(
+    string filename = "texture.exr",
+    float uv_u = 0.5,
+    float uv_v = 0.5,
+    output color sampled = color(0.0),
+    output float alpha = 1.0)
+{
+    sampled = texture(filename, uv_u, uv_v, "alpha", alpha);
+}

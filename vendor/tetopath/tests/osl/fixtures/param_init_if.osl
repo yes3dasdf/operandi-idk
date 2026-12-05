@@ -1,0 +1,19 @@
+// Regression fixture for global .oso jump numbering (docs/design/29 §2).
+//
+// `Vector = P` needs real ops, so oslc emits a `code Vector` section before
+// `code ___main___`. Jump targets in the .oso are global instruction indices
+// across all sections; a parser that numbers each section from zero shifts
+// every branch by the pre-main op count and silently pulls the first op after
+// an `if` into its then block.
+shader param_init_if(
+    vector Vector = P,
+    float Width = 0.1,
+    output float x = 0)
+{
+    float a = Vector[0];
+    if (a > 0.5) {
+        x = 1;
+        a = a - Width;
+    }
+    x = a;
+}

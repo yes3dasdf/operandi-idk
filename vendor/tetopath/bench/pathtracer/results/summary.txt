@@ -1,0 +1,57 @@
+device: Apple M4
+render: 640x360 spp=2 bounces=3 seed=7 runs=3
+
+image-hash parity (same scene/backend/seed/spp/bounces/spd/leaf/threads/tile, all archs):
+  cornell    sw  ok        13456437888973310857
+  cornell    hw  ok        15983897799856913330
+  simple     sw  ok        8502769224886327798
+  simple     hw  ok        8680450636282626144
+  complex    sw  ok        10231494737142053579
+  complex    hw  ok        11689228292564348596
+  lights     sw  ok        15195608700257305021
+  lights     hw  ok        8667645411717263990
+
+GPU time (median ms, speedup vs mega/sw):
+  cornell
+    mega/sw/inline                4.861 ms   1.00x  sd=  2.742      94.8 Msamp/s
+    mega/hw/inline                1.342 ms   3.62x  sd=  0.065     343.3 Msamp/s
+    wavefront/sw/split            9.548 ms   0.51x  sd=  0.899      48.3 Msamp/s
+    wavefront/hw/split            6.478 ms   0.75x  sd=  0.150      71.1 Msamp/s
+    hybrid/sw/inline              6.600 ms   0.74x  sd=  0.246      69.8 Msamp/s
+    hybrid/hw/inline              3.613 ms   1.35x  sd=  0.135     127.5 Msamp/s
+    hybrid/sw/split               7.591 ms   0.64x  sd=  0.350      60.7 Msamp/s
+    hybrid/hw/split               5.210 ms   0.93x  sd=  0.221      88.5 Msamp/s
+
+  simple
+    mega/sw/inline                2.134 ms   1.00x  sd=  0.039     215.9 Msamp/s
+    mega/hw/inline                0.993 ms   2.15x  sd=  0.039     463.9 Msamp/s
+    wavefront/sw/split            6.753 ms   0.32x  sd=  0.325      68.2 Msamp/s
+    wavefront/hw/split            6.660 ms   0.32x  sd=  0.178      69.2 Msamp/s
+    hybrid/sw/inline              4.443 ms   0.48x  sd=  0.297     103.7 Msamp/s
+    hybrid/hw/inline              3.703 ms   0.58x  sd=  0.441     124.4 Msamp/s
+    hybrid/sw/split               5.605 ms   0.38x  sd=  0.459      82.2 Msamp/s
+    hybrid/hw/split               5.122 ms   0.42x  sd=  0.304      90.0 Msamp/s
+
+  complex
+    mega/sw/inline                5.347 ms   1.00x  sd=  0.488      86.2 Msamp/s
+    mega/hw/inline                1.171 ms   4.57x  sd=  0.013     393.5 Msamp/s
+    wavefront/sw/split            7.775 ms   0.69x  sd=  0.087      59.3 Msamp/s
+    wavefront/hw/split            5.535 ms   0.97x  sd=  0.473      83.3 Msamp/s
+    hybrid/sw/inline              6.455 ms   0.83x  sd=  1.485      71.4 Msamp/s
+    hybrid/hw/inline              3.173 ms   1.69x  sd=  0.406     145.2 Msamp/s
+    hybrid/sw/split               6.508 ms   0.82x  sd=  1.075      70.8 Msamp/s
+    hybrid/hw/split               4.486 ms   1.19x  sd=  0.208     102.7 Msamp/s
+
+  lights
+    mega/sw/inline                6.704 ms   1.00x  sd=  0.819      68.7 Msamp/s
+    mega/hw/inline                1.343 ms   4.99x  sd=  0.103     343.0 Msamp/s
+    wavefront/sw/split            9.769 ms   0.69x  sd=  0.383      47.2 Msamp/s
+    wavefront/hw/split            6.452 ms   1.04x  sd=  0.131      71.4 Msamp/s
+    hybrid/sw/inline              6.596 ms   1.02x  sd=  0.297      69.9 Msamp/s
+    hybrid/hw/inline              3.546 ms   1.89x  sd=  0.086     129.9 Msamp/s
+    hybrid/sw/split               7.468 ms   0.90x  sd=  0.179      61.7 Msamp/s
+    hybrid/hw/split               5.382 ms   1.25x  sd=  0.125      85.6 Msamp/s
+
+wrote results/bench_640x360_spp2_b3.summary.csv
+
+validation: 32 rows, worst CPU PSNR=95.88 dB, worst arch parity vs mega-sw=95.40 dB

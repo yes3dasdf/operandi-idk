@@ -1,0 +1,24 @@
+shader mandelbulb(
+    float power = 8.0,
+    int   iterations = 10,
+    point center = point(0),
+    float scale = 1.0,
+    float bailout = 2.0,
+    output float dist = 0.0,
+    output color surface = color(0.5))
+{
+    point p = (P - center) / scale;
+    float r = length(p), dr = 1.0, zr = r;
+    for (int i = 0; i < iterations && zr < bailout; ++i) {
+        float theta = acos(clamp(p.z / zr, -1.0, 1.0)) * power;
+        float phi = atan2(p.y, p.x) * power;
+        float rp = pow(zr, power - 1.0) * power;
+        dr = rp * dr + 1.0;
+        zr = pow(zr, power);
+        p = zr * vector(sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta))
+            + (P - center) / scale;
+        zr = length(p);
+    }
+    dist = 0.5 * log(max(zr, 1e-9)) * zr / dr * scale;
+    surface = color(0.55, 0.6, 0.72);
+}

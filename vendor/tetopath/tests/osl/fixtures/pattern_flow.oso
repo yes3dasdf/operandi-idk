@@ -1,0 +1,55 @@
+OpenShadingLanguage 1.00
+shader pattern_flow
+param	float	x	0.5		%read{0,11} %write{2147483647,-1}
+param	int	index	1		%read{17,21} %write{2147483647,-1}
+oparam	float	Bucket	0		%read{2147483647,-1} %write{9,15}
+oparam	float	Picked	0		%read{2147483647,-1} %write{19,25}
+local	float[3]	w	%read{19,25} %write{1,5}
+const	float	$const1	0.100000001		%read{0,0} %write{2147483647,-1}
+temp	float	$tmp1	%read{1,1} %write{0,0}
+const	int	$const2	0		%read{1,19} %write{2147483647,-1}
+const	float	$const3	0.200000003		%read{2,2} %write{2147483647,-1}
+temp	float	$tmp2	%read{3,3} %write{2,2}
+const	int	$const4	1		%read{3,23} %write{2147483647,-1}
+const	float	$const5	0.300000012		%read{4,4} %write{2147483647,-1}
+temp	float	$tmp3	%read{5,5} %write{4,4}
+const	int	$const6	2		%read{5,25} %write{2147483647,-1}
+const	string	$const7	"classify"		%read{6,6} %write{2147483647,-1}
+const	float	$const8	0.25		%read{7,7} %write{2147483647,-1}
+temp	int	$tmp4	%read{8,8} %write{7,7}
+const	float	$const9	1		%read{9,9} %write{2147483647,-1}
+const	float	$const10	0.75		%read{11,11} %write{2147483647,-1}
+temp	int	$tmp5	%read{12,12} %write{11,11}
+const	float	$const11	2		%read{13,13} %write{2147483647,-1}
+const	float	$const12	3		%read{15,15} %write{2147483647,-1}
+const	string	$const13	"pick"		%read{16,16} %write{2147483647,-1}
+temp	int	$tmp6	%read{18,18} %write{17,17}
+temp	int	$tmp7	%read{22,22} %write{21,21}
+code ___main___
+	add		$tmp1 $const1 x 	 %line{29} %argrw{"wrr"}
+	aassign		w $const2 $tmp1 	%argrw{"wrr"}
+	add		$tmp2 $const3 x 	%line{30} %argrw{"wrr"}
+	aassign		w $const4 $tmp2 	%argrw{"wrr"}
+	mul		$tmp3 $const5 x 	%line{31} %argrw{"wrr"}
+	aassign		w $const6 $tmp3 	%argrw{"wrr"}
+	functioncall	$const7 16 	%line{32} %argrw{"r"}
+	lt		$tmp4 x $const8 	%line{10} %argrw{"wrr"}
+	if		$tmp4 11 11 	%argrw{"r"}
+	assign		Bucket $const9 	%argrw{"wr"}
+	return
+	lt		$tmp5 x $const10 	%line{11} %argrw{"wrr"}
+	if		$tmp5 15 15 	%argrw{"r"}
+	assign		Bucket $const11 	%argrw{"wr"}
+	return
+	assign		Bucket $const12 	%line{12} %argrw{"wr"}
+	functioncall	$const13 26 	%line{33} %argrw{"r"}
+	eq		$tmp6 index $const2 	%line{17} %argrw{"wrr"}
+	if		$tmp6 21 21 	%argrw{"r"}
+	aref		Picked w $const2 	%argrw{"wrr"}
+	return
+	eq		$tmp7 index $const4 	%line{18} %argrw{"wrr"}
+	if		$tmp7 25 25 	%argrw{"r"}
+	aref		Picked w $const4 	%argrw{"wrr"}
+	return
+	aref		Picked w $const6 	%line{19} %argrw{"wrr"}
+	end

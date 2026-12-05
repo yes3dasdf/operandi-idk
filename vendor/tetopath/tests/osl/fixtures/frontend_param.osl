@@ -1,0 +1,8 @@
+// F2 lowering fixture: int and color parameter defaults, plus an int output.
+shader frontend_param(
+    int count = 3,
+    color tint = color(0.1, 0.2, 0.3),
+    output int doubled = 0)
+{
+    doubled = count * 2;
+}

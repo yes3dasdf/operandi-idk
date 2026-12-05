@@ -1,0 +1,18 @@
+// O0 corpus — if / else-if / else and string assignment.
+shader o0_branch(
+    float x = 0.5,
+    float threshold = 0.25,
+    output float result = 0.0,
+    output string label = "low")
+{
+    if (x > threshold) {
+        result = x - threshold;
+        label = "high";
+    } else if (x < -threshold) {
+        result = -x - threshold;
+        label = "negative";
+    } else {
+        result = 0.0;
+        label = "mid";
+    }
+}

@@ -1,0 +1,12 @@
+// F2 lowering fixture: vector constructors, component access, cross(), and a
+// ternary select. Straight-line only.
+shader frontend_vector(
+    vector axis = vector(1.0, 0.0, 0.0),
+    output color out = color(0.0))
+{
+    vector v = vector(0.0, 1.0, 0.0);
+    vector n = cross(v, axis);
+    float c = n.x;
+    color rgb = color(c, axis.y, axis.z);
+    out = (c > 0.0) ? rgb : color(0.5);
+}

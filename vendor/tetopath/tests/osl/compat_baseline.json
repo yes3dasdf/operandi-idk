@@ -1,0 +1,30 @@
+{
+  "feature_files": {
+    "array": 8,
+    "attributes": 15,
+    "closure_dielectric": 2,
+    "closure_emission": 7,
+    "closure_transparent": 3,
+    "differential": 1,
+    "environment": 2,
+    "math_missing": 1,
+    "math_supported": 1,
+    "matrix_constructor": 2,
+    "noise_string": 4,
+    "noise_supported": 7,
+    "raytype": 1,
+    "struct": 1,
+    "texture2d": 9,
+    "transform": 7
+  },
+  "files": 100,
+  "files_by_state": {
+    "partial": 18,
+    "renderer": 15,
+    "supported": 67,
+    "unsupported": 0
+  },
+  "fragments": 93,
+  "promotion_candidates": 67,
+  "shader_units": 7
+}

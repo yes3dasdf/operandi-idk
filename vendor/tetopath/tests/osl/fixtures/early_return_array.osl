@@ -1,0 +1,21 @@
+// Regression fixture: `aassign` (array element store) plus an early return
+// from an inlined user function. oslc lowers a local array initializer to one
+// `aassign` per element and writes a function result local before `return`, so
+// the emitter can leave the inlined body without a `goto` or a real MSL call.
+
+float pick(float x, float values[3])
+{
+    if (x < 0.5) return values[0];
+    if (x < 0.75) return values[1];
+    return values[2];
+}
+
+surface early_return_array(
+    float Gain = 1.0,
+    output color albedo = 0,
+    output float roughness = 0)
+{
+    float values[3] = {u, 1.0 - u, u * 2.0};
+    albedo = pick(u, values) * Gain;
+    roughness = values[0] + values[1] + values[2];
+}

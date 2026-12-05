@@ -1,0 +1,1046 @@
+{
+  "format": "tetopath-scene",
+  "items": [
+    {
+      "channels": {
+        "albedo": {
+          "type": "color",
+          "v": [
+            0.22038254141807556,
+            0.6559666991233826,
+            9.063069592230022e-05
+          ]
+        },
+        "bumpHeight": {
+          "type": "float",
+          "v": 0.0010000000474974513
+        },
+        "coat": {
+          "type": "float",
+          "v": 1.0
+        },
+        "coatDarkening": {
+          "type": "float",
+          "v": 0.0
+        },
+        "coatIor": {
+          "type": "float",
+          "v": 1.5
+        },
+        "coatRoughness": {
+          "type": "float",
+          "v": 0.0
+        },
+        "diffuseModel": {
+          "type": "string",
+          "v": "Lambert"
+        },
+        "dispersionMode": {
+          "type": "string",
+          "v": "Off"
+        },
+        "emissionColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "emissionWeight": {
+          "type": "float",
+          "v": 0.0
+        },
+        "fakeShadows": {
+          "type": "bool",
+          "v": false
+        },
+        "ior": {
+          "type": "float",
+          "v": 1.5
+        },
+        "model": {
+          "type": "string",
+          "v": "Metal"
+        },
+        "roughness": {
+          "type": "float",
+          "v": 0.4000000059604645
+        },
+        "sheen": {
+          "type": "float",
+          "v": 0.0
+        },
+        "sheenColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "sheenRoughness": {
+          "type": "float",
+          "v": 0.20000000298023224
+        },
+        "specular": {
+          "type": "float",
+          "v": 1.0
+        },
+        "transmission": {
+          "type": "float",
+          "v": 0.0
+        },
+        "transmissionColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "transmissionDepth": {
+          "type": "float",
+          "v": 0.0
+        }
+      },
+      "id": 1,
+      "name": "Spectral Universal Material",
+      "type": "Material"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            0.22038254141807556,
+            0.6559666991233826,
+            9.063069592230022e-05
+          ]
+        }
+      },
+      "id": 2,
+      "name": "Spectral RGB Color (12)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "albedo": {
+          "type": "color",
+          "v": [
+            0.6559666991233826,
+            0.0,
+            0.0
+          ]
+        },
+        "bumpHeight": {
+          "type": "float",
+          "v": 0.0010000000474974513
+        },
+        "coat": {
+          "type": "float",
+          "v": 0.0
+        },
+        "coatDarkening": {
+          "type": "float",
+          "v": 0.0
+        },
+        "coatIor": {
+          "type": "float",
+          "v": 1.5
+        },
+        "coatRoughness": {
+          "type": "float",
+          "v": 0.10000000149011612
+        },
+        "coatingColor": {
+          "type": "float",
+          "v": 0.0
+        },
+        "diffuseModel": {
+          "type": "string",
+          "v": "OrenNayar"
+        },
+        "dispersion": {
+          "type": "float",
+          "v": 0.0
+        },
+        "dispersionMode": {
+          "type": "string",
+          "v": "Off"
+        },
+        "emissionColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "emissionWeight": {
+          "type": "float",
+          "v": 0.0
+        },
+        "fakeShadows": {
+          "type": "bool",
+          "v": false
+        },
+        "ior": {
+          "type": "float",
+          "v": 1.5
+        },
+        "model": {
+          "type": "string",
+          "v": "Diffuse"
+        },
+        "radius": {
+          "type": "float",
+          "v": 0.0
+        },
+        "roughness": {
+          "type": "float",
+          "v": 0.20000000298023224
+        },
+        "scattering": {
+          "type": "float",
+          "v": 0.0
+        },
+        "sheen": {
+          "type": "float",
+          "v": 0.0
+        },
+        "sheenColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "sheenRoughness": {
+          "type": "float",
+          "v": 0.30000001192092896
+        },
+        "sourceSheenColor": {
+          "type": "float",
+          "v": 0.0
+        },
+        "sourceTransmissionColor": {
+          "type": "float",
+          "v": 0.0
+        },
+        "specular": {
+          "type": "float",
+          "v": 1.0
+        },
+        "specularColor": {
+          "type": "float",
+          "v": 0.0
+        },
+        "subsurfaceColor": {
+          "type": "float",
+          "v": 0.0
+        },
+        "transmission": {
+          "type": "float",
+          "v": 0.0
+        },
+        "transmissionColor": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "transmissionDepth": {
+          "type": "float",
+          "v": 0.0
+        }
+      },
+      "id": 3,
+      "name": "Spectral Standard Surface Material",
+      "type": "Material"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            0.6559666991233826,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "id": 4,
+      "name": "Spectral RGB Color",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 5,
+      "name": "Spectral RGB Color (8)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 6,
+      "name": "Spectral RGB Color (10)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 7,
+      "name": "Spectral RGB Color (7)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "id": 8,
+      "name": "Spectral RGB Color (5)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 9,
+      "name": "Spectral RGB Color (9)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 10,
+      "name": "Spectral RGB Color (3)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 11,
+      "name": "Spectral RGB Color (6)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 12,
+      "name": "Spectral RGB Color (4)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "float",
+          "v": 0.5
+        }
+      },
+      "id": 13,
+      "name": "Spectral Float Value (2)",
+      "type": "FloatValue"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "float",
+          "v": 0.25
+        }
+      },
+      "id": 14,
+      "name": "Spectral Float Value",
+      "type": "FloatValue"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 15,
+      "name": "Spectral RGB Color (2)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "value": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": 16,
+      "name": "Spectral RGB Color (11)",
+      "type": "TexConstant"
+    },
+    {
+      "channels": {
+        "amount": {
+          "type": "float",
+          "v": 0.2809999883174896
+        },
+        "clamp": {
+          "type": "bool",
+          "v": false
+        },
+        "direction": {
+          "type": "string",
+          "v": "Followvertexnormal"
+        },
+        "filter": {
+          "type": "string",
+          "v": "Gaussian"
+        },
+        "filterRadius": {
+          "type": "float",
+          "v": 12.0
+        },
+        "lod": {
+          "type": "int",
+          "v": 4096
+        },
+        "mapType": {
+          "type": "string",
+          "v": "Height"
+        },
+        "system": {
+          "type": "string",
+          "v": "High"
+        },
+        "uvSet": {
+          "type": "int",
+          "v": 1
+        },
+        "zero": {
+          "type": "float",
+          "v": 0.5
+        }
+      },
+      "id": 17,
+      "name": "Spectral Texture Displacement",
+      "type": "Displacement"
+    },
+    {
+      "channels": {
+        "curvature": {
+          "type": "float",
+          "v": 0.10000000149011612
+        },
+        "frequency": {
+          "type": "float",
+          "v": 0.5
+        },
+        "layers": {
+          "type": "int",
+          "v": 4
+        },
+        "patternRotation": {
+          "type": "float",
+          "v": 60.0
+        },
+        "seed": {
+          "type": "int",
+          "v": 0
+        },
+        "steps": {
+          "type": "float",
+          "v": 0.25
+        }
+      },
+      "id": 18,
+      "name": "Spectral Scratches",
+      "type": "TexScratches"
+    },
+    {
+      "channels": {
+        "order": {
+          "type": "string",
+          "v": "YXZ"
+        },
+        "rotation": {
+          "type": "color",
+          "v": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "scale": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "translation": {
+          "type": "color",
+          "v": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "id": 19,
+      "name": "Spectral Transform Value",
+      "type": "TransformValue"
+    },
+    {
+      "channels": {
+        "uvSet": {
+          "type": "int",
+          "v": 1
+        }
+      },
+      "id": 20,
+      "name": "Spectral Mesh UV Projection",
+      "type": "UvwProj"
+    },
+    {
+      "channels": {
+        "mode": {
+          "type": "string",
+          "v": "Shading"
+        },
+        "radius": {
+          "type": "float",
+          "v": 0.02800000086426735
+        },
+        "roundness": {
+          "type": "float",
+          "v": 1.0
+        },
+        "sourceMode": {
+          "type": "string",
+          "v": "Accurate"
+        }
+      },
+      "id": 21,
+      "name": "Spectral Round Edges",
+      "type": "RoundEdges"
+    },
+    {
+      "channels": {
+        "fStop": {
+          "type": "float",
+          "v": 1.399999976158142
+        },
+        "filmWidth": {
+          "type": "float",
+          "v": 35.999998450279236
+        },
+        "focalLength": {
+          "type": "float",
+          "v": 50.00000074505806
+        },
+        "focusDistance": {
+          "type": "float",
+          "v": 2.7703769207000732
+        },
+        "fov": {
+          "type": "float",
+          "v": 26.9914664001367
+        },
+        "position": {
+          "type": "color",
+          "v": [
+            -0.6619721055030823,
+            0.40826570987701416,
+            -3.098123073577881
+          ]
+        },
+        "target": {
+          "type": "color",
+          "v": [
+            0.03308028996663459,
+            0.15473732236821147,
+            -0.4283639445502052
+          ]
+        }
+      },
+      "id": 22,
+      "name": "Camera",
+      "type": "Camera"
+    },
+    {
+      "channels": {
+        "groundColor": {
+          "type": "color",
+          "v": [
+            0.031928181648254395,
+            0.1304337978363037,
+            0.5572916269302368
+          ]
+        },
+        "intensity": {
+          "type": "float",
+          "v": 1.0
+        },
+        "skyColor": {
+          "type": "color",
+          "v": [
+            0.05000000074505806,
+            0.30000001192092896,
+            1.0
+          ]
+        }
+      },
+      "id": 23,
+      "name": "Environment",
+      "type": "SkyLight"
+    },
+    {
+      "channels": {
+        "meshFile": {
+          "type": "string",
+          "v": "imported1.obj"
+        },
+        "position": {
+          "type": "color",
+          "v": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "rotation": {
+          "type": "color",
+          "v": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "scale": {
+          "type": "color",
+          "v": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "smoothShading": {
+          "type": "bool",
+          "v": true
+        },
+        "subdivisionLevel": {
+          "type": "int",
+          "v": 2
+        }
+      },
+      "id": 24,
+      "name": "Cube",
+      "type": "MeshRef"
+    },
+    {
+      "channels": {
+        "giClamp": {
+          "type": "bool",
+          "v": false
+        },
+        "maxDepth": {
+          "type": "int",
+          "v": 2
+        },
+        "maxSubdivisionLevel": {
+          "type": "int",
+          "v": 10
+        },
+        "mode": {
+          "type": "string",
+          "v": "PathTracer"
+        },
+        "resolution": {
+          "type": "string",
+          "v": "0x0"
+        },
+        "spp": {
+          "type": "int",
+          "v": 0
+        }
+      },
+      "id": 25,
+      "name": "kernelSettings",
+      "type": "KernelSettings"
+    },
+    {
+      "channels": {
+        "active": {
+          "type": "bool",
+          "v": false
+        },
+        "sourceChannelCount": {
+          "type": "int",
+          "v": 75
+        },
+        "sourceOrdinal": {
+          "type": "int",
+          "v": 1
+        },
+        "sourcePackage": {
+          "type": "string",
+          "v": "octaneMesh"
+        },
+        "sourceRole": {
+          "type": "string",
+          "v": "geometry"
+        },
+        "sourceType": {
+          "type": "string",
+          "v": "mesh"
+        }
+      },
+      "id": 26,
+      "name": "Mesh",
+      "type": "SourceNode"
+    },
+    {
+      "channels": {
+        "active": {
+          "type": "bool",
+          "v": false
+        },
+        "sourceChannelCount": {
+          "type": "int",
+          "v": 68
+        },
+        "sourceOrdinal": {
+          "type": "int",
+          "v": 43
+        },
+        "sourcePackage": {
+          "type": "string",
+          "v": "octaneLight"
+        },
+        "sourceRole": {
+          "type": "string",
+          "v": "light"
+        },
+        "sourceType": {
+          "type": "string",
+          "v": "areaLight"
+        }
+      },
+      "id": 27,
+      "name": "Area Light",
+      "type": "SourceNode"
+    }
+  ],
+  "links": [
+    {
+      "from": {
+        "channel": "output",
+        "node": 2
+      },
+      "to": {
+        "channel": "albedo",
+        "item": 1
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 4
+      },
+      "to": {
+        "channel": "albedo",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 13
+      },
+      "to": {
+        "channel": "frequency",
+        "item": 18
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 14
+      },
+      "to": {
+        "channel": "steps",
+        "item": 18
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 16
+      },
+      "to": {
+        "channel": "texture",
+        "item": 18
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 19
+      },
+      "to": {
+        "channel": "transform",
+        "item": 18
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 20
+      },
+      "to": {
+        "channel": "projection",
+        "item": 18
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 21
+      },
+      "to": {
+        "channel": "roundEdges",
+        "item": 1
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 18
+      },
+      "to": {
+        "channel": "texture",
+        "item": 17
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 17
+      },
+      "to": {
+        "channel": "displacement",
+        "item": 1
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 1
+      },
+      "to": {
+        "channel": "material",
+        "item": 24
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 10
+      },
+      "to": {
+        "channel": "specularColor",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 12
+      },
+      "to": {
+        "channel": "sourceTransmissionColor",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 8
+      },
+      "to": {
+        "channel": "scattering",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 11
+      },
+      "to": {
+        "channel": "subsurfaceColor",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 7
+      },
+      "to": {
+        "channel": "radius",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 5
+      },
+      "to": {
+        "channel": "coatingColor",
+        "item": 3
+      }
+    },
+    {
+      "from": {
+        "channel": "output",
+        "node": 9
+      },
+      "to": {
+        "channel": "sourceSheenColor",
+        "item": 3
+      }
+    }
+  ],
+  "source": {
+    "file": {
+      "channels": {
+        "color": [
+          "color",
+          [
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        "draw": [
+          "string",
+          "sel"
+        ],
+        "enable": [
+          "int",
+          1
+        ],
+        "output": [
+          "float",
+          0.0
+        ]
+      },
+      "chunkTags": [
+        "CLNK",
+        "LINK",
+        "CHAN",
+        "CHAN",
+        "CHNV",
+        "CHAN",
+        "UNIQ",
+        "UIDX",
+        "VNAM"
+      ],
+      "clinks": [
+        {
+          "channel": "transmissionColor",
+          "name": "chanLinks",
+          "source": "output",
+          "target": 64
+        }
+      ],
+      "links": [
+        {
+          "extra": 2,
+          "name": "channelItems",
+          "target": 64
+        }
+      ],
+      "name": "Spectral RGB Color (4)",
+      "ordinal": 50,
+      "package": null,
+      "type": "cmOctaneRgbSpectrum"
+    },
+    "importer": "tetopath-import-lxo"
+  },
+  "version": 1
+}

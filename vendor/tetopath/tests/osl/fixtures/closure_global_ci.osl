@@ -1,0 +1,10 @@
+// tetopath — Stage B closure output written through the global `Ci`.
+//
+// Real OSL surface shaders assign to the global `Ci` instead of declaring an
+// `output closure color` parameter. This fixture pins that form for the Stage B
+// closure gate: `tests/osl_closure_smoke` must accept it, emit the `Ci` packet,
+// and report `Ci` as the closure output.
+shader closure_global_ci()
+{
+    Ci = 0.25 * diffuse(N);
+}

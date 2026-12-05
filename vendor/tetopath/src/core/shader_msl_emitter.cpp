@@ -1,0 +1,1034 @@
+// tetopath — node graph → MSL source emitter.
+// Contract: docs/design/29-osl-gpu-compiler.md §2.4, docs/modeling-backend.md.
+#include "tetopath/shader_msl_emitter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "tetopath/json.h"
+#include "tetopath/shader_name.h"
+
+namespace tetopath {
+namespace {
+
+constexpr uint64_t kFnvOffset = 1469598103934665603ull;
+constexpr uint64_t kFnvPrime = 1099511628211ull;
+
+void hash_byte(uint64_t* h, uint8_t value) {
+  *h ^= value;
+  *h *= kFnvPrime;
+}
+
+void hash_u32(uint64_t* h, uint32_t value) {
+  for (int i = 0; i < 4; ++i)
+    hash_byte(h, static_cast<uint8_t>((value >> (i * 8)) & 0xFFu));
+}
+
+void hash_u64(uint64_t* h, uint64_t value) {
+  for (int i = 0; i < 8; ++i)
+    hash_byte(h, static_cast<uint8_t>((value >> (i * 8)) & 0xFFu));
+}
+
+void hash_float(uint64_t* h, float value) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  hash_u32(h, bits);
+}
+
+void hash_text(uint64_t* h, const std::string& text) {
+  hash_u64(h, static_cast<uint64_t>(text.size()));
+  for (char c : text) hash_byte(h, static_cast<uint8_t>(c));
+}
+
+// Channel order is the host/kernel ABI (src/core/shader_program.cpp and the
+// former kernels.metal layout). Keep this table aligned with
+// ShaderSurfaceValues.
+enum class ChannelKind { kScalar, kColor, kNormal, kBaseColor, kBaseWeight };
+
+struct ChannelInfo {
+  const char* name;
+  ChannelKind kind;
+  const char* field;
+};
+
+constexpr ChannelInfo kChannels[20] = {
+    {"base_color", ChannelKind::kBaseColor, "base_color"},
+    {"base_weight", ChannelKind::kBaseWeight, "base_weight"},
+    {"metalness", ChannelKind::kScalar, "metalness"},
+    {"specular_roughness", ChannelKind::kScalar, "roughness"},
+    {"specular_ior", ChannelKind::kScalar, "specular_ior"},
+    {"specular_weight", ChannelKind::kScalar, "specular_weight"},
+    {"specular_color", ChannelKind::kColor, "specular_color"},
+    {"transmission_weight", ChannelKind::kScalar, "transmission"},
+    {"transmission_color", ChannelKind::kColor, "transmission_color"},
+    {"transmission_depth", ChannelKind::kScalar, "transmission_depth"},
+    {"emission_color", ChannelKind::kColor, "emission_color"},
+    {"emission_weight", ChannelKind::kScalar, "emission_weight"},
+    {"normal", ChannelKind::kNormal, "normal"},
+    {"coat_weight", ChannelKind::kScalar, "coat"},
+    {"coat_roughness", ChannelKind::kScalar, "coat_roughness"},
+    {"coat_ior", ChannelKind::kScalar, "coat_ior"},
+    {"sheen_weight", ChannelKind::kScalar, "sheen"},
+    {"sheen_color", ChannelKind::kColor, "sheen_color"},
+    {"sheen_roughness", ChannelKind::kScalar, "sheen_roughness"},
+    {"opacity", ChannelKind::kScalar, "opacity"},
+};
+
+const ShaderChannel& channel_at(const ShaderProgram& p, int index) {
+  switch (index) {
+    case 0: return p.base_color;
+    case 1: return p.base_weight;
+    case 2: return p.metalness;
+    case 3: return p.specular_roughness;
+    case 4: return p.specular_ior;
+    case 5: return p.specular_weight;
+    case 6: return p.specular_color;
+    case 7: return p.transmission_weight;
+    case 8: return p.transmission_color;
+    case 9: return p.transmission_depth;
+    case 10: return p.emission_color;
+    case 11: return p.emission_weight;
+    case 12: return p.normal;
+    case 13: return p.coat_weight;
+    case 14: return p.coat_roughness;
+    case 15: return p.coat_ior;
+    case 16: return p.sheen_weight;
+    case 17: return p.sheen_color;
+    case 18: return p.sheen_roughness;
+    default: return p.opacity;
+  }
+}
+
+std::string float_literal(float value) {
+  if (std::isnan(value)) return "NAN";
+  if (std::isinf(value)) return value < 0.0f ? "-INFINITY" : "INFINITY";
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(value));
+  std::string text(buffer);
+  if (text == "-0") text = "0";
+  if (text.find('.') == std::string::npos &&
+      text.find('e') == std::string::npos &&
+      text.find('E') == std::string::npos) {
+    text += ".0";
+  }
+  return text + "f";
+}
+
+std::string quote(const std::string& text) {
+  std::string out;
+  json::write_string(text, &out);
+  return out;
+}
+
+class Emitter {
+ public:
+  Emitter(const ShaderProgram& program, const ShaderMslOptions& options,
+          ShaderMslArtifact* artifact, ShaderMslError* error)
+      : program_(program), options_(options), artifact_(artifact),
+        error_(error) {}
+
+  bool emit() {
+    hash_ = shader_program_hash(program_);
+    token_ = shader_hash_token(hash_);
+    entry_name_ = shader_internal_name(options_.prefix, "surface", hash_);
+    context_struct_ = "TpCtx_" + token_;
+    surface_struct_ = "TpSurface_" + token_;
+
+    channel_sources_.assign(20, std::string());
+    for (int i = 0; i < 20; ++i) {
+      const ShaderChannel& channel = channel_at(program_, i);
+      if (!channel.present()) continue;
+      if (!emit_channel(i, channel)) return false;
+    }
+
+    std::ostringstream out;
+    out << "// Generated by tetopath from ShaderProgram content " << token_
+        << ".\n";
+    out << "// Node graph -> straight-line MSL. No opcode array, no dispatch "
+           "loop.\n";
+    out << "// CPU oracle: src/core/shader_program.cpp. Do not edit; the "
+           "emitter is\n";
+    out << "// the source of truth (docs/design/29 §2.4).\n";
+    out << "#include <metal_stdlib>\n";
+    out << "using namespace metal;\n\n";
+    emit_structs(&out);
+    emit_helpers(&out);
+    for (const std::string& source : channel_sources_) out << source;
+    emit_entry(&out);
+
+    artifact_->source = out.str();
+    artifact_->manifest_json = manifest();
+    artifact_->hash = token_;
+    artifact_->entry_name = entry_name_;
+    artifact_->context_struct = context_struct_;
+    artifact_->surface_struct = surface_struct_;
+    return true;
+  }
+
+ private:
+  bool fail(const std::string& op, int index, const std::string& message) {
+    if (error_) {
+      error_->op = op;
+      error_->index = index;
+      error_->message = message;
+    }
+    return false;
+  }
+
+  std::string tmp() { return "v" + std::to_string(next_tmp_++); }
+
+  std::string texture_params() const {
+    std::string out;
+    for (size_t i = 0; i < program_.images.size(); ++i)
+      out += ", texture2d<float> image" + std::to_string(i);
+    return out;
+  }
+
+  std::string texture_args() const {
+    std::string out;
+    for (size_t i = 0; i < program_.images.size(); ++i)
+      out += ", image" + std::to_string(i);
+    return out;
+  }
+
+  void emit_structs(std::ostringstream* out) {
+    *out << "struct " << context_struct_ << " {\n";
+    *out << "  float3 object_p;\n";
+    *out << "  float2 uv;\n";
+    *out << "  float3 n;\n";
+    *out << "  float3 t;\n";
+    *out << "  float3 b;\n";
+    *out << "  float3 geom_color;\n";
+    *out << "  float time;\n";
+    *out << "  float frame;\n";
+    *out << "};\n\n";
+
+    *out << "struct " << surface_struct_ << " {\n";
+    *out << "  float3 base_color;\n";
+    *out << "  float base_weight;\n";
+    *out << "  float metalness;\n";
+    *out << "  float roughness;\n";
+    *out << "  float specular_ior;\n";
+    *out << "  float specular_weight;\n";
+    *out << "  float3 specular_color;\n";
+    *out << "  float transmission;\n";
+    *out << "  float3 transmission_color;\n";
+    *out << "  float transmission_depth;\n";
+    *out << "  float3 emission_color;\n";
+    *out << "  float emission_weight;\n";
+    *out << "  float3 normal;\n";
+    *out << "  float coat;\n";
+    *out << "  float coat_roughness;\n";
+    *out << "  float coat_ior;\n";
+    *out << "  float sheen;\n";
+    *out << "  float3 sheen_color;\n";
+    *out << "  float sheen_roughness;\n";
+    *out << "  float opacity;\n";
+    *out << "};\n\n";
+  }
+
+  void emit_helpers(std::ostringstream* out) {
+    const std::string t = token_;
+    *out << "static inline float tp_hash_" << t
+         << "(float x, float y, float z, int seed) {\n";
+    *out << "  uint h = uint(seed) * 747796405u + 2891336453u;\n";
+    *out << "  h = (h ^ uint(int(floor(x)))) * 1664525u + 1013904223u;\n";
+    *out << "  h = (h ^ uint(int(floor(y)))) * 1664525u + 1013904223u;\n";
+    *out << "  h = (h ^ uint(int(floor(z)))) * 1664525u + 1013904223u;\n";
+    *out << "  return float((h >> 8) & 0xFFFFFFu) / 16777215.0f;\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_noise_" << t
+         << "(float x, float y, float z, int seed) {\n";
+    *out << "  const float fx = floor(x), fy = floor(y), fz = floor(z);\n";
+    *out << "  const float tx = x - fx, ty = y - fy, tz = z - fz;\n";
+    *out << "  const float sx = tx * tx * (3.0f - 2.0f * tx);\n";
+    *out << "  const float sy = ty * ty * (3.0f - 2.0f * ty);\n";
+    *out << "  const float sz = tz * tz * (3.0f - 2.0f * tz);\n";
+    *out << "  auto at = [&](int dx, int dy, int dz) {\n";
+    *out << "    return tp_hash_" << t
+         << "(fx + float(dx), fy + float(dy), fz + float(dz), seed);\n";
+    *out << "  };\n";
+    *out << "  const float c00 = mix(at(0, 0, 0), at(1, 0, 0), sx);\n";
+    *out << "  const float c10 = mix(at(0, 1, 0), at(1, 1, 0), sx);\n";
+    *out << "  const float c01 = mix(at(0, 0, 1), at(1, 0, 1), sx);\n";
+    *out << "  const float c11 = mix(at(0, 1, 1), at(1, 1, 1), sx);\n";
+    *out << "  return mix(mix(c00, c10, sy), mix(c01, c11, sy), sz);\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_remap_" << t
+         << "(float v, float a0, float a1, float b0, float b1) {\n";
+    *out << "  const float t = a1 != a0 ? (v - a0) / (a1 - a0) : 0.0f;\n";
+    *out << "  return b0 + (b1 - b0) * t;\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_smooth_" << t
+         << "(float v, float l, float h) {\n";
+    *out << "  const float t = h != l ? clamp((v - l) / (h - l), 0.0f, 1.0f) "
+           ": 0.0f;\n";
+    *out << "  return t * t * (3.0f - 2.0f * t);\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_sign_" << t << "(float v) {\n";
+    *out << "  return v < 0.0f ? -1.0f : (v > 0.0f ? 1.0f : 0.0f);\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_fract_" << t << "(float v) {\n";
+    *out << "  return v - floor(v);\n";
+    *out << "}\n\n";
+
+    *out << "static inline float tp_srgb_" << t << "(float s) {\n";
+    *out << "  if (s <= 0.04045f) return s / 12.92f;\n";
+    *out << "  return pow((s + 0.055f) / 1.055f, 2.4f);\n";
+    *out << "}\n\n";
+
+    *out << "static inline int tp_wrap_" << t
+         << "(int i, int n, bool clamp_to_edge) {\n";
+    *out << "  if (n <= 1) return 0;\n";
+    *out << "  if (clamp_to_edge) return max(0, min(n - 1, i));\n";
+    *out << "  i %= n;\n";
+    *out << "  return i < 0 ? i + n : i;\n";
+    *out << "}\n\n";
+
+    *out << "static inline float4 tp_sample_" << t
+         << "(texture2d<float> tex, float u, float v, bool clamp_to_edge, "
+            "bool srgb) {\n";
+    *out << "  const uint w = tex.get_width();\n";
+    *out << "  const uint h = tex.get_height();\n";
+    *out << "  if (w == 0u || h == 0u) return float4(1.0f, 0.0f, 1.0f, "
+            "1.0f);\n";
+    *out << "  const float x = u * float(w) - 0.5f;\n";
+    *out << "  const float y = v * float(h) - 0.5f;\n";
+    *out << "  const int x0 = int(floor(x));\n";
+    *out << "  const int y0 = int(floor(y));\n";
+    *out << "  const float fx = x - float(x0);\n";
+    *out << "  const float fy = y - float(y0);\n";
+    *out << "  auto at = [&](int ix, int iy) -> float4 {\n";
+    *out << "    const int px = tp_wrap_" << t << "(ix, int(w), "
+            "clamp_to_edge);\n";
+    *out << "    const int py = tp_wrap_" << t << "(iy, int(h), "
+            "clamp_to_edge);\n";
+    *out << "    return tex.read(uint2(uint(px), uint(py)));\n";
+    *out << "  };\n";
+    *out << "  const float4 c00 = at(x0, y0);\n";
+    *out << "  const float4 c10 = at(x0 + 1, y0);\n";
+    *out << "  const float4 c01 = at(x0, y0 + 1);\n";
+    *out << "  const float4 c11 = at(x0 + 1, y0 + 1);\n";
+    *out << "  const float4 top = c00 + (c10 - c00) * fx;\n";
+    *out << "  const float4 bottom = c01 + (c11 - c01) * fx;\n";
+    *out << "  float4 c = top + (bottom - top) * fy;\n";
+    *out << "  if (srgb) {\n";
+    *out << "    c = float4(tp_srgb_" << t << "(c.x), tp_srgb_" << t
+            << "(c.y), tp_srgb_" << t << "(c.z), 1.0f);\n";
+    *out << "  }\n";
+    *out << "  return float4(c.xyz, 1.0f);\n";
+    *out << "}\n\n";
+  }
+
+  bool take(std::string* value, const std::string& op, int index) {
+    if (stack_.empty())
+      return fail(op, index, "operand stack underflow");
+    *value = stack_.back();
+    stack_.pop_back();
+    return true;
+  }
+
+  bool take2(std::string* b, std::string* a, const std::string& op, int index) {
+    if (!take(b, op, index)) return false;
+    return take(a, op, index);
+  }
+
+  void assign4(std::ostringstream* out, const std::string& expression) {
+    const std::string t = tmp();
+    *out << "  const float4 " << t << " = " << expression << ";\n";
+    stack_.push_back(t);
+  }
+
+  void assign_scalar(std::ostringstream* out, const std::string& type,
+                     const std::string& expression, std::string* name) {
+    *name = tmp();
+    *out << "  const " << type << ' ' << *name << " = " << expression << ";\n";
+  }
+
+  bool emit_channel(int index, const ShaderChannel& channel) {
+    std::ostringstream out;
+    out << "static inline float4 tp_channel_" << token_ << '_' << index << '('
+        << context_struct_ << " ctx" << texture_params() << ") {\n";
+    stack_.clear();
+    for (int i = 0; i < channel.count; ++i) {
+      const int op_index = channel.first + i;
+      if (op_index < 0 || op_index >= static_cast<int>(program_.ops.size())) {
+        return fail("channel " + std::to_string(index), op_index,
+                    "op range is outside ShaderProgram::ops");
+      }
+      if (!emit_op(&out, program_.ops[static_cast<size_t>(op_index)], op_index))
+        return false;
+    }
+    if (stack_.empty()) {
+      out << "  return float4(0.0f);\n";
+    } else {
+      out << "  return " << stack_.back() << ";\n";
+    }
+    out << "}\n\n";
+    channel_sources_[static_cast<size_t>(index)] = out.str();
+    return true;
+  }
+
+  bool emit_op(std::ostringstream* out, const ShaderOpCode& op, int index) {
+    switch (op.op) {
+      case kShaderOpConst:
+        stack_.push_back("float4(" + float_literal(op.p0[0]) + ", " +
+                         float_literal(op.p0[1]) + ", " +
+                         float_literal(op.p0[2]) + ", " +
+                         float_literal(op.p0[3]) + ")");
+        return true;
+      case kShaderOpTexCoord:
+        stack_.push_back("float4(ctx.uv.x, ctx.uv.y, 0.0f, 1.0f)");
+        return true;
+      case kShaderOpPosition:
+        stack_.push_back("float4(ctx.object_p, 1.0f)");
+        return true;
+      case kShaderOpNormal:
+        stack_.push_back("float4(ctx.n, 0.0f)");
+        return true;
+      case kShaderOpTangent:
+        stack_.push_back("float4(ctx.t, 0.0f)");
+        return true;
+      case kShaderOpBitangent:
+        stack_.push_back("float4(ctx.b, 0.0f)");
+        return true;
+      case kShaderOpGeomColor:
+        stack_.push_back("float4(ctx.geom_color, 1.0f)");
+        return true;
+      case kShaderOpTime:
+        stack_.push_back("float4(ctx.time, 0.0f, 0.0f, 1.0f)");
+        return true;
+      case kShaderOpFrame:
+        stack_.push_back("float4(ctx.frame, 0.0f, 0.0f, 1.0f)");
+        return true;
+      default:
+        break;
+    }
+
+    if (op.op == kShaderOpImage) {
+      std::string uv;
+      if (!take(&uv, "image", index)) return false;
+      if (op.image >= 0 &&
+          op.image < static_cast<int>(program_.images.size())) {
+        const bool clamp_to_edge = (op.flags & kShaderImageClamp) != 0;
+        const bool srgb = (op.flags & kShaderImageSRGB) != 0;
+        assign4(out, "tp_sample_" + token_ + "(image" +
+                         std::to_string(op.image) + ", " + uv + ".x, " + uv +
+                         ".y, " + (clamp_to_edge ? "true" : "false") + ", " +
+                         (srgb ? "true" : "false") + ")");
+      } else {
+        assign4(out, "float4(0.0f, 0.0f, 0.0f, 1.0f)");
+      }
+      return true;
+    }
+
+    if (op.op == kShaderOpAdd || op.op == kShaderOpSubtract ||
+        op.op == kShaderOpMultiply || op.op == kShaderOpDivide ||
+        op.op == kShaderOpModulo || op.op == kShaderOpPower ||
+        op.op == kShaderOpMin || op.op == kShaderOpMax) {
+      std::string b, a;
+      if (!take2(&b, &a, "binary", index)) return false;
+      switch (op.op) {
+        case kShaderOpAdd: assign4(out, a + " + " + b); break;
+        case kShaderOpSubtract: assign4(out, a + " - " + b); break;
+        case kShaderOpMultiply: assign4(out, a + " * " + b); break;
+        case kShaderOpDivide:
+          assign4(out, "float4(" + b + ".x != 0.0f ? " + a + ".x / " + b +
+                           ".x : 0.0f, " + b + ".y != 0.0f ? " + a + ".y / " +
+                           b + ".y : 0.0f, " + b + ".z != 0.0f ? " + a +
+                           ".z / " + b + ".z : 0.0f, " + b + ".w != 0.0f ? " +
+                           a + ".w / " + b + ".w : 0.0f)");
+          break;
+        case kShaderOpModulo:
+          assign4(out, "float4(" + b + ".x != 0.0f ? fmod(" + a + ".x, " + b +
+                           ".x) : 0.0f, " + b + ".y != 0.0f ? fmod(" + a +
+                           ".y, " + b + ".y) : 0.0f, " + b + ".z != 0.0f ? "
+                           "fmod(" + a + ".z, " + b + ".z) : 0.0f, " + b +
+                           ".w != 0.0f ? fmod(" + a + ".w, " + b + ".w) : "
+                           "0.0f)");
+          break;
+        case kShaderOpPower:
+          assign4(out, "float4(pow(" + a + ".x, " + b + ".x), pow(" + a +
+                           ".y, " + b + ".y), pow(" + a + ".z, " + b +
+                           ".z), pow(" + a + ".w, " + b + ".w))");
+          break;
+        case kShaderOpMin: assign4(out, "min(" + a + ", " + b + ")"); break;
+        default: assign4(out, "max(" + a + ", " + b + ")"); break;
+      }
+      return true;
+    }
+
+    if (op.op == kShaderOpMix) {
+      std::string t, b, a;
+      if (!take(&t, "mix", index) || !take(&b, "mix", index) ||
+          !take(&a, "mix", index))
+        return false;
+      assign4(out, "float4(mix(" + a + ".x, " + b + ".x, " + t + ".x), mix(" +
+                       a + ".y, " + b + ".y, " + t + ".y), mix(" + a + ".z, " +
+                       b + ".z, " + t + ".z), mix(" + a + ".w, " + b +
+                       ".w, " + t + ".w))");
+      return true;
+    }
+
+    if (op.op == kShaderOpClamp) {
+      std::string hi, lo, a;
+      if (!take(&hi, "clamp", index) || !take(&lo, "clamp", index) ||
+          !take(&a, "clamp", index))
+        return false;
+      assign4(out, "clamp(" + a + ", " + lo + ", " + hi + ")");
+      return true;
+    }
+
+    if (op.op == kShaderOpRemap) {
+      std::string hi2, lo2, hi1, lo1, a;
+      if (!take(&hi2, "remap", index) || !take(&lo2, "remap", index) ||
+          !take(&hi1, "remap", index) || !take(&lo1, "remap", index) ||
+          !take(&a, "remap", index))
+        return false;
+      assign4(out, "float4(tp_remap_" + token_ + "(" + a + ".x, " + lo1 +
+                       ".x, " + hi1 + ".x, " + lo2 + ".x, " + hi2 + ".x), "
+                       "tp_remap_" + token_ + "(" + a + ".y, " + lo1 + ".y, " +
+                       hi1 + ".y, " + lo2 + ".y, " + hi2 + ".y), tp_remap_" +
+                       token_ + "(" + a + ".z, " + lo1 + ".z, " + hi1 + ".z, " +
+                       lo2 + ".z, " + hi2 + ".z), tp_remap_" + token_ + "(" +
+                       a + ".w, " + lo1 + ".w, " + hi1 + ".w, " + lo2 +
+                       ".w, " + hi2 + ".w))");
+      return true;
+    }
+
+    if (op.op == kShaderOpSmoothstep) {
+      std::string hi, lo, a;
+      if (!take(&hi, "smoothstep", index) || !take(&lo, "smoothstep", index) ||
+          !take(&a, "smoothstep", index))
+        return false;
+      assign4(out, "float4(tp_smooth_" + token_ + "(" + a + ".x, " + lo +
+                       ".x, " + hi + ".x), tp_smooth_" + token_ + "(" + a +
+                       ".y, " + lo + ".y, " + hi + ".y), tp_smooth_" + token_ +
+                       "(" + a + ".z, " + lo + ".z, " + hi + ".z), tp_smooth_" +
+                       token_ + "(" + a + ".w, " + lo + ".w, " + hi + ".w))");
+      return true;
+    }
+
+    if (op.op == kShaderOpInvert) {
+      std::string amount, a;
+      if (!take2(&amount, &a, "invert", index)) return false;
+      assign4(out, "(" + a + " * (1.0f - " + amount + ") + (1.0f - " + a +
+                       ") * " + amount + ")");
+      return true;
+    }
+
+    if (op.op == kShaderOpAbs) {
+      std::string a;
+      if (!take(&a, "abs", index)) return false;
+      assign4(out, "float4(fabs(" + a + ".x), fabs(" + a + ".y), fabs(" + a +
+                       ".z), fabs(" + a + ".w))");
+      return true;
+    }
+    if (op.op == kShaderOpFloor) {
+      std::string a;
+      if (!take(&a, "floor", index)) return false;
+      assign4(out, "floor(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpCeil) {
+      std::string a;
+      if (!take(&a, "ceil", index)) return false;
+      assign4(out, "ceil(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpRound) {
+      std::string a;
+      if (!take(&a, "round", index)) return false;
+      assign4(out, "round(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpSign) {
+      std::string a;
+      if (!take(&a, "sign", index)) return false;
+      assign4(out, "float4(tp_sign_" + token_ + "(" + a + ".x), tp_sign_" +
+                       token_ + "(" + a + ".y), tp_sign_" + token_ + "(" + a +
+                       ".z), tp_sign_" + token_ + "(" + a + ".w))");
+      return true;
+    }
+    if (op.op == kShaderOpSqrt) {
+      std::string a;
+      if (!take(&a, "sqrt", index)) return false;
+      assign4(out, "sqrt(max(" + a + ", float4(0.0f)))");
+      return true;
+    }
+    if (op.op == kShaderOpExp) {
+      std::string a;
+      if (!take(&a, "exp", index)) return false;
+      assign4(out, "exp(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpLn) {
+      std::string a;
+      if (!take(&a, "ln", index)) return false;
+      assign4(out, "float4(" + a + ".x > 0.0f ? log(" + a + ".x) : 0.0f, " +
+                       a + ".y > 0.0f ? log(" + a + ".y) : 0.0f, " + a +
+                       ".z > 0.0f ? log(" + a + ".z) : 0.0f, " + a +
+                       ".w > 0.0f ? log(" + a + ".w) : 0.0f)");
+      return true;
+    }
+    if (op.op == kShaderOpSin) {
+      std::string a;
+      if (!take(&a, "sin", index)) return false;
+      assign4(out, "sin(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpCos) {
+      std::string a;
+      if (!take(&a, "cos", index)) return false;
+      assign4(out, "cos(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpTan) {
+      std::string a;
+      if (!take(&a, "tan", index)) return false;
+      assign4(out, "tan(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpAsin) {
+      std::string a;
+      if (!take(&a, "asin", index)) return false;
+      assign4(out, "asin(clamp(" + a + ", float4(-1.0f), float4(1.0f)))");
+      return true;
+    }
+    if (op.op == kShaderOpAcos) {
+      std::string a;
+      if (!take(&a, "acos", index)) return false;
+      assign4(out, "acos(clamp(" + a + ", float4(-1.0f), float4(1.0f)))");
+      return true;
+    }
+    if (op.op == kShaderOpAtan) {
+      std::string a;
+      if (!take(&a, "atan", index)) return false;
+      assign4(out, "atan(" + a + ")");
+      return true;
+    }
+    if (op.op == kShaderOpFract) {
+      std::string a;
+      if (!take(&a, "fract", index)) return false;
+      assign4(out, "float4(tp_fract_" + token_ + "(" + a + ".x), tp_fract_" +
+                       token_ + "(" + a + ".y), tp_fract_" + token_ + "(" + a +
+                       ".z), tp_fract_" + token_ + "(" + a + ".w))");
+      return true;
+    }
+
+    if (op.op == kShaderOpLength) {
+      std::string a;
+      if (!take(&a, "length", index)) return false;
+      std::string l;
+      assign_scalar(out, "float", "length(" + a + ".xyz)", &l);
+      assign4(out, "float4(" + l + ", " + l + ", " + l + ", 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpDot || op.op == kShaderOpDistance ||
+        op.op == kShaderOpReflect || op.op == kShaderOpRefract) {
+      if (op.op == kShaderOpRefract) {
+        std::string ior, n, i;
+        if (!take(&ior, "refract", index) || !take(&n, "refract", index) ||
+            !take(&i, "refract", index))
+          return false;
+        std::string eta, d, k;
+        assign_scalar(out, "float", ior + ".x != 0.0f ? 1.0f / " + ior +
+                                   ".x : 1.0f", &eta);
+        assign_scalar(out, "float", "dot(" + i + ".xyz, " + n + ".xyz)", &d);
+        assign_scalar(out, "float",
+                      "1.0f - " + eta + " * " + eta + " * (1.0f - " + d +
+                          " * " + d + ")",
+                      &k);
+        const std::string t = tmp();
+        *out << "  const float4 " << t << " = " << k
+             << " < 0.0f ? float4(0.0f) : float4(" << eta << " * " << i
+             << ".xyz - (" << eta << " * " << d << " + sqrt(" << k << ")) * "
+             << n << ".xyz, 1.0f);\n";
+        stack_.push_back(t);
+        return true;
+      }
+      std::string b, a;
+      if (!take2(&b, &a, "vector", index)) return false;
+      if (op.op == kShaderOpDot) {
+        std::string d;
+        assign_scalar(out, "float",
+                      "dot(" + a + ".xyz, " + b + ".xyz)", &d);
+        assign4(out, "float4(" + d + ", " + d + ", " + d + ", 1.0f)");
+      } else if (op.op == kShaderOpDistance) {
+        std::string d;
+        assign_scalar(out, "float", "length(" + a + ".xyz - " + b + ".xyz)",
+                      &d);
+        assign4(out, "float4(" + d + ", " + d + ", " + d + ", 1.0f)");
+      } else {
+        std::string d;
+        assign_scalar(out, "float",
+                      "dot(" + a + ".xyz, " + b + ".xyz)", &d);
+        assign4(out, "float4(" + a + ".xyz - 2.0f * " + d + " * " + b +
+                         ".xyz, 1.0f)");
+      }
+      return true;
+    }
+
+    if (op.op == kShaderOpCross) {
+      std::string b, a;
+      if (!take2(&b, &a, "cross", index)) return false;
+      assign4(out, "float4(cross(" + a + ".xyz, " + b + ".xyz), 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpNormalize) {
+      std::string a;
+      if (!take(&a, "normalize", index)) return false;
+      std::string l;
+      assign_scalar(out, "float", "length(" + a + ".xyz)", &l);
+      assign4(out, l + " > 0.0f ? float4(" + a + ".xyz / " + l + ", " + a +
+                       ".w) : float4(0.0f, 0.0f, 0.0f, " + a + ".w)");
+      return true;
+    }
+
+    if (op.op == kShaderOpCombine2) {
+      std::string b, a;
+      if (!take2(&b, &a, "combine2", index)) return false;
+      assign4(out, "float4(" + a + ".x, " + b + ".x, 0.0f, 1.0f)");
+      return true;
+    }
+    if (op.op == kShaderOpCombine3) {
+      std::string c, b, a;
+      if (!take(&c, "combine3", index) || !take(&b, "combine3", index) ||
+          !take(&a, "combine3", index))
+        return false;
+      assign4(out, "float4(" + a + ".x, " + b + ".x, " + c + ".x, 1.0f)");
+      return true;
+    }
+    if (op.op == kShaderOpCombine4) {
+      std::string d, c, b, a;
+      if (!take(&d, "combine4", index) || !take(&c, "combine4", index) ||
+          !take(&b, "combine4", index) || !take(&a, "combine4", index))
+        return false;
+      assign4(out, "float4(" + a + ".x, " + b + ".x, " + c + ".x, " + d +
+                       ".x)");
+      return true;
+    }
+
+    if (op.op == kShaderOpExtract) {
+      std::string a;
+      if (!take(&a, "extract", index)) return false;
+      const int component =
+          std::max(0, std::min(3, static_cast<int>(op.p0[0])));
+      const char* field =
+          component == 0 ? "x" : component == 1 ? "y" : component == 2 ? "z"
+                                                                     : "w";
+      assign4(out, "float4(" + a + "." + field + ", 0.0f, 0.0f, 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpLuminance) {
+      std::string a;
+      if (!take(&a, "luminance", index)) return false;
+      std::string l;
+      assign_scalar(out, "float",
+                    "0.2126f * " + a + ".x + 0.7152f * " + a + ".y + 0.0722f "
+                    "* " + a + ".z",
+                    &l);
+      assign4(out, "float4(" + l + ", " + l + ", " + l + ", 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpRotate2d) {
+      std::string amount, a;
+      if (!take2(&amount, &a, "rotate2d", index)) return false;
+      std::string r, c, s;
+      assign_scalar(out, "float",
+                    amount + ".x * (3.14159265358979323846f / 180.0f)", &r);
+      assign_scalar(out, "float", "cos(" + r + ")", &c);
+      assign_scalar(out, "float", "sin(" + r + ")", &s);
+      assign4(out, "float4(" + c + " * " + a + ".x + " + s + " * " + a +
+                       ".y, -" + s + " * " + a + ".x + " + c + " * " + a +
+                       ".y, 0.0f, 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpPlace2d) {
+      std::string offset, rotate, scale, pivot, uv;
+      if (!take(&offset, "place2d", index) || !take(&rotate, "place2d", index) ||
+          !take(&scale, "place2d", index) || !take(&pivot, "place2d", index) ||
+          !take(&uv, "place2d", index))
+        return false;
+      std::string r, c, s, x, y;
+      assign_scalar(out, "float",
+                    rotate + ".x * (3.14159265358979323846f / 180.0f)", &r);
+      assign_scalar(out, "float", "cos(" + r + ")", &c);
+      assign_scalar(out, "float", "sin(" + r + ")", &s);
+      x = tmp();
+      y = tmp();
+      *out << "  float " << x << " = " << uv << ".x - " << pivot << ".x;\n";
+      *out << "  float " << y << " = " << uv << ".y - " << pivot << ".y;\n";
+      *out << "  if (" << static_cast<int>(op.p0[0]) << " == 0) {\n";
+      *out << "    " << x << " /= (" << scale << ".x != 0.0f ? " << scale
+           << ".x : 1.0f);\n";
+      *out << "    " << y << " /= (" << scale << ".y != 0.0f ? " << scale
+           << ".y : 1.0f);\n";
+      *out << "    const float rx = " << c << " * " << x << " + " << s << " * "
+           << y << ";\n";
+      *out << "    const float ry = -" << s << " * " << x << " + " << c << " * "
+           << y << ";\n";
+      *out << "    " << x << " = rx - " << offset << ".x;\n";
+      *out << "    " << y << " = ry - " << offset << ".y;\n";
+      *out << "  } else {\n";
+      *out << "    " << x << " -= " << offset << ".x;\n";
+      *out << "    " << y << " -= " << offset << ".y;\n";
+      *out << "    const float rx = " << c << " * " << x << " + " << s << " * "
+           << y << ";\n";
+      *out << "    const float ry = -" << s << " * " << x << " + " << c << " * "
+           << y << ";\n";
+      *out << "    " << x << " = rx / (" << scale << ".x != 0.0f ? " << scale
+           << ".x : 1.0f);\n";
+      *out << "    " << y << " = ry / (" << scale << ".y != 0.0f ? " << scale
+           << ".y : 1.0f);\n";
+      *out << "  }\n";
+      assign4(out, "float4(" + x + " + " + pivot + ".x, " + y + " + " + pivot +
+                       ".y, 0.0f, 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpNormalMap) {
+      std::string scale, a;
+      if (!take2(&scale, &a, "normalmap", index)) return false;
+      assign4(out, "float4((2.0f * " + a + ".x - 1.0f) * " + scale +
+                       ".x, (2.0f * " + a + ".y - 1.0f) * " + scale +
+                       ".x, 2.0f * " + a + ".z - 1.0f, 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpBump || op.op == kShaderOpHeightToNormal) {
+      std::string scale, a;
+      if (!take2(&scale, &a, "bump", index)) return false;
+      assign4(out, "float4(" + a + ".x * " + scale + ".x, 0.0f, 0.0f, 1.0f)");
+      return true;
+    }
+
+    if (op.op == kShaderOpNoise2d || op.op == kShaderOpNoise3d ||
+        op.op == kShaderOpFractal2d || op.op == kShaderOpFractal3d ||
+        op.op == kShaderOpCellNoise2d || op.op == kShaderOpCellNoise3d) {
+      std::string a;
+      if (!take(&a, "noise", index)) return false;
+      const bool three_d = op.op == kShaderOpNoise3d ||
+                           op.op == kShaderOpFractal3d ||
+                           op.op == kShaderOpCellNoise3d;
+      std::string sum = tmp(), norm = tmp(), amp = tmp(), x = tmp(),
+                  y = tmp(), z = tmp(), o = tmp();
+      *out << "  float " << x << " = " << (three_d ? a + ".x" : "ctx.uv.x")
+           << ";\n";
+      *out << "  float " << y << " = " << (three_d ? a + ".y" : "ctx.uv.y")
+           << ";\n";
+      *out << "  float " << z << " = " << (three_d ? a + ".z" : "0.0f")
+           << ";\n";
+      *out << "  float " << sum << " = 0.0f, " << norm << " = 0.0f, " << amp
+           << " = 1.0f;\n";
+      std::string octaves;
+      assign_scalar(out, "int",
+                    "clamp(int(" + float_literal(op.p0[0]) + "), 1, 8)",
+                    &octaves);
+      *out << "  for (int " << o << " = 0; " << o << " < " << octaves << "; ++"
+           << o << ") {\n";
+      *out << "    " << sum << " += tp_noise_" << token_ << "(" << x << ", "
+           << y << ", " << z << ", " << o << " * 1013) * " << amp << ";\n";
+      *out << "    " << norm << " += " << amp << ";\n";
+      *out << "    " << amp << " *= "
+           << float_literal(op.p0[2] > 0.0f ? op.p0[2] : 0.5f) << ";\n";
+      *out << "    " << x << " *= "
+           << float_literal(op.p0[1] > 0.0f ? op.p0[1] : 2.0f) << ";\n";
+      *out << "    " << y << " *= "
+           << float_literal(op.p0[1] > 0.0f ? op.p0[1] : 2.0f) << ";\n";
+      *out << "    " << z << " *= "
+           << float_literal(op.p0[1] > 0.0f ? op.p0[1] : 2.0f) << ";\n";
+      *out << "  }\n";
+      const std::string n = tmp();
+      *out << "  const float " << n << " = " << norm << " > 0.0f ? " << sum
+           << " / " << norm << " : 0.0f;\n";
+      stack_.push_back("float4(" + n + ", " + n + ", " + n + ", 1.0f)");
+      return true;
+    }
+
+    return fail("opcode " + std::to_string(op.op), index,
+                "not in the closed ShaderProgram set");
+  }
+
+  void emit_entry(std::ostringstream* out) {
+    *out << "[[visible]] " << surface_struct_ << ' ' << entry_name_ << '('
+         << context_struct_ << " ctx, " << surface_struct_ << " out"
+         << texture_params() << ") {\n";
+
+    // Channel values are evaluated once, in ABI order, by their generated
+    // inline functions. The combination below is the CPU oracle's
+    // eval_shader_surface(), unchanged.
+    for (int i = 0; i < 20; ++i) {
+      if (!channel_at(program_, i).present()) continue;
+      *out << "  const float4 c" << i << " = tp_channel_" << token_ << '_' << i
+           << "(ctx" << texture_args() << ");\n";
+    }
+
+    const bool base = channel_at(program_, 0).present();
+    const bool weight = channel_at(program_, 1).present();
+    *out << "  float3 base = out.base_color;\n";
+    *out << "  float base_weight = out.base_weight;\n";
+    if (base) *out << "  base = c0.xyz;\n";
+    if (weight) *out << "  base_weight = c1.x;\n";
+    *out << "  out.base_color = base * base_weight;\n";
+    *out << "  out.base_weight = base_weight;\n";
+
+    for (int i = 2; i < 20; ++i) {
+      const ShaderChannel& channel = channel_at(program_, i);
+      if (!channel.present()) continue;
+      const ChannelInfo& info = kChannels[i];
+      if (info.kind == ChannelKind::kColor ||
+          info.kind == ChannelKind::kNormal) {
+        *out << "  out." << info.field << " = c" << i << ".xyz;\n";
+      } else {
+        *out << "  out." << info.field << " = c" << i << ".x;\n";
+      }
+    }
+
+    *out << "  return out;\n";
+    *out << "}\n";
+  }
+
+  std::string manifest() const {
+    std::ostringstream out;
+    out << "{\n";
+    out << "  \"schema\": 1,\n";
+    out << "  \"kind\": \"node_graph_msl\",\n";
+    out << "  \"hash\": \"0x" << token_ << "\",\n";
+    out << "  \"entry\": " << quote(entry_name_) << ",\n";
+    // Specialization wave (design/29 §7.1): presence mask over the 20 fixed
+    // channels (bit i = channel i has code) plus the texture binding count —
+    // both are call-ABI facts, since the entry takes one texture parameter
+    // per ShaderImageRef while the result struct layout is the fixed set.
+    // Today the channel compiler records every ABI channel (bit set is full),
+    // so the mask is where optional-channel programs will first split waves.
+    uint64_t wave_mask = 0;
+    for (int i = 0; i < 20; ++i)
+      if (channel_at(program_, i).present()) wave_mask |= 1ull << i;
+    char wave_mask_token[8];
+    std::snprintf(wave_mask_token, sizeof(wave_mask_token), "%05llx",
+                  static_cast<unsigned long long>(wave_mask));
+    const std::string wave_tail = std::string(wave_mask_token) + "t" +
+                                  std::to_string(program_.images.size());
+    out << "  \"wave_mask\": "
+        << static_cast<unsigned long long>(wave_mask) << ",\n";
+    out << "  \"wave_key\": " << quote(shader_wave_key(
+                                 options_.prefix, "surface", wave_tail))
+        << ",\n";
+    out << "  \"context_struct\": " << quote(context_struct_) << ",\n";
+    out << "  \"surface_struct\": " << quote(surface_struct_) << ",\n";
+    out << "  \"family\": " << program_.family << ",\n";
+    out << "  \"family_name\": " << quote(shader_family_name(program_.family))
+        << ",\n";
+    out << "  \"document\": " << quote(program_.document) << ",\n";
+    out << "  \"material\": " << quote(program_.material_name) << ",\n";
+    out << "  \"shader\": " << quote(program_.shader_name) << ",\n";
+    out << "  \"op_count\": " << program_.ops.size() << ",\n";
+    out << "  \"source_generation\": \"ShaderProgram -> straight-line MSL; no "
+           "opcode interpreter\",\n";
+
+    out << "  \"images\": [";
+    for (size_t i = 0; i < program_.images.size(); ++i) {
+      const ShaderImageRef& image = program_.images[i];
+      if (i) out << ",";
+      out << "\n    {\"index\": " << i << ", \"binding\": "
+          << quote("image" + std::to_string(i)) << ", \"path\": "
+          << quote(image.path) << ", \"resolved\": "
+          << quote(image.resolved) << ", \"wrap\": " << image.wrap
+          << ", \"color_space\": " << image.color_space << "}";
+    }
+    if (!program_.images.empty()) out << "\n  ";
+    out << "],\n";
+
+    out << "  \"channels\": [";
+    for (int i = 0; i < 20; ++i) {
+      const ShaderChannel& channel = channel_at(program_, i);
+      if (i) out << ",";
+      out << "\n    {\"index\": " << i << ", \"name\": "
+          << quote(kChannels[i].name) << ", \"present\": "
+          << (channel.present() ? "true" : "false") << ", \"first\": "
+          << channel.first << ", \"count\": " << channel.count;
+      if (channel.present()) {
+        out << ", \"entry\": "
+            << quote("tp_channel_" + token_ + "_" + std::to_string(i));
+      }
+      out << "}";
+    }
+    out << "\n  ]\n";
+    out << "}\n";
+    return out.str();
+  }
+
+  const ShaderProgram& program_;
+  const ShaderMslOptions& options_;
+  ShaderMslArtifact* artifact_;
+  ShaderMslError* error_;
+  uint64_t hash_ = 0;
+  std::string token_;
+  std::string entry_name_;
+  std::string context_struct_;
+  std::string surface_struct_;
+  std::vector<std::string> channel_sources_;
+  std::vector<std::string> stack_;
+  int next_tmp_ = 0;
+};
+
+}  // namespace
+
+uint64_t shader_program_hash(const ShaderProgram& program) {
+  uint64_t h = kFnvOffset;
+  hash_u32(&h, static_cast<uint32_t>(program.schema));
+  hash_u32(&h, static_cast<uint32_t>(program.family));
+  hash_u64(&h, static_cast<uint64_t>(program.ops.size()));
+  for (const ShaderOpCode& op : program.ops) {
+    hash_u32(&h, static_cast<uint32_t>(op.op));
+    hash_u32(&h, static_cast<uint32_t>(op.image));
+    hash_u32(&h, static_cast<uint32_t>(op.flags));
+    for (int i = 0; i < 4; ++i) hash_float(&h, op.p0[i]);
+    for (int i = 0; i < 4; ++i) hash_float(&h, op.p1[i]);
+  }
+  hash_u64(&h, static_cast<uint64_t>(program.images.size()));
+  for (const ShaderImageRef& image : program.images) {
+    hash_text(&h, image.path);
+    hash_text(&h, image.resolved);
+    hash_u32(&h, static_cast<uint32_t>(image.wrap));
+    hash_u32(&h, static_cast<uint32_t>(image.color_space));
+  }
+  for (int i = 0; i < 20; ++i) {
+    const ShaderChannel& channel = channel_at(program, i);
+    hash_u32(&h, static_cast<uint32_t>(channel.first));
+    hash_u32(&h, static_cast<uint32_t>(channel.count));
+  }
+  return h;
+}
+
+bool emit_shader_program_msl(const ShaderProgram& program,
+                             const ShaderMslOptions& options,
+                             ShaderMslArtifact* out, ShaderMslError* err) {
+  if (!out) return false;
+  *out = ShaderMslArtifact();
+  ShaderMslError local;
+  Emitter emitter(program, options, out, err ? err : &local);
+  if (!emitter.emit()) {
+    *out = ShaderMslArtifact();
+    return false;
+  }
+  return true;
+}
+
+}  // namespace tetopath

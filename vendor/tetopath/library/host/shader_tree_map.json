@@ -1,0 +1,416 @@
+{
+  "format": "tetopath-host-shader-map",
+  "version": 1,
+  "description": "Source -> native mapping for the Host 17.1 Shader Tree import path (design 46 section 6). Statuses are the single source for the importer report and the Teto Shader Tree view. Evidence ids are Category/Element rows of the external host shader-tree inventory/host_shader_tree_inventory.csv.",
+  "entries": [
+    {
+      "sourceType": "scene",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "ShaderTreeRoot",
+      "evidence": [
+        "Core system/Shader tree namespace",
+        "Core system/Tree-driven shading toggle"
+      ],
+      "notes": "The scene item is the document, not a tree layer. The native ShaderTreeRoot lands with P5."
+    },
+    {
+      "sourceType": "group",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "ShaderTreeGroup",
+      "evidence": ["Commands/Group"],
+      "notes": "Source item grouping. The native group item (order/blend/opacity/mask) is P5."
+    },
+    {
+      "sourceType": "shaderFolder",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "ShaderTreeGroup",
+      "evidence": ["Commands/Group", "Core system/Organize mode"],
+      "notes": "Tree folder. The importer currently keeps the folder structure only in the source IR."
+    },
+    {
+      "sourceType": "advancedMaterial",
+      "status": "native",
+      "slice": "P5",
+      "targetType": "ShaderTreeLayer",
+      "evidence": ["Texture layers/textureLayer/txtrLocator taxonomy"],
+      "notes": "Legacy material layer container. It has no render consumer until the native layer stack exists."
+    },
+    {
+      "sourceType": "defaultShader",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "ShaderTreeLayer",
+      "evidence": ["Commands/Group"],
+      "notes": "Base shader layer. The native layer compiles into PlanMaterial in P5."
+    },
+    {
+      "sourceType": "mask",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "ShaderTreeGroup",
+      "evidence": ["Commands/Group", "Commands/Set effect/opacity/blend"],
+      "notes": "Layer mask. Mask coverage math is unverified until a reference render pins it."
+    },
+    {
+      "sourceType": "schmNode",
+      "status": "inert",
+      "slice": "P5",
+      "evidence": ["Node graph/addInput/remInput"],
+      "notes": "Schematic layout node. It is editor layout state, never a render channel."
+    },
+    {
+      "sourceType": "renderOutput",
+      "status": "unsupported",
+      "slice": "P6",
+      "targetType": "Output",
+      "evidence": ["Render outputs/create/filename/format/locator/saving"],
+      "notes": "Maps to the existing scene Output struct in P6; no shader-tree evaluation path."
+    },
+    {
+      "sourceType": "polyRender",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "KernelSettings",
+      "evidence": ["Runtime metrics/Pass path-trace timing"],
+      "notes": "The render kernel item supplies transport defaults and the subdivision ceiling."
+    },
+    {
+      "sourceType": "lightMaterial",
+      "status": "inert",
+      "slice": "P6",
+      "targetType": "ShaderTreeLayer",
+      "evidence": ["Commands/Set camera/light group"],
+      "notes": "Light material layer; light groups and camera assignment are P6."
+    },
+    {
+      "sourceType": "envMaterial",
+      "status": "folded",
+      "slice": "landed",
+      "targetType": "SkyLight",
+      "evidence": ["Commands/Set camera/light group"],
+      "notes": "The environment item supplies the native sky lobe; the material wrapper is folded."
+    },
+    {
+      "sourceType": "material.tetopath",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "Material",
+      "evidence": ["Commands/Set camera/light group", "M3 tetopath material layer"],
+      "notes": "The kit material carries native tetopath channel names; they map to a native Material 1:1."
+    },
+    {
+      "sourceType": "tetopath.override",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "MaterialOverride",
+      "evidence": ["design/46 section 16: MaterialOverride is the cog on the material chain"],
+      "notes": "Only author-flagged channels replace the base; Schematic chanLinks supply the chain."
+    },
+    {
+      "sourceType": "areaLight",
+      "status": "unsupported",
+      "slice": "defer",
+      "evidence": ["Commands/Set camera/light group"],
+      "notes": "Area lights have no native transport yet (design 28 tracks the lighting lab)."
+    },
+    {
+      "sourceType": "mesh",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "MeshRef",
+      "evidence": ["Pipeline/Imported shaders/parenting group"],
+      "notes": "Document-level geometry becomes a sidecar OBJ plus one MeshRef."
+    },
+    {
+      "sourceType": "camera",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "Camera",
+      "evidence": ["Commands/Set camera/light group"],
+      "notes": "Camera item becomes a native Camera; the transform items fold into it."
+    },
+    {
+      "sourceType": "environment",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "SkyLight",
+      "evidence": ["Commands/Set camera/light group"],
+      "notes": "Environment item becomes the native sky lobe."
+    },
+    {
+      "sourceType": "translation",
+      "status": "folded",
+      "slice": "landed",
+      "targetType": "MeshRef",
+      "evidence": ["Pipeline/Imported shaders/parenting group"],
+      "notes": "Position item is folded into the target item's position channel."
+    },
+    {
+      "sourceType": "rotation",
+      "status": "folded",
+      "slice": "landed",
+      "targetType": "MeshRef",
+      "evidence": ["Pipeline/Imported shaders/parenting group"],
+      "notes": "Rotation item is folded into the target item's rotation channel."
+    },
+    {
+      "sourceType": "scale",
+      "status": "folded",
+      "slice": "landed",
+      "targetType": "MeshRef",
+      "evidence": ["Pipeline/Imported shaders/parenting group"],
+      "notes": "Scale item is folded into the target item's scale channel."
+    },
+    {
+      "sourceType": "material.octaneRenderer",
+      "status": "folded",
+      "slice": "landed",
+      "targetType": "Material",
+      "evidence": ["Commands/Select instances/sources"],
+      "notes": "Renderer wrapper selects the connected Universal Material."
+    },
+    {
+      "sourceType": "cmOctaneUniversalmat",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "Material",
+      "evidence": ["Surface/SurfaceOverrides shaderMods"],
+      "notes": "The renderer-selected material; channel mapping is in import_lxo.py."
+    },
+    {
+      "sourceType": "cmOctaneMatStandardSurface",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "Material",
+      "evidence": ["Surface/SurfaceOverrides shaderMods"],
+      "notes": "Standard Surface maps onto the native Material; color links without a native port are inert pins."
+    },
+    {
+      "sourceType": "cmOctaneRgbSpectrum",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "TexConstant",
+      "evidence": ["Texture layers/imageMap"],
+      "notes": "RGB color node becomes a constant texture."
+    },
+    {
+      "sourceType": "cmOctaneFloat",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "FloatValue",
+      "evidence": ["Texture layers/imageMap"],
+      "notes": "Float value node feeds scalar texture inputs."
+    },
+    {
+      "sourceType": "cmOctaneTransformValue",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "TransformValue",
+      "evidence": ["Texture layers/projType"],
+      "notes": "Texture transform node; only XYZ rotation order is accepted."
+    },
+    {
+      "sourceType": "cmOctaneUvwProj",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "UvwProj",
+      "evidence": ["Texture layers/projType"],
+      "notes": "Projection node selects the UV set; the mesh carries one set."
+    },
+    {
+      "sourceType": "cmOctaneTexScratches",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "TexScratches",
+      "evidence": ["Texture layers/imageMap"],
+      "simplification": "tetopath's own layered-groove field; not a pixel-exact transcription of the source pattern",
+      "notes": "Layer count, curl, rotation, frequency, steps, seed, and color are mapped."
+    },
+    {
+      "sourceType": "cmOctaneDisplacement",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "Displacement",
+      "evidence": ["Texture layers/textureLayer/txtrLocator taxonomy"],
+      "simplification": "the native bake samples the procedural texture directly and does not build an internal displacement map",
+      "notes": "LOD/filter are resolved as sampling fields; only the High system is implemented."
+    },
+    {
+      "sourceType": "cmOctaneRoundEdges",
+      "status": "native",
+      "slice": "landed",
+      "targetType": "RoundEdges",
+      "evidence": ["Commands/Set effect/opacity/blend"],
+      "simplification": "shading-only edge rounding; positions and silhouettes are unchanged",
+      "notes": "Source Accurate mode is approximated by the native shading-only mode."
+    },
+    {
+      "sourceType": "cmOctaneTexImage",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "TexImage",
+      "evidence": ["Texture layers/imageMap"],
+      "notes": "Image map layer; the TexImage consumer exists, but this source wrapper is not decoded yet."
+    },
+    {
+      "sourceType": "cmOctaneTexGradient",
+      "status": "unverified",
+      "slice": "P5",
+      "targetType": "TexGradient",
+      "evidence": ["Texture layers/gradientLayers"],
+      "notes": "Gradient stacks are claimed by the source; the native plan contract is proposed, not implemented."
+    },
+    {
+      "sourceType": "cmOctaneTexNoise",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "TexNoise",
+      "evidence": ["Texture layers/imageMap"],
+      "notes": "Noise family wrapper is not decoded; the native noise families exist behind the texture seam."
+    },
+    {
+      "sourceType": "cmOctaneTexChecker",
+      "status": "inert",
+      "slice": "P5",
+      "targetType": "TexChecker",
+      "evidence": ["Texture layers/imageMap"],
+      "notes": "Checker family wrapper is not decoded."
+    },
+    {
+      "sourceType": "cmShaderSwitch",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/cmShaderSwitch/Effects/Raycast/Lighting/RayType"],
+      "notes": "Channel-modifier switch has no path-tracer consumer."
+    },
+    {
+      "sourceType": "cmShaderEffects",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/cmShaderSwitch/Effects/Raycast/Lighting/RayType"],
+      "notes": "Channel-modifier effects node has no path-tracer consumer."
+    },
+    {
+      "sourceType": "cmShaderRaycast",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/cmShaderSwitch/Effects/Raycast/Lighting/RayType"],
+      "notes": "Ray-type branch; deferred until the kernel exposes a ray-type query."
+    },
+    {
+      "sourceType": "cmShaderLighting",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/cmShaderSwitch/Effects/Raycast/Lighting/RayType"],
+      "notes": "Lighting branch; deferred with the illumination graphs."
+    },
+    {
+      "sourceType": "cmShaderRayType",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/cmShaderSwitch/Effects/Raycast/Lighting/RayType"],
+      "notes": "Ray-type branch; deferred."
+    },
+    {
+      "sourceType": "shader.illuminate",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/shader.illuminate/switch"],
+      "notes": "Illumination graph; there is no native consumer yet."
+    },
+    {
+      "sourceType": "shader.switch",
+      "status": "inert",
+      "slice": "P6",
+      "evidence": ["Node graph/shader.illuminate/switch"],
+      "notes": "Illumination switch; there is no native consumer yet."
+    },
+    {
+      "sourceType": "$dropShader",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["Presets/drop/dropShader/shaderTree.drop"],
+      "notes": "Drag/drop is a pane action; the existing Library tab owns assignment."
+    },
+    {
+      "sourceType": "shaderPresetDestination",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["Presets/drop/Preset destination/thumbnail"],
+      "notes": "Preset destination registry; thumbnails are assets, not document data."
+    },
+    {
+      "sourceType": "ShaderTreeFilterItemsButton",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["UI/ShaderTree popups/buttons"],
+      "notes": "Pane UI state; the read-only Shader Tree view owns filtering."
+    },
+    {
+      "sourceType": "ShaderSelFilter",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["UI/Selection filter/surface view"],
+      "notes": "Pane selection filter; never a scene channel."
+    },
+    {
+      "sourceType": "numShaderEvals",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["Runtime metrics/Shader evaluation counters"],
+      "notes": "Runtime diagnostic; reported by the renderer, not authored."
+    },
+    {
+      "sourceType": "PassPathTraceShaderTime",
+      "status": "inert",
+      "slice": "P4",
+      "evidence": ["Runtime metrics/Pass path-trace timing"],
+      "notes": "Per-pass timing diagnostic."
+    },
+    {
+      "sourceType": "BakeGeoCache_CopyShaders",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Pipeline/Bake walks the tree"],
+      "notes": "Bake-cache hook; not needed until geometry baking lands."
+    },
+    {
+      "sourceType": "GL texture update",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Pipeline/GL texture update"],
+      "notes": "Display-side refresh is a separate viewport path."
+    },
+    {
+      "sourceType": "view3d.loadGLSLShader",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Viewport GL/GLSL layer/legacy assembly"],
+      "notes": "Viewport shader program layer; separate from tree evaluation."
+    },
+    {
+      "sourceType": "AxFShader$anisotropyStrength",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Materials/AxF shader anisotropy"],
+      "notes": "AxF material parameter; needs a dedicated material slice."
+    },
+    {
+      "sourceType": "animui_newShaderInput",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Anim graph/New shader input/node"],
+      "notes": "Animation graph hook; there is no animation graph in tetopath yet."
+    },
+    {
+      "sourceType": "viewport.shader",
+      "status": "inert",
+      "slice": "defer",
+      "evidence": ["Core system/Per-viewport override"],
+      "notes": "Per-view override needs a viewport preview-shader path."
+    }
+  ]
+}

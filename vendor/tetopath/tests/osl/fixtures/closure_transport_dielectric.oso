@@ -1,0 +1,16 @@
+OpenShadingLanguage 1.00
+shader closure_transport_dielectric
+oparam	closure color	Ci	0
+global	normal	N
+const	string	$cr	"reflection"
+const	string	$ct	"refraction"
+const	float	$eta	1.5
+temp	closure color	$a
+temp	closure color	$b
+temp	closure color	$s
+code ___main___
+	closure	$a	$cr	N	$eta
+	closure	$b	$ct	N	$eta
+	add	$s	$a	$b
+	assign	Ci	$s
+	end

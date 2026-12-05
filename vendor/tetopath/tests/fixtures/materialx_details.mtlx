@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <!-- N2 emission: the inline weight/colour map to the native channels. -->
+  <standard_surface name="SR_emissive" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.1, 0.1, 0.1" />
+    <input name="emission" type="float" value="2.5" />
+    <input name="emission_color" type="color3" value="1.0, 0.4, 0.1" />
+  </standard_surface>
+  <surfacematerial name="Emissive" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_emissive" />
+  </surfacematerial>
+
+  <!-- N1 bump: a height image through MaterialX `bump` becomes the native
+       bump texture plus bumpHeight. -->
+  <image name="height_tex" type="float">
+    <input name="file" type="filename" value="textures/height.png" />
+  </image>
+  <bump name="bump_node" type="vector3">
+    <input name="height" type="float" nodename="height_tex" />
+    <input name="scale" type="float" value="0.35" />
+  </bump>
+  <standard_surface name="SR_bumped" type="surfaceshader">
+    <input name="normal" type="vector3" nodename="bump_node" />
+  </standard_surface>
+  <surfacematerial name="Bumped" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_bumped" />
+  </surfacematerial>
+
+  <!-- The stdlib `heighttonormal` idiom maps the same way. -->
+  <heighttonormal name="h2n" type="vector3">
+    <input name="in" type="float" nodename="height_tex" />
+    <input name="scale" type="float" value="0.5" />
+  </heighttonormal>
+  <standard_surface name="SR_h2n" type="surfaceshader">
+    <input name="normal" type="vector3" nodename="h2n" />
+  </standard_surface>
+  <surfacematerial name="HeightToNormal" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_h2n" />
+  </surfacematerial>
+
+  <!-- Emission has no texture slot in the native inline slice: report it and
+       keep the default instead of emitting the fallback white. -->
+  <image name="emission_tex" type="color3">
+    <input name="file" type="filename" value="textures/emission.png"
+           colorspace="srgb_texture" />
+  </image>
+  <standard_surface name="SR_emissive_texture" type="surfaceshader">
+    <input name="emission" type="float" value="1.0" />
+    <input name="emission_color" type="color3" nodename="emission_tex" />
+  </standard_surface>
+  <surfacematerial name="EmissiveTexture" type="material">
+    <input name="surfaceshader" type="surfaceshader"
+           nodename="SR_emissive_texture" />
+  </surfacematerial>
+
+  <!-- The other surface families use their own emission spelling. -->
+  <open_pbr_surface name="SR_open_emissive" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.2, 0.2, 0.2" />
+    <input name="emission_luminance" type="float" value="4.0" />
+    <input name="emission_color" type="color3" value="0.2, 0.8, 0.4" />
+  </open_pbr_surface>
+  <surfacematerial name="OpenPbrEmissive" type="material">
+    <input name="surfaceshader" type="surfaceshader"
+           nodename="SR_open_emissive" />
+  </surfacematerial>
+
+  <gltf_pbr name="SR_gltf_emissive" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.2, 0.2, 0.2" />
+    <input name="emissive" type="color3" value="0.25, 0.5, 0.75" />
+    <input name="emissive_strength" type="float" value="3.0" />
+  </gltf_pbr>
+  <surfacematerial name="GltfEmissive" type="material">
+    <input name="surfaceshader" type="surfaceshader"
+           nodename="SR_gltf_emissive" />
+  </surfacematerial>
+
+  <UsdPreviewSurface name="SR_usd_emissive" type="surfaceshader">
+    <input name="diffuseColor" type="color3" value="0.2, 0.2, 0.2" />
+    <input name="emissiveColor" type="color3" value="0.1, 0.2, 0.3" />
+  </UsdPreviewSurface>
+  <surfacematerial name="UsdEmissive" type="material">
+    <input name="surfaceshader" type="surfaceshader"
+           nodename="SR_usd_emissive" />
+  </surfacematerial>
+
+  <!-- The material node can carry a displacement and a back-surface shader.
+       Neither has a native consumer, so both slots report while the surface
+       channels still import. -->
+  <image name="displacement_height" type="float">
+    <input name="file" type="filename" value="textures/height.png" />
+  </image>
+  <displacement name="displacement_node" type="displacementshader">
+    <input name="displacement" type="float" nodename="displacement_height" />
+    <input name="scale" type="float" value="0.1" />
+  </displacement>
+  <standard_surface name="SR_displaced" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.2, 0.6, 0.3" />
+  </standard_surface>
+  <surfacematerial name="Displaced" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_displaced" />
+    <input name="displacementshader" type="displacementshader"
+           nodename="displacement_node" />
+  </surfacematerial>
+
+  <standard_surface name="SR_front" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.4, 0.4, 0.4" />
+  </standard_surface>
+  <standard_surface name="SR_back" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.9, 0.1, 0.1" />
+  </standard_surface>
+  <surfacematerial name="BackSurface" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_front" />
+    <input name="backsurfaceshader" type="surfaceshader" nodename="SR_back" />
+  </surfacematerial>
+</materialx>

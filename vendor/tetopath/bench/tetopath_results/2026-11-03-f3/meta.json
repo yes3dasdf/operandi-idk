@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "slice": "F3",
+  "date": "2026-11-03",
+  "fixture": "materials",
+  "backend": "metal",
+  "device": "Apple M4",
+  "resolution": "640x360",
+  "spp": 16,
+  "runs": 3,
+  "warmup": 1,
+  "film_scales": [1, 2, 4],
+  "command": "tetopath bench materials --res 640x360 --spp 16 --runs 3 --warmup 1 --film-scale <1|2|4> --json raw.jsonl",
+  "notes": "F3 internal film resolution. Output/display extent stays 640x360; internal film is 640x360, 1280x720, or 2560x1440. CPU/GPU image parity and CPU scale-1 byte identity are gated by film_scale_smoke and gpu_parity."
+}

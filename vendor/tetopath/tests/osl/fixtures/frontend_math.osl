@@ -1,0 +1,12 @@
+// F2 lowering fixture: parameters/defaults, locals, arithmetic, and
+// compound assignment. Kept straight-line so it is entirely inside the F2
+// subset.
+shader frontend_math(
+    float a = 1.0,
+    float b = 2.0,
+    output float out = 0.0)
+{
+    float x = a + b * 2.0;
+    x += 1.0;
+    out = x;
+}

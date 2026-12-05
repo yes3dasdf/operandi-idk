@@ -1,0 +1,13 @@
+// Fixture for closure parameter transport (docs/design/29 §2/§5.2,
+// docs/design/29-osl-gpu-compiler.md O6).
+//
+// A closure input parameter is one 400-byte packet in the constant block. The
+// closure role copies it by value (`Ci = Cin`) and writes the result packet to
+// the device buffer, so a pass-through shader needs no constructor of its own.
+// The default is omitted from `.oso`; the plan leaves the packet empty until a
+// shader group connects one.
+surface closure_param(
+    closure color Cin = 0.0)
+{
+    Ci = Cin;
+}

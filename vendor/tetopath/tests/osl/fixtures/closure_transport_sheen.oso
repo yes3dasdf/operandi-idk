@@ -1,0 +1,12 @@
+OpenShadingLanguage 1.00
+shader closure_transport_sheen
+oparam	closure color	Ci	0
+global	normal	N
+const	string	$cs	"sheen_bsdf"
+const	color	$alb	0.9 0.6 0.3
+const	float	$rough	0.8
+temp	closure color	$s
+code ___main___
+	closure	$s	$cs	N	$alb	$rough
+	assign	Ci	$s
+	end

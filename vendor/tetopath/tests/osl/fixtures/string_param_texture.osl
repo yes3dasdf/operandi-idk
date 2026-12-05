@@ -1,0 +1,13 @@
+// Fixture for string-parameter texture filenames (docs/design/29 §2/§5.5,
+// docs/design/29-osl-gpu-compiler.md O6).
+//
+// A scalar string input parameter is a plan-time constant keyed as
+// `param.filename`; it is not packed into the GPU constant block. The emitter
+// records a parameter-bound image binding and the plan resolves the authored
+// channel (or this `.oso` default) before loading the pixels.
+surface string_param_texture(
+    output color albedo = 0,
+    string filename = "tests/osl/fixtures/texture_grid.ppm")
+{
+    albedo = texture(filename, u, v);
+}

@@ -1,0 +1,20 @@
+// Spectral intrinsic shim probe (design/65 §6.1).
+//
+// Spectral's real header is not shipped with OSL and is not vendored here. This
+// fixture pins that the built-in shim parses and that the intrinsic names and
+// macros reach the AST. It does not claim that the calls can be lowered yet:
+// spectral_intrinsics.cpp classifies `_evaluateDelayed` as a named refusal and
+// `_time`/`_safediv` as lowerings for F2/F4/F8.
+#include <spectral-oslintrin.h>
+
+shader spectral_probe(
+    color SplatMap = 0,
+    output color out = 0)
+{
+    float t = _time();
+    float safe = _safediv(t, 2.0, 0.5);
+    _sdf hit = _SDFDEF;
+    _sdf constructed = _construct_sdf(3, 4);
+    color delayed = _evaluateDelayed(SplatMap, 0.5, 0.5);
+    out = delayed + safe * (hit.dist - constructed.dist);
+}

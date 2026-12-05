@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "commit": "8afe846",
+  "dirty": "yes",
+  "os": "26.7.2",
+  "metal": "Apple metal version 32023.921 (metalfe-32023.921.6) Target: air64-apple-darwin25.6.0 Thread model: posix InstalledDir: /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.1.266.1.WoWyYM/Metal.xctoolchain/usr/metal/current/bin ",
+  "device": "metal: Apple M4 working set: 12124 MiB ",
+  "fixtures": "demo materials runtime/imported1.mrx",
+  "res": "640x360",
+  "spp": 2,
+  "depth": 3,
+  "repeats": 3,
+  "runs": 5,
+  "warmup": 2,
+  "prewarm_ms": 1500,
+  "prewarm_res": "1280x720",
+  "prewarm_spp": 16,
+  "traverse": "hw sw"
+}

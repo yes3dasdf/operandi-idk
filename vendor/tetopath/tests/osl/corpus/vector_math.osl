@@ -1,0 +1,22 @@
+// O0 corpus — vector math plus a user function (a second code section).
+float soften(float x)
+{
+    return x * x * (3.0 - 2.0 * x);
+}
+
+shader o0_vector_math(
+    point origin = point(0, 0, 0),
+    vector axis = vector(0, 1, 0),
+    float amount = 0.5,
+    output float projected = 0.0,
+    output vector crossed = vector(0, 0, 0),
+    output float distance_out = 0.0,
+    output float softened = 0.0)
+{
+    vector n = normalize(axis);
+    point p = origin + n * 2.0;
+    projected = dot(n, vector(1, 0, 0));
+    crossed = cross(n, vector(0, 0, 1));
+    distance_out = distance(p, origin);
+    softened = soften(amount);
+}

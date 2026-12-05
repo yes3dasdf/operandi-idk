@@ -1,0 +1,484 @@
+# 05 — Kernel settings and post stack (Phase 4)
+
+**Status:** implemented 2026-10-27 for kernel knobs, post layers, ACES
+display, the Phase 4b AOV slice (§8), and the Phase 4c adaptive gate (§1).
+**Sources:** `../architecture/03-kernel-controls.md` (knob ledger),
+`../architecture/04-post-lens.md` (layer stack and display enum),
+`../architecture/07-render-passes.md` (pass vs post boundary),
+`03-kernelplan.md` (GPU contract), `08-adaptive-sampling.md` (variance gate),
+our own Phase 1–3 reference loop.
+
+This page records the split that Phase 4 ships:
+
+- **Kernel knobs** are values on one `KernelSettings` item. They shape the
+  render (bounce budget, sample budget, GI clamp), or configure the host
+  display stage (exposure, display transform, dither gate).
+- **Post effects** are ordinary scene items (`Denoise`, `HotPixels`, `Clamp`,
+  `Bloom`, `ChromaAberration`, `Vignette`, `LensFlare`, `Dither`). They are never
+  kernel knobs;
+  this is the sharp architectural rule from `03-kernel-controls.md §2`.
+- **Transport stays linear HDR.** `render_core` / `gpu_render` hand back
+  radiance. Exposure, tonemapping, effects, and quantization happen once on
+  the host, after either backend has finished.
+
+## 1. `KernelSettings` channels
+
+| Channel | Type | Default | Accepted | Effect |
+|---|---|---|---|---|
+| `mode` | string | `PathTracing` | `PathTracing`/`PathTracer`/`Path Tracing` (Phase 4b); `DirectLighting`, `InfoChannel` reserved | transport program; reserved values fail until implemented |
+| `maxDepth` | int | `2` | 1..8 | primary path bounce budget (CPU + Metal) |
+| `spp` | int | `0` | 0..1,000,000 | per-scene sample budget cap; `0` = CLI/default |
+| `adaptive` | bool | `false` | — | per-pixel variance gate (`08-adaptive-sampling.md`) |
+| `adaptiveStrength` | percent | `0.33` | `(0, 1]` | target relative standard error of luminance |
+| `adaptiveMinSamples` | int | `16` | 2..1,000,000 | samples before the gate may stop a pixel |
+| `giClamp` | bool | `false` | — | clamp indirect radiance per sample |
+| `giClampValue` | float | `1.0` | > 0 | clamp magnitude (linear radiance) |
+| `exposure` | float | `1.0` | ≥ 0 | linear multiplier before display |
+| `display` | string | `"sRGB"` | `Linear`, `sRGB`, `ACES` | display transform |
+| `dither` | bool | `false` | — | kernel-side gate for the dither layer |
+| `ditherStrength` | float | `1.0` | 0..1 | kernel-side dither amount |
+| `nrc.enabled` | bool | `false` | — | CPU-oracle MLP radiance cache; Metal rejects it loudly |
+| `nrc.warmup_spp` | int | `64` | 1..1,000,000 when enabled | samples per pixel traced fully before queries |
+| `nrc.online_training` | bool | `false` | — | keep training after warm-up; requires `nrc.enabled` |
+
+GI clamping applies only to **indirect** contributions: sky hits and sun
+samples after the first bounce (`b > 0`). Primary camera radiance is never
+clamped, so the clamp cannot darken directly lit surfaces. CPU and MSL both
+implement the same rule; MSL uses `min(c, gi_clamp_value)` only when the frame
+flag is set.
+
+Sampling precedence is: explicit `RenderOptions.spp` (CLI `--spp`, app
+override) → `KernelSettings.spp` → built-in `4`. Adaptive sampling can only
+stop a pixel early; the resolved value remains the per-pixel cap
+(`08-adaptive-sampling.md`).
+
+Validation is loud, matching the material-plan honesty contract:
+
+- `maxDepth` outside 1..8, negative `spp`, `adaptiveStrength` outside
+  `(0, 1]`, `adaptiveMinSamples` outside 2..1,000,000, non-positive
+  `giClampValue`, negative `exposure`, unknown `display`, `nrc.warmup_spp`
+  outside 0..1,000,000, `nrc.online_training` without `nrc.enabled`, or an
+  unsupported/reserved `mode` → plan/post build fails with an error;
+- no silent fallback to a different display transform or depth.
+
+## 2. Post-layer items
+
+| Item type | Channels | Default | Accepted | Stage |
+|---|---|---|---|---|
+| `Denoise` | `enabled`, `strength` | on, 0.5 | 0..1 | edge-aware 3×3 smoothing |
+| `HotPixels` | `enabled`, `threshold` | on, 4.0 | > 0 | 3×3 median replacement above `median × threshold` |
+| `Clamp` | `enabled`, `max` | on, 8.0 | > 0 | clamp linear values into `[0, max]` |
+| `Blur` | `enabled`, `sigma`, `maxRadius` | on, 0.0 / 0 | 0..64 / 0..128 | separable Gaussian on linear light, fixed 3·sigma support, `0` radius = auto (PC1) |
+| `Bloom` | `enabled`, `power`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize` | on, 0.0 / pair below | 0..1 / > 0 / 0..1 / any / ≥ 0 / bool | quarter-res mip pyramid, power-normalized accumulate, optional rainbow tint (PF2) |
+| `Glare` | `enabled`, `power`, `rayAmount`, `angle`, `angleBlur`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize` | on, 0.0 / 5 / 0° / 4° / pair below | 0..1 / 1..64 / any / 0..180 / > 0 / 0..1 / any / ≥ 0 / bool | half-circle streak rays on the shared mip ladder, fan width, power-normalized accumulate (PF3) |
+| `ChromaAberration` | `enabled`, `amount`, `mask` | on, 0.10 / 1.0 | 0..1 / 0..1 | radial R/B separation, bilinear; normalized split (PF1), per-pixel mask input with a uniform fallback (PF5) |
+| `Vignette` | `enabled`, `strength` | on, 0.0 | 0..1 | radial gain after CA, before tonemap; smoothstep falloff, gain floored at 1/255 (PF7) |
+| `Sharpen` | `enabled`, `amount`, `sigma`, `threshold` | on, 0.0 / 1.0 / 0.0 | 0..1 / 0.01..64 / ≥ 0 | unsharp mask after Vignette, threshold gates the detail term (PC1) |
+| `WhiteBalance` | `enabled`, `color` | on, (1,1,1) | each 0.001..1000 | manual white point on linear light; `color` maps exactly to white, (1,1,1) is the identity (PC2) |
+| `Curve` | `enabled`, `exposure`, `contrast`, `saturation`, `rgbCurve` | on, 0 / 0 / 1 / (1,1,1) | -8..8 stops / -1..1 / 0..2 / each 0.1..10 | grading curve after WhiteBalance: exposure → contrast → saturation → per-channel power; defaults are the identity (PC2) |
+| `Lut` | `enabled`, `file`, `amount` | on, "" / 1.0 | non-empty path / 0..1 | `.cube` 1D/3D LUT after Curve; `amount = 0` is the identity and the file is parsed at plan time (PC3) |
+| `LensFlare` | `enabled`, `strength`, `extent`, `minBrightness` | on, 0.2 / 1.0 / 1.0 | 0..1 / 0.25..4.0 / ≥ 0 | quarter-res bright pass, capped source list, extent-warped ghosts, blade-shaped aperture primary; strength bounds source energy (PF4) |
+| `Dither` | `enabled`, `strength` | on, 1.0 | 0..1 | 8×8 Bayer quantization noise |
+
+`enabled` defaults to true; setting it false removes the layer. Duplicate
+layer items of the same type are an error rather than "last one wins".
+`Bloom` landed with PF2, `Glare` with PF3, the `LensFlare` rebuild with PF4,
+and `Vignette` with PF7. `Blur` and `Sharpen` landed with PC1, `WhiteBalance`
+and `Curve` with PC2, and `Lut` with PC3 (`design/14 §5`). Bloom/glare default
+`power` to `0`, Vignette/Blur/Sharpen default their effect knob to `0`, the PC2
+grading layers default to exposure 0 / contrast 0 / saturation 1 / white
+(1,1,1) / rgbCurve (1,1,1), and a `Lut` item requires a non-empty `file`; its
+`amount = 0` is the identity and `amount = 1` is the full table. A present item
+is therefore the identity until its effect knob is raised; flare defaults to
+`strength` 0.2 and is the identity when disabled or at strength 0.
+
+**teto authoring (P1, 2026-11-08).** These layers are ordinary teto scene
+items (`ItemKind::Denoise` … `ItemKind::Dither`) in the document and in the
+exported `.mrx`. The **Post Processing** palette creates a layer item the
+first time its checkbox is enabled and writes `enabled`/knob channels through
+`item.set`, so layers undo like any other edit and save with the document.
+Disabling keeps the item and its knobs with `enabled = false`, matching the
+"missing item is a disabled layer" contract. Live classification sends a
+post-layer add/set/delete as a `POST` batch with an explicit export flag: the
+app re-exports the `.mrx`, but the sidecar republishes the film instead of
+restarting it. Display/exposure stay live-session imager values rather than
+scene channels.
+
+Two export details keep that republish path intact. First, post layers are
+removed before the renderer's `library --add` merge and re-appended above the
+merged maximum item id, because material ids are assigned from that maximum:
+adding a layer must not renumber a material and dirty shading. Second, the
+shading fingerprint folds the *contents* of a `materialxDocument`, not its
+path, so each export's private `materials.mtlx` directory does not look like a
+shading edit. A real MaterialX edit still changes the fold.
+
+`Dither` is special only in that `KernelSettings.dither` is an equivalent
+gate: either enables dithering. A present `Dither` item overrides
+`KernelSettings.ditherStrength` with its own `strength`.
+
+## 3. Stack order and identity gates
+
+The stack is fixed in Phase 4 and applies to **beauty only** (see §8):
+
+```
+linear beauty HDR
+  → Denoise
+  → HotPixels
+  → Clamp
+  → Blur               (PC1, design/14 §5)
+  → Bloom              (PF2, design/64)
+  → LensFlare
+  → Glare              (PF3, design/64)
+  → ChromaAberration
+  → Vignette           (PF7, design/64)
+  → Sharpen            (PC1, design/14 §5)
+  → WhiteBalance       (PC2, design/14 §5)
+  → Curve              (PC2, design/14 §5)
+  → Lut                (PC3, design/14 §5)
+  → exposure × tonemap(display)
+  → Dither
+  → 8-bit quantize
+```
+
+**Chain-order revision (2026-11-08, PF0).** ChromaAberration moved after the
+energy family (LensFlare today; Bloom/Glare slots between Clamp and CA). The
+decomp-verified device chain runs postFx energy layers before CA, and CA is
+the last color-space op on the linear device image (`design/63` §2.3). Scenes
+without CA are byte-identical; a CA-only scene is unchanged because flare is
+absent; only a scene that enables both changes, and that A/B is recorded in
+`post_smoke`. `design/64` owns the remaining PF phases.
+
+**Normalized knob contracts (2026-11-08, PF1).** The energy family adopts the
+reference's normalized scales so the closed sentences are expressible:
+
+- `ChromaAberration.amount` stays the same channel but is now a **0..1 split**
+  rather than raw pixels: `shift_px = amount × √(cx² + cy²)` (corner
+  distance), so `1.0` reaches the frame edge. The default `0.10` is ours, and
+  the old `0..64 px` parser is gone — authored px values are a recorded
+  breaking change (no fixture enables CA, so goldens do not move).
+- `LensFlare.strength` replaces `intensity` on a `0..1` scale with the closed
+  sentence "100% adds energy equal to the bright-source energy feeding it
+  (tints excluded)". The current ghost weights remain ours until PF4 turns
+  that sentence into an enforced energy bound; PF1 only fixes the knob scale.
+- `LensFlare.minBrightness` replaces `threshold`. The bright pass compares it
+  to **post-exposure** luminance (`exposure × luminance`), matching the
+  reference's "measured after the application of the exposure". At
+  `exposure = 1` the old `threshold` value is the anchor; the default stays
+  `1.0`.
+**Bloom pyramid (2026-11-08, PF2).** The first energy layer is a quarter-res
+mip chain, following the observed prepare/blurBloom/blurGlare/accumulate/finish
+pass shape; the math is ours.
+
+- `spreadStart`/`spreadEnd` are **proportions of a reference film length**,
+  matching the tooltip "as a proportion of max(width,height)". With
+  `scaleWithFilmSize` on the reference is `max(w, h)`; off it is the fixed
+  1000 px `kBloomReferenceLength`. The default pair is the recorded
+  `0.6·√2 / 1000` → `614.4·√2 / 1000`, a ratio of exactly 1024.
+- Chain length is `ceil(log2(spreadEnd/spreadStart)) + 1`, clamped to the
+  frame's quarter-res halving depth (`bloom_mip_capacity`, ≤ 12 levels). The
+  default pair wants 11 levels; small frames stop when a mip reaches 1×1.
+- `power` 0 is the identity. Weights are `power / levels`; the quarter-res
+  seed is upsampled back across its footprint, so each level carries roughly
+  the bright-source energy and `power = 1` adds at most that source energy — a
+  testable stand-in for "100% = the max possible given the spread pair".
+- The bright pass gates on **post-exposure** luminance, same as `LensFlare`.
+  `spectralIntensity` lerps each level toward a rainbow hue;
+  `spectralShift + i/6` is the log2-mip hue phase (the per-level step is ours).
+- PF3 reuses the workspace ladder for glare, so the blur-glare intermediate
+  is no longer a reserved empty buffer.
+
+**Glare streaks (2026-11-08, PF3).** Glare shares the bright seed, spread
+pair, spectral tint and post-exposure `minBrightness` with bloom, but turns
+each level into a directional streak.
+
+- `rayAmount` streaks start at `angle` and are evenly spaced over the half
+  circle: `angle + 180°·k/N`, wrapped to `[0, 360)`. `angleBlur` is the total
+  fan width in degrees; `glare_fan_sample_count` turns it into 1 (zero width)
+  to 17 sub-rays (ours).
+- Each mip level is a box line blur along the ray, fed into the next halving
+  step so the chain supplies the long radii; the quarter-res streak
+  accumulator is upsampled once at finish. The 8-level-pixel line radius is
+  ours (`design/64` PF3).
+- Contributions are weighted `power / (levels · rayAmount)`, so the same
+  `power` bound holds for any ray count: the set redistributes energy, it does
+  not multiply it. `power = 0` is the identity.
+
+**Lens flare (2026-11-08, PF4).** `LensFlare` keeps the PF1 post-exposure
+gate and adds `extent` plus the render camera's aperture.
+
+- The quarter-res bright pass feeds a capped bright-source list (4×4
+  quarter-res blocks, eight strongest) for the primary; the ghosts warp the
+  full bright field.
+- Four ghosts sit at signed multiplicative offsets along the source-centre
+  axis. Larger `extent` lengthens the axis and the gaps; the `1/m²` warp
+  amplitude keeps their energy independent of extent. The mapping is ours —
+  `design/63` §4.1 records only the scalar's intent.
+- The primary uses the selected camera's
+  `apertureAspect/Blades/Rotation/Roundedness`; its silhouette weights are
+  normalized over the footprint. `flare_aperture_weight` is exposed for
+  silhouette tests.
+- Energy contract: ghosts take `0.4 · strength`, primaries `0.6 · strength`,
+  so `Σ ghosts + primary ≤ strength × bright-source energy` at any extent;
+  `strength = 0` is the identity.
+
+**Chroma mask pin (2026-11-08, PF5).** `ChromaAberration` keeps the two-tap
+bilinear split and adds the observed optional `texture` pin as a `mask` graph
+input.
+
+- A link into `ChromaAberration.mask` resolves a procedural texture and samples
+  it in screen UV (0..1 across the frame); the inline `mask` channel (0..1,
+  default 1.0) is the uniform fallback. The sampled mask scales the radial
+  split per pixel.
+- `mask = 1.0` (or a white texture) is bit-identical to no mask, and `0`
+  removes the split. Image masks and procedural kinds the CPU cannot evaluate
+  are loud `build_post_settings` errors rather than silent black masks.
+- The nodegraph exposes the pin with `PortKind::kTexture`; the Rust schema,
+  Post palette and `.mrx` export carry the uniform fallback channel.
+
+**Spatial filters (2026-11-09, PC1).** The first Phase C imager layers land in
+their named slots; the Gaussian math is ours (`design/14 §5` names the filter
+families and knobs, not the kernel body).
+
+- `Blur` sits after `Clamp` and before the energy family, on linear light. A
+  separable Gaussian with pixel `sigma` (0..64; `0` is the identity) uses
+  clamped edge coordinates, so a constant frame is unchanged and total energy
+  is preserved. `maxRadius` (0..128) truncates the kernel; `0` selects the
+  automatic `ceil(3·sigma)`.
+- `Sharpen` sits after `Vignette` and before exposure/tonemap. It is an unsharp
+  mask: `source + amount·(source - blurred)` when the absolute channel
+  difference exceeds `threshold`, otherwise the source is unchanged; the result
+  is clamped to non-negative radiance. `amount = 0` is the identity, and the
+  `sigma`/`threshold` semantics are ours.
+- Both layers are host-only in this slice: `gpu_display_eligible` keeps them on
+  `apply_post`, so the PF8 device chain remains byte-identical whenever either
+  item is absent. Their workspace use adds one full-frame intermediate
+  (`spatial_tmp`) and reuses `scratch` for the unsharp source.
+
+**Grading layers (2026-11-09, PC2).** The first color-grading imager layers
+land after `Sharpen`, still on linear light and before exposure/display; the
+math is ours (`design/14 §5` names the families and knobs only).
+
+- `WhiteBalance` is manual in this slice: `color` is the linear-light color
+  that becomes white, applied as a per-channel reciprocal, so the chosen color
+  maps exactly to `(1,1,1)` and `(1,1,1)` is the identity. Auto white point and
+  the viewport picker are recorded follow-ups.
+- `Curve` is the grading-primary subset: exposure in stops, a linear-light
+  contrast slope around middle grey `0.18`, a Rec.709 luma saturation lerp, and
+  a per-channel power curve (`rgbCurve`). Operations run in that order; every
+  default is an exact identity, and negative radiance is clamped at each stage.
+  A control-point spline and the hue curve are recorded follow-ups.
+- Both layers are host-only: `gpu_display_eligible` rejects them, so the PF8
+  device chain is byte-identical when either item is absent. They are in-place
+  and need no workspace storage.
+
+**LUT (2026-11-09, PC3).** The `.cube` layer closes the linear imager chain
+after `Curve`, before exposure/display.
+
+- The reader accepts the Resolve/Iridas text form: optional `TITLE`,
+  `DOMAIN_MIN`/`DOMAIN_MAX`, and `LUT_1D_SIZE n` or `LUT_3D_SIZE n` followed by
+  RGB triples. 3D entries are red-fastest and sampled trilinearly; in a 1D
+  table each triple is a per-channel curve (R by red input, G by green, B by
+  blue). Both clamp to the declared domain.
+- Sizes are capped (`kLutMax1dSize`, `kLutMax3dSize`) and every entry must be
+  finite; the plan error names the file and line. `amount = 0` is an exact
+  identity and the file is parsed once per settings build.
+- The layer is host-only: `gpu_display_eligible` rejects `lut`, so the PF8
+  device chain is byte-identical when the item is absent. It is in-place and
+  needs no workspace storage.
+
+**Device chain (2026-11-09, PF6/PF8).** The energy family, CA and Vignette ride
+the landed OV6 `display_film` command buffer before the
+exposure/display/dither tail.
+
+- `DisplayFrame` (320 B) carries the chain-slot offsets, the 12-level mip
+  table, and the effect knobs; eleven `post_*` entries share one chain buffer
+  and the order `bloom → flare → glare → CA → vignette`. The CPU PF2–PF5/PF7
+  layers remain the parity oracle.
+- The supervisor keeps the host path for `denoise`, `hot_pixels`, `clamp` and
+  the PC1/PC2/PC3 layers (`blur`, `sharpen`, `white_balance`, `curve`, `lut`).
+  Bloom/flare/glare, CA (uniform or procedural-texture mask) and Vignette are
+  device-eligible. The CA mask pin binds one procedural `Texture` record at
+  `PostBinding::Mask`; image masks are still a loud build error.
+- With no active layer the encoder emits the historical tail unchanged; the
+  no-pyramid path is byte-identical. `display_hook_smoke` gates the device
+  mirror at ≤ 1 LSB and asserts the enabled chain is a non-zero finite
+  difference of the tail-only output.
+
+**Completion extras (2026-11-09, PF7).** `Vignette` joins the CA-adjacent slot
+and runs on linear light before exposure/tonemap. Its only knob is `strength`
+(Phase C scope); the smoothstep radial falloff is ours, and the gain is floored
+at `1/255` so the layer can never quantize a lit pixel to zero. PF8 then moved
+the gain into the device chain (`post_vignette`), so PF7's earlier host-only
+note is superseded by the PF8 slot.
+
+PF7 also completes the recorded `scaleWithFilmSize` formula set. Bloom/glare
+`spectralShift` is now interpreted in log2 mip units (matching design/63 §4);
+with film-relative spreads, `spectral_phase_mips` adds
+`log2(max(width,height) / 1000)` to the phase before the per-level `1/6` hue
+step. A 2× film therefore adds exactly one mip step, keeping the hue of the
+matching physical radius. The device fill folds the same phase into the
+existing `DisplayFrame` hue field, so the PF6 GPU mirror keeps its ≤ 1 LSB
+contract without a struct change. With no Vignette item and spectral intensity
+0, every output stays byte-identical.
+
+Data passes (`normal`, `depth`, `material`, `albedo`) bypass this stack
+entirely: no exposure, display, dither, denoise, clamp, bloom, CA, vignette,
+or flare.
+
+Every layer is an exact identity when disabled (`amount`/`strength` 0, or the
+item is absent), so the default pipeline is exactly `display(linear)` and
+quantize. The identity is gated by `post_smoke`: the default byte image must
+equal the legacy `linear_to_srgb8` output channel-for-channel.
+
+Scene-item order is not yet used to reorder the stack. The canonical order
+above is the recorded decision; arbitrary user arrangement remains an open
+question (§9).
+
+## 4. Display transforms
+
+All transforms are applied after `exposure`, on values clamped at zero:
+
+| `display` | Formula | Notes |
+|---|---|---|
+| `Linear` | `x` | values may exceed 1; quantize clamps |
+| `sRGB` | `x^(1/2.2)` | legacy Phase 1–3 encode, kept for output stability |
+| `ACES` | Narkowicz ACES fit | tetopath's own implementation of a public fit |
+
+ACES fit:
+
+```
+num = x * (2.51x + 0.03)
+den = x * (2.43x + 0.59) + 0.14
+y   = clamp(num / den, 0, 1)
+```
+
+Anchors asserted in `post_smoke`: `f(0) = 0`, `f(0.18) ≈ 0.267`, monotonic
+on `[0, 10]`, bounded to `[0, 1]` at large input.
+
+`sRGB` is deliberately the legacy `pow(x, 1/2.2)` rather than the piecewise
+IEC 61966-2-1 curve. Switching would change every existing image; the exact
+curve is recorded as an open question rather than changed silently.
+
+## 5. Dither
+
+Dither is ordered 8×8 Bayer noise in display space:
+
+```
+bayer = (k + 0.5) / 64
+jitter = (bayer - 0.5) * (1/255) * strength
+byte = round(clamp(display_value + jitter, 0, 1) * 255)
+```
+
+It breaks flat-field banding, preserves the local mean, and leaves a
+constant field uniform when disabled.
+
+## 6. Host/transport boundary
+
+- `render_core` and `gpu_render` return **linear HDR**, unchanged contract.
+- `render_cpu` (the TGA convenience path), the CLI, and the app's publish
+  callback call `build_post_settings` once and then `apply_post` /
+  `apply_post_float`.
+- `kernels.metal` carries `display_film` (exposure/display/dither) and, since
+  PF6/PF8, the eleven `post_*` chain entries. The supervisor routes a full-frame,
+  device-eligible publish through that command buffer; host-only layers and
+  region blends keep `apply_post`.
+- The CPU chain stays the parity oracle. `display_hook_smoke` compares the
+  device chain against it within one LSB and byte-compares the no-pyramid
+  path; `gpu_parity` continues to compare pre-post radiance unchanged.
+
+`apply_post_float` returns display-referred values (0..1 for `sRGB`/`ACES`,
+possibly >1 for `Linear`) for the live view and tests. `apply_post` quantizes.
+
+## 7. CLI and app surface
+
+```
+tetopath render|demo|materials <scene> [-o out.tga|out.exr] [--spp N] [--res WxH]
+     [--depth N] [--exposure X] [--display Linear|sRGB|ACES] [--dither]
+     [--adaptive] [--adaptive-strength X] [--adaptive-min N]
+     [--aovs beauty,normal,depth,material,albedo,noise] [--aov-dir DIR]
+```
+
+- `--spp` default `0` → scene `KernelSettings.spp` → 4.
+- `--depth` default `-1` (leave the scene value); explicit values validate
+  against the same 1..8 range.
+- `--exposure`, `--display`, `--dither` write channels onto a
+  `KernelSettings` item, creating the item if the scene has none.
+- `--adaptive` enables the variance gate; `--adaptive-strength` and
+  `--adaptive-min` write its knobs without enabling it by themselves.
+- The CLI prints the active display name with the output line; an adaptive
+  render also prints its actual `min..max` per-pixel range.
+- Phase 4b adds `--aovs beauty,normal,depth,material,albedo` and
+  `--aov-dir`; `.tga` beauty is display-referred, `.exr` beauty is raw
+  linear. See `06-aov-pass-plan.md` §6.
+- The Phase 5c kernel-settings pane writes these channels through
+  `KernelForm` (`01-ui.md`); the supervisor rebuilds post settings from the
+  cloned scene for every generation, so an exposure/display/dither edit is a
+  live-pass restart rather than a stale host setting.
+- The teto **Post Processing** palette (render toolbar) authors the same
+  layers: checkboxes for `Denoise`, `HotPixels`, `Clamp`, `Bloom`, `Glare`,
+  `ChromaAberration`, `LensFlare` and `Dither` with their knob ranges, plus
+  the imager display/exposure block. Layer edits are document edits (see §2);
+  they export the `.mrx` without restarting the live film.
+
+## 8. AOVs and the post boundary (Phase 4b, implemented)
+
+Phase 4 originally deferred AOVs. The kernel-archive and render-pass evidence
+(`the external observation archive (02-render-passes.md)`) produced a concrete plan, now frozen
+and implemented in `06-aov-pass-plan.md`:
+
+- passes: `beauty`, `normal`, `depth`, `material`, `albedo`;
+- beauty alone runs this post stack; data passes are linear, raw, and
+  untonemapped;
+- per-pass sample budgets are reserved but rejected until the info-channel
+  kernel exists;
+- denoiser guidance (albedo/normal) is a later consumer, not part of the
+  first slice;
+- float data passes require a float writer; 8-bit TGA is not an AOV.
+
+This keeps the Phase 4 rule intact: effects are layers, kernel knobs are
+values, and post never leaks into raw pass data.
+
+## 9. Tests
+
+- `tests/post_smoke.cpp` (143 checks): ACES anchors/range/monotonicity, default
+  settings, full kernel + layer parse, disabled layers, unknown display,
+  duplicate layers, range rejection, default-vs-legacy byte identity, exposure,
+  all three displays, clamp, dither uniformity/mean, chroma identity and
+  separation, flare energy, denoise variance, hot-pixel removal, the PF2–PF5
+  energy/CA cases, and an end-to-end demo render → post → bytes path.
+- `tests/gpu_parity.cpp` (1305 checks) still passes: the kernel-side changes
+  are the `bounces` field, GI clamp, the two repurposed `Frame` words, the AOV
+  bindings, and the Phase 4c adaptive `Frame`/binding-12 state; a
+  `kernel-knobs` case gates one-bounce depth + a tight GI clamp on both
+  backends, asserts the knobs actually change the CPU transport, three AOV
+  cases gate the pass buffers, and the adaptive case gates the exact
+  sample-count map plus progressive and AOV behavior.
+- `tests/display_hook_smoke.mm` (133 checks): the display tail and the PF6
+  chain mirror `apply_post` within one LSB, the enabled chain is a finite
+  difference of the tail, the no-pyramid path is byte-identical, and the
+  supervisor routes full-frame device publishes while falling back for regions
+  and declined sinks.
+- `tests/aov_smoke.cpp` (100 checks): pass parse, unknown/duplicate pass
+  errors, normal/depth/albedo/material resolve invariants, beauty-only post
+  identity, data-pass immunity to display knobs, TGA-data-pass rejection,
+  mode validation, EXR structure, and CLI pass files.
+- `tests/adaptive_smoke.cpp` (50 checks): knob defaults/ranges, fixed-vs-
+  adaptive counts, strength/minimum monotonicity, inert-below-minimum, AOV
+  resolve with per-pixel counts, AOV identity, and the CLI `--adaptive`
+  surface. See `08-adaptive-sampling.md`.
+- CLI smoke:
+  `./build/tetopath demo --res 64x48 --spp 2 --exposure 1.5 --display ACES --dither -o build/post.tga`.
+
+## Open questions
+
+- Use the exact piecewise sRGB transfer curve, or keep the legacy 2.2 power?
+- Honor scene-item order for post layers (true user-arrangeable stack), and
+  what happens to layers whose order is undefined?
+- Implement post on Metal for 4K/HDR output, or keep the host stage and only
+  move it for interactive 4K? **PF6/PF8 answered the display-time half:** the
+  energy family, CA (including the procedural mask pin) and Vignette run on
+  device; denoise/hot pixels/clamp remain host-only.
+- Adaptive sampling landed in Phase 4c; its variance metric, reserved knobs,
+  and sample-count gate are frozen in `08-adaptive-sampling.md`.
+- AOV implementation details and the info-channel split: see
+  `06-aov-pass-plan.md`.

@@ -1,0 +1,11 @@
+// F6 refusal fixture: a closure array is a named front-end refusal (F5 owns
+// scalar closure packets; arrays are outside the Stage B ABI), and the plan
+// error must carry this file's path, line and column (docs/design/65 F6:
+// "plan errors name the offending file/line/column"). Nothing else in the
+// gate consumes this file.
+shader stage_a_refusal(
+    output color albedo = color(0.0, 0.0, 0.0))
+{
+    closure color c[2];
+    albedo = color(0.0, 0.0, 0.0);
+}

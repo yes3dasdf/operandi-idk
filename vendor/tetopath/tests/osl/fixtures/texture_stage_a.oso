@@ -1,0 +1,36 @@
+OpenShadingLanguage 1.00
+shader texture_stage_a
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	roughness	0		%read{2147483647,-1} %write{0,0}
+oparam	color	f0	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	transmission	0		%read{2147483647,-1} %write{0,0}
+oparam	color	emissionColor	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	emissionWeight	0		%read{2147483647,-1} %write{0,0}
+global	float	u	%read{0,0} %write{2147483647,-1}
+global	float	v	%read{0,0} %write{2147483647,-1}
+global	point	P	%read{0,0} %write{2147483647,-1}
+global	vector	I	%read{0,0} %write{2147483647,-1}
+const	string	$name2d	"grid.exr"	%read{0,0} %write{2147483647,-1}
+const	string	$wrap	"wrap"	%read{0,0} %write{2147483647,-1}
+const	string	$clamp	"clamp"	%read{0,0} %write{2147483647,-1}
+const	string	$space	"colorspace"	%read{0,0} %write{2147483647,-1}
+const	string	$srgb	"sRGB"	%read{0,0} %write{2147483647,-1}
+const	string	$alpha	"alpha"	%read{0,0} %write{2147483647,-1}
+const	string	$name3d	"volume.exr"	%read{0,0} %write{2147483647,-1}
+const	string	$nameenv	"env.hdr"	%read{0,0} %write{2147483647,-1}
+const	float	$one	1	%read{0,0} %write{2147483647,-1}
+temp	float	$a	%read{0,0} %write{0,0}
+temp	color	$c3	%read{0,0} %write{0,0}
+temp	color	$ce	%read{0,0} %write{0,0}
+temp	color	$f0rgb	%read{0,0} %write{0,0}
+temp	float	$f0a	%read{0,0} %write{0,0}
+code ___main___
+	texture	albedo $name2d u v $wrap $clamp $space $srgb $alpha $a
+	texture3d	$c3 $name3d P
+	environment	$ce $nameenv I
+	add	albedo albedo $c3
+	add	albedo albedo $ce
+	mul	$f0a $a $a
+	color	$f0rgb $f0a $f0a $f0a
+	assign	f0 $f0rgb
+	end

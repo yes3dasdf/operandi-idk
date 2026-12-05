@@ -1,0 +1,37 @@
+OpenShadingLanguage 1.00
+shader noise_stage_a
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	roughness	0		%read{2147483647,-1} %write{0,0}
+oparam	color	f0	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	transmission	0		%read{2147483647,-1} %write{0,0}
+oparam	color	emissionColor	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	emissionWeight	0		%read{2147483647,-1} %write{0,0}
+global	point	P	%read{0,0} %write{2147483647,-1}
+global	float	u	%read{0,0} %write{2147483647,-1}
+global	float	v	%read{0,0} %write{2147483647,-1}
+global	float	time	%read{0,0} %write{2147483647,-1}
+const	float	$per	4		%read{0,0} %write{2147483647,-1}
+const	point	$pp	2 3 4		%read{0,0} %write{2147483647,-1}
+const	float	$pt	6		%read{0,0} %write{2147483647,-1}
+temp	float	$t1	%read{0,0} %write{0,0}
+temp	float	$t2	%read{0,0} %write{0,0}
+temp	float	$t3	%read{0,0} %write{0,0}
+temp	float	$t4	%read{0,0} %write{0,0}
+temp	float	$t5	%read{0,0} %write{0,0}
+temp	float	$t6	%read{0,0} %write{0,0}
+temp	color	$t7	%read{0,0} %write{0,0}
+code ___main___
+	noise	albedo P
+	cellnoise	roughness P
+	pnoise	$t1 P time $pp $pt
+	snoise	$t2 u
+	hashnoise	$t3 P
+	color	f0 $t1 $t2 $t3
+	pnoise	transmission u $per
+	psnoise	$t4 u v $per $per
+	pcellnoise	$t5 u v $per $per
+	phashnoise	$t6 P $pp
+	color	$t7 $t4 $t5 $t6
+	assign	emissionColor $t7
+	noise	emissionWeight u v
+	end

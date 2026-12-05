@@ -1,0 +1,32 @@
+// F5 closure-constructor coverage (docs/design/65 §F5, design/29 §5.2).
+//
+// Exercises every closure family the Stage B closure packet implements:
+// diffuse, Oren-Nayar diffuse, sheen, dielectric coat, delta reflection and
+// refraction, thin-wall transmission, emission/background/uniform EDF, holdout,
+// and both ggx microfacet spellings. The body also covers closure addition,
+// scalar and colour weights, division, and an empty-closure initializer.
+shader closure_constructors(
+    float gain = 1.0,
+    color tint = color(0.8, 0.6, 0.4),
+    float rough = 0.3,
+    output closure color BSDF = 0)
+{
+    closure color c = 0;
+    c += diffuse(N);
+    c += tint * gain * oren_nayar_diffuse_bsdf(N, color(0.5), rough);
+    c += sheen_bsdf(N, color(0.2), rough);
+    c += dielectric_bsdf(N, vector(1, 0, 0), color(1.0), color(0.0),
+                         0.2, 0.2, 1.5, "ggx");
+    c += reflection(N);
+    c += reflection(N, 1.5);
+    c += refraction(N, 1.5) * 0.5;
+    c += transparent();
+    c += emission() * tint;
+    c += holdout();
+    c += uniform_edf(tint);
+    c += background();
+    c += microfacet("ggx", N, vector(1, 0, 0), 0.2, 0.3, 1.5, 0.0);
+    c += microfacet("ggx", N, 0.2, 1.5, 0.0);
+    c = c / (1.0 + gain);
+    BSDF = c;
+}

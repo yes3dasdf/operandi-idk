@@ -1,0 +1,12 @@
+OpenShadingLanguage 1.00
+surface struct_param
+param	struct color4	Cin			%read{2147483647,-1} %write{2147483647,-1} %struct{"color4"} %structfields{rgb,a} %structfieldtypes{"cf"} %structnfields{2}
+param	color	Cin.rgb	0.5 0.25 0.125		%read{0,0} %write{2147483647,-1} %mystruct{Cin} %mystructfield{0}
+param	float	Cin.a	0.75		%read{0,0} %write{2147483647,-1} %mystruct{Cin} %mystructfield{1}
+param	float	Gain	1		%read{1,1} %write{2147483647,-1}
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{1,1}
+temp	color	$tmp1	%read{1,1} %write{0,0}
+code ___main___
+	mul		$tmp1 Cin.rgb Cin.a 	 %line{18} %argrw{"wrr"}
+	mul		albedo $tmp1 Gain 	%argrw{"wrr"}
+	end

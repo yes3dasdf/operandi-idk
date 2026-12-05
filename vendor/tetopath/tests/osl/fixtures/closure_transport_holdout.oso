@@ -1,0 +1,9 @@
+OpenShadingLanguage 1.00
+shader closure_transport_holdout
+oparam	closure color	Ci	0
+const	string	$ch	"holdout"
+temp	closure color	$h
+code ___main___
+	closure	$h	$ch
+	assign	Ci	$h
+	end

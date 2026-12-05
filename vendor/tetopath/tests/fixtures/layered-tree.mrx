@@ -1,0 +1,151 @@
+{
+  "format": "tetopath-scene",
+  "version": 2,
+  "items": [
+    {
+      "id": 1,
+      "name": "camera",
+      "type": "Camera",
+      "channels": {
+        "position": {"type": "color", "v": [0.0, 1.4, 5.0]},
+        "target": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "fov": {"type": "float", "v": 39.0}
+      }
+    },
+    {
+      "id": 2,
+      "name": "sun",
+      "type": "SunLight",
+      "channels": {
+        "direction": {"type": "color", "v": [-0.35, -1.0, 0.55]},
+        "color": {"type": "color", "v": [1.0, 0.96, 0.9]},
+        "intensity": {"type": "float", "v": 2.6}
+      }
+    },
+    {
+      "id": 3,
+      "name": "sky",
+      "type": "SkyLight",
+      "channels": {
+        "skyColor": {"type": "color", "v": [0.22, 0.32, 0.5]},
+        "groundColor": {"type": "color", "v": [0.03, 0.03, 0.035]},
+        "intensity": {"type": "float", "v": 1.0}
+      }
+    },
+    {
+      "id": 4,
+      "name": "orb",
+      "type": "Sphere",
+      "channels": {
+        "center": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "radius": {"type": "float", "v": 1.0}
+      }
+    },
+    {
+      "id": 5,
+      "name": "floor",
+      "type": "Plane",
+      "channels": {
+        "y": {"type": "float", "v": -1.0},
+        "material": {"type": "string", "v": "floorMat"}
+      }
+    },
+    {
+      "id": 6,
+      "name": "layerTree",
+      "type": "ShaderTreeRoot",
+      "channels": {}
+    },
+    {
+      "id": 7,
+      "name": "layerBase",
+      "type": "Material",
+      "channels": {
+        "model": {"type": "string", "v": "Specular"},
+        "albedo": {"type": "color", "v": [0.42, 0.38, 0.34]},
+        "roughness": {"type": "float", "v": 0.55},
+        "specular": {"type": "float", "v": 0.08}
+      }
+    },
+    {
+      "id": 8,
+      "name": "layerMask",
+      "type": "TexChecker",
+      "channels": {
+        "colorA": {"type": "float", "v": 0.0},
+        "colorB": {"type": "float", "v": 1.0},
+        "scale": {"type": "color", "v": [3.0, 3.0, 3.0]},
+        "projection": {"type": "string", "v": "Object"}
+      }
+    },
+    {
+      "id": 9,
+      "name": "maskedPaint",
+      "type": "ShaderTreeLayer",
+      "channels": {
+        "effect": {"type": "string", "v": "diffuseColor"},
+        "order": {"type": "float", "v": 0.0},
+        "color": {"type": "color", "v": [0.9, 0.18, 0.1]},
+        "blend": {"type": "string", "v": "normal"}
+      }
+    },
+    {
+      "id": 10,
+      "name": "multiplyGroup",
+      "type": "ShaderTreeGroup",
+      "channels": {
+        "order": {"type": "float", "v": 1.0},
+        "blend": {"type": "string", "v": "multiply"},
+        "opacity": {"type": "float", "v": 0.85}
+      }
+    },
+    {
+      "id": 11,
+      "name": "multiplyTint",
+      "type": "ShaderTreeLayer",
+      "channels": {
+        "effect": {"type": "string", "v": "diffuseColor"},
+        "order": {"type": "float", "v": 0.0},
+        "color": {"type": "color", "v": [0.55, 0.75, 0.95]}
+      }
+    },
+    {
+      "id": 12,
+      "name": "roughPattern",
+      "type": "TexChecker",
+      "channels": {
+        "colorA": {"type": "float", "v": 0.08},
+        "colorB": {"type": "float", "v": 0.92},
+        "scale": {"type": "color", "v": [2.0, 2.0, 2.0]},
+        "projection": {"type": "string", "v": "Object"}
+      }
+    },
+    {
+      "id": 13,
+      "name": "texturedRoughness",
+      "type": "ShaderTreeLayer",
+      "channels": {
+        "effect": {"type": "string", "v": "roughness"},
+        "order": {"type": "float", "v": 2.0}
+      }
+    },
+    {
+      "id": 14,
+      "name": "floorMat",
+      "type": "Material",
+      "channels": {
+        "model": {"type": "string", "v": "Diffuse"},
+        "albedo": {"type": "color", "v": [0.55, 0.55, 0.58]},
+        "roughness": {"type": "float", "v": 0.5}
+      }
+    }
+  ],
+  "links": [
+    {"from": {"node": 7, "channel": "output"}, "to": {"item": 6, "channel": "material"}},
+    {"from": {"node": 6, "channel": "output"}, "to": {"item": 4, "channel": "material"}},
+    {"from": {"node": 8, "channel": "output"}, "to": {"item": 9, "channel": "mask"}},
+    {"from": {"node": 10, "channel": "output"}, "to": {"item": 11, "channel": "parent"}},
+    {"from": {"node": 10, "channel": "output"}, "to": {"item": 6, "channel": "root"}},
+    {"from": {"node": 12, "channel": "output"}, "to": {"item": 13, "channel": "texture"}}
+  ]
+}

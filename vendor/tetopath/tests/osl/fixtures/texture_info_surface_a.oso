@@ -1,0 +1,29 @@
+OpenShadingLanguage 1.00
+shader texture_info_surface_a
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	roughness	0		%read{2147483647,-1} %write{0,0}
+oparam	color	f0	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	transmission	0		%read{2147483647,-1} %write{0,0}
+oparam	color	emissionColor	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	emissionWeight	0		%read{2147483647,-1} %write{0,0}
+global	float	u	%read{0,0} %write{2147483647,-1}
+global	float	v	%read{0,0} %write{2147483647,-1}
+const	string	$file	"tests/osl/fixtures/texture_grid.ppm"	%read{0,0} %write{2147483647,-1}
+const	string	$resname	"resolution"	%read{0,0} %write{2147483647,-1}
+const	string	$chname	"channels"	%read{0,0} %write{2147483647,-1}
+const	int	$c0	0	%read{0,0} %write{2147483647,-1}
+const	int	$c1	1	%read{0,0} %write{2147483647,-1}
+const	float	$scale	0.1	%read{0,0} %write{2147483647,-1}
+temp	int	$ok	%read{0,0} %write{0,0}
+temp	int[2]	$res	%read{0,0} %write{0,0}
+temp	int	$channels	%read{0,0} %write{0,0}
+temp	int	$rw	%read{0,0} %write{0,0}
+temp	int	$rh	%read{0,0} %write{0,0}
+code ___main___
+	gettextureinfo	$ok	$file	$resname	$res
+	gettextureinfo	$ok	$file	$chname	$channels
+	aref	$rw	$res	$c0
+	aref	$rh	$res	$c1
+	color	albedo	$rw	$rh	$channels
+	mul	albedo	albedo	$scale
+	end

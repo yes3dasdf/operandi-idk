@@ -1,0 +1,39 @@
+// F6: a Stage A surface authored in OSL source, no committed .oso
+// (docs/design/65 F6). The in-repo front end lowers this to the same
+// `ir::Module` shape `surface_stage_a.oso` carries, so the emitter/plan/
+// transport path below the front end is unchanged. The gate renders it
+// through the same Stage A pipeline as the `.oso` fixture.
+//
+// Deliberately F2 straight-line math, F3a constant triple indexing
+// (`N[1]`/`P[2]` are the honest spellings of the compref ops the `.oso`
+// fixture uses), F3c array locals (`mix` is an initializer-list array read
+// by constant index), and F3c structs: a struct input parameter with
+// flattened dotted defaults (`param struct Lens lens` + `param float lens.k`
+// + `param color lens.tint`, oslc's encoding) and a struct local with dotted
+// field math, so the gate renders a struct-lowered program through the
+// unchanged Stage A transport.
+struct Lens { float k; color tint; };
+shader stage_a_frontend(
+    float gain = 1,
+    color tint = color(0.8, 0.5, 0.2),
+    float rough = 0.4,
+    Lens lens = { 2.0, color(0.9, 0.8, 0.7) },
+    output color albedo = color(0.0, 0.0, 0.0),
+    output float roughness = 0,
+    output color f0 = color(0.0, 0.0, 0.0),
+    output float transmission = 0,
+    output color emissionColor = color(0.0, 0.0, 0.0),
+    output float emissionWeight = 0)
+{
+    float mix[2] = {0.5, 0.5};
+    Lens optics = { lens.k, lens.tint * 0.5 };
+    optics.k += u * 0.1;
+    albedo = tint * (N[1] * mix[0] + mix[1]) * gain;
+    albedo += optics.tint * optics.k * 0.05;
+    roughness = min(rough + u * 0.25, 1);
+    roughness = max(roughness, 0);
+    f0 = color(0.04, 0.04, 0.04);
+    emissionColor = tint * v * 0.1;
+    emissionWeight = gain * 0.5;
+    albedo += P[2] * 0.1;
+}

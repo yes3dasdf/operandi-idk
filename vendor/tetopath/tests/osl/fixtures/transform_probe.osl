@@ -1,0 +1,30 @@
+// Fixture for the O2 projection slice (docs/design/29 §3, O2; docs/design/
+// osomsl.md §8 "remaining renderer services").
+//
+// The matrix form of transform()/transformv()/transformn() is the part of
+// OSL's projection surface that needs no renderer-space matrices: the shader
+// supplies the matrix. The linear part is a shear, so the normal case exercises
+// the inverse transpose rather than reusing the matrix. The translation lives
+// in the last row, as OSL's row-major matrix literal specifies.
+surface transform_probe(
+    output color albedo = 0,
+    output float roughness = 0,
+    output color f0 = 0)
+{
+    matrix M = matrix(1.0, 0.5, 0.0, 0.0,
+                      0.0, 1.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0,
+                      0.25, -0.5, 0.75, 1.0);
+    point q = transform(M, P);
+    // The frontend selects transformv/transformn from the value's type.
+    vector d = transform(M, I);
+    normal n = transform(M, N);
+
+    // matrix(float) is the diagonal constructor; oslc lowers it to `assign`.
+    matrix S = matrix(2.0);
+    point scaled = transform(S, P);
+
+    albedo = color(q.x, q.y, q.z);
+    roughness = clamp(length(d) * 0.5 + abs(n.y) * 0.25, 0.0, 1.0);
+    f0 = color(0.05 * scaled.x, 0.05 * scaled.y, 0.05 * scaled.z);
+}

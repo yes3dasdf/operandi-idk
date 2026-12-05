@@ -1,0 +1,30 @@
+# Build outputs
+build/
+*.o
+*.a
+*.dylib
+*.metallib
+*.dSYM/
+build_log.txt
+
+# Dependency sources fetched at configure time
+third_party/MaterialX/
+third_party/oidn/
+third_party/oidn-*/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local app bundles and render dumps
+*.app/
+beauty.tga
+
+# macOS
+.DS_Store
+
+# Editors
+*.swp
+*~

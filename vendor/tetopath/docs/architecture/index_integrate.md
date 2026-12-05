@@ -1,0 +1,2 @@
+- Vignetting
+- Chromatic aberration

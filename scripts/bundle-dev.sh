@@ -14,10 +14,18 @@ PROFILE="${OPERANDI_DEV_PROFILE:-qa}"
 # run scripts/build-cycles.sh once first.
 FEATURES=""
 [ "${OPERANDI_CYCLES:-0}" = 1 ] && FEATURES="cycles"
-# OPERANDI_TETOPATH=1 adds the optional second Preview engine (macOS); run
-# scripts/build-tetopath.sh once first. Its dylib and Metal kernels are staged
-# into the bundle below.
-[ "${OPERANDI_TETOPATH:-0}" = 1 ] && FEATURES="${FEATURES:+$FEATURES,}tetopath"
+# The Preview's tetopath engine (macOS) is on when the vendored source is
+# present: the app's Preview defaults to it. scripts/build-tetopath.sh builds
+# the library once if it is missing; OPERANDI_TETOPATH=0 leaves it out. Its
+# dylib and Metal kernels are staged into the bundle below.
+TETOPATH_FEATURE=""
+if [ "$(uname)" = Darwin ] && [ "${OPERANDI_TETOPATH:-1}" != 0 ] &&
+    { [ "${OPERANDI_TETOPATH:-}" = 1 ] || [ -f vendor/tetopath/build.sh ]; }; then
+    TETOPATH_FEATURE=1
+    FEATURES="${FEATURES:+$FEATURES,}tetopath"
+    [ -f development/tetopath/install/lib/liboperandi_tetopath.dylib ] ||
+        scripts/build-tetopath.sh
+fi
 # USD import and export (File > Open/Import a .usd*, File > Export ▸ USD)
 # are on by default on macOS (docs/BEHAVIOR-USD-IMPORT.md, U0); they need
 # scripts/build-usd.sh's development/usd/install, which this builds once
@@ -99,7 +107,7 @@ mkdir -p "$OUTPUT_ROOT"
 CYCLES_INSTALL=""
 [ "${OPERANDI_CYCLES:-0}" = 1 ] && CYCLES_INSTALL=development/cycles/install
 TETOPATH_INSTALL=""
-[ "${OPERANDI_TETOPATH:-0}" = 1 ] && TETOPATH_INSTALL=development/tetopath/install
+[ -n "$TETOPATH_FEATURE" ] && TETOPATH_INSTALL=development/tetopath/install
 USD_INSTALL=""
 [ "${OPERANDI_USD:-0}" = 1 ] && USD_INSTALL=development/usd/install
 PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" HYDRA_KIT="${HYDRA_KIT:-}" PYTHON_INSTALL="$PYTHON_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE" $CYCLES_INSTALL

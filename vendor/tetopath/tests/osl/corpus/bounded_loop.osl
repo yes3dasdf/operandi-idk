@@ -1,0 +1,10 @@
+// O0 corpus — a statically bounded loop.
+shader o0_bounded_loop(
+    float step_size = 0.125,
+    output float total = 0.0)
+{
+    total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        total += step_size * float(i);
+    }
+}

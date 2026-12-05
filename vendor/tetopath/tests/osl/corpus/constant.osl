@@ -1,0 +1,13 @@
+// O0 corpus — constants, fixed arrays, and scalar/color defaults.
+shader o0_constant(
+    float gain = 0.25,
+    color tint = color(0.1, 0.2, 0.3),
+    float weights[3] = {0.25, 0.5, 0.25},
+    output float value = 0.0,
+    output color color_out = color(0.0),
+    output float weighted = 0.0)
+{
+    value = gain * 2.0;
+    color_out = tint * gain;
+    weighted = weights[0] * gain + weights[1] * tint[0] + weights[2] * tint[1];
+}

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "contract_version": 1,
+  "entries": [
+    {
+      "name": "render_sample",
+      "role": "transport",
+      "origin": "native-msl",
+      "stage": "comp",
+      "workgroup_size": [16, 16, 1],
+      "structs": {
+        "Frame": 256,
+        "Sphere": 32,
+        "Plane": 16,
+        "Tri": 192,
+        "Node": 48,
+        "MeshRef": 64,
+        "Material": 144,
+        "Texture": 112,
+        "ImageDesc": 16
+      },
+      "bindings": [
+        {"set": 0, "binding": 0, "type": "Frame", "role": "frame", "optional": false, "dummy_bytes": 0, "msl_index": 0},
+        {"set": 0, "binding": 1, "type": "Sphere", "role": "spheres", "optional": true, "dummy_bytes": 16, "msl_index": 1},
+        {"set": 0, "binding": 2, "type": "Plane", "role": "planes", "optional": true, "dummy_bytes": 16, "msl_index": 2},
+        {"set": 0, "binding": 3, "type": "Tri", "role": "tris", "optional": true, "dummy_bytes": 16, "msl_index": 3},
+        {"set": 0, "binding": 4, "type": "Node", "role": "nodes", "optional": true, "dummy_bytes": 16, "msl_index": 4},
+        {"set": 0, "binding": 5, "type": "int", "role": "order", "optional": true, "dummy_bytes": 16, "msl_index": 5},
+        {"set": 0, "binding": 6, "type": "MeshRef", "role": "meshes", "optional": true, "dummy_bytes": 16, "msl_index": 6},
+        {"set": 0, "binding": 7, "type": "float", "role": "accum", "optional": false, "dummy_bytes": 0, "msl_index": 7},
+        {"set": 0, "binding": 8, "type": "Material", "role": "materials", "optional": true, "dummy_bytes": 16, "msl_index": 8},
+        {"set": 0, "binding": 9, "type": "Texture", "role": "textures", "optional": true, "dummy_bytes": 16, "msl_index": 9},
+        {"set": 0, "binding": 10, "type": "float4", "role": "aov_geometry", "optional": true, "dummy_bytes": 16, "msl_index": 10},
+        {"set": 0, "binding": 11, "type": "float4", "role": "aov_surface", "optional": true, "dummy_bytes": 16, "msl_index": 11},
+        {"set": 0, "binding": 12, "type": "float4", "role": "adaptive", "optional": true, "dummy_bytes": 16, "msl_index": 12},
+        {"set": 0, "binding": 13, "type": "ImageDesc", "role": "images", "optional": true, "dummy_bytes": 16, "msl_index": 13},
+        {"set": 0, "binding": 14, "type": "float4", "role": "image_pixels", "optional": true, "dummy_bytes": 16, "msl_index": 14}
+      ]
+    },
+    {
+      "name": "resolve_film",
+      "role": "film",
+      "origin": "spirv",
+      "stage": "comp",
+      "source": "src/gpu/spv/film.comp",
+      "spv": "film",
+      "reflect": "film.reflect.json",
+      "msl": "film.msl",
+      "structs": {
+        "_FrameBlock": 32
+      },
+      "bindings": [
+        {"set": 0, "binding": 0, "type": "_FrameBlock", "role": "frame", "optional": false, "dummy_bytes": 0, "msl_name": "frame"},
+        {"set": 0, "binding": 1, "type": "_SampleBuffer", "role": "samples", "optional": false, "dummy_bytes": 0, "msl_name": "sample_buffer"},
+        {"set": 0, "binding": 2, "type": "_CountBuffer", "role": "counts", "optional": true, "dummy_bytes": 16, "msl_name": "count_buffer"},
+        {"set": 1, "binding": 0, "type": "_FilmBuffer", "role": "film", "optional": false, "dummy_bytes": 0, "msl_name": "film_buffer"}
+      ]
+    }
+  ]
+}

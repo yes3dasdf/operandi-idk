@@ -1,0 +1,78 @@
+{
+  "format": "tetopath-scene",
+  "version": 1,
+  "items": [
+    {
+      "id": 1,
+      "name": "camera",
+      "type": "Camera",
+      "channels": {
+        "position": {"type": "color", "v": [0.0, 0.0, 4.0]},
+        "target": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "up": {"type": "color", "v": [0.0, 1.0, 0.0]},
+        "fov": {"type": "float", "v": 40.0},
+        "fStop": {"type": "float", "v": 0.0}
+      }
+    },
+    {
+      "id": 2,
+      "name": "sky",
+      "type": "SkyLight",
+      "channels": {
+        "skyColor": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "groundColor": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "intensity": {"type": "float", "v": 0.0}
+      }
+    },
+    {
+      "id": 3,
+      "name": "sun",
+      "type": "SunLight",
+      "channels": {
+        "direction": {"type": "color", "v": [-0.4, -1.0, -0.5]},
+        "color": {"type": "color", "v": [1.0, 0.96, 0.9]},
+        "intensity": {"type": "float", "v": 3.0}
+      }
+    },
+    {
+      "id": 4,
+      "name": "kernelSettings",
+      "type": "KernelSettings",
+      "channels": {
+        "mode": {"type": "string", "v": "PathTracer"},
+        "maxDepth": {"type": "int", "v": 2},
+        "adaptive": {"type": "bool", "v": false},
+        "resolution": {"type": "string", "v": "640x360"}
+      }
+    },
+    {
+      "id": 5,
+      "name": "bulbMat",
+      "type": "Material",
+      "channels": {
+        "model": {"type": "string", "v": "Diffuse"},
+        "albedo": {"type": "color", "v": [0.55, 0.6, 0.72]},
+        "roughness": {"type": "float", "v": 0.7}
+      }
+    },
+    {
+      "id": 6,
+      "name": "mandelbulb",
+      "type": "OslSdf",
+      "channels": {
+        "program": {"type": "int", "v": 0},
+        "boundsMin": {"type": "color", "v": [-1.5, -1.5, -1.5]},
+        "boundsMax": {"type": "color", "v": [1.5, 1.5, 1.5]},
+        "epsilon": {"type": "float", "v": 0.001},
+        "maxSteps": {"type": "int", "v": 256},
+        "maxDistance": {"type": "float", "v": 20.0},
+        "power": {"type": "float", "v": 8.0},
+        "iterations": {"type": "int", "v": 10},
+        "center": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "scale": {"type": "float", "v": 1.0},
+        "bailout": {"type": "float", "v": 2.0},
+        "material": {"type": "string", "v": "bulbMat"}
+      }
+    }
+  ]
+}

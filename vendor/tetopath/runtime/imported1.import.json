@@ -1,0 +1,742 @@
+{
+  "consumed": [
+    {
+      "into": "Camera",
+      "lxoOrdinal": 6,
+      "lxoType": "translation",
+      "name": "Position (Camera)"
+    },
+    {
+      "into": "Camera",
+      "lxoOrdinal": 10,
+      "lxoType": "rotation",
+      "name": "Rotation (Camera)"
+    },
+    {
+      "into": "Camera",
+      "lxoOrdinal": 14,
+      "lxoType": "scale",
+      "name": "Scale (Camera)"
+    },
+    {
+      "into": "MeshRef",
+      "lxoOrdinal": 8,
+      "lxoType": "translation",
+      "name": "Position (Cube)"
+    },
+    {
+      "into": "MeshRef",
+      "lxoOrdinal": 12,
+      "lxoType": "rotation",
+      "name": "Rotation (Cube)"
+    },
+    {
+      "into": "MeshRef",
+      "lxoOrdinal": 16,
+      "lxoType": "scale",
+      "name": "Scale (Cube)"
+    }
+  ],
+  "geometry": {
+    "bbox": [
+      -0.5,
+      -0.5,
+      -0.5,
+      0.5,
+      0.5,
+      0.5
+    ],
+    "layer": "Cube",
+    "layerIndex": 1,
+    "loadCage": false,
+    "obj": "imported1.obj",
+    "renderSubdivision": false,
+    "points": 8,
+    "polygonType": "PSUB",
+    "polygons": 6,
+    "refineLevel": 2.0,
+    "simplifications": [
+      "the native plan fan-triangulates the subdivided quads for the BVH",
+      "crease/edge-weight maps (VMED/SUBV) are not decoded; the standard Catmull-Clark boundary rule is used",
+      "PTAG material/part assignment is ignored; the graph material link supplies the material"
+    ],
+    "subdivision": {
+      "algorithm": "Catmull-Clark",
+      "level": 2,
+      "levelSource": "LAYR refinement 2",
+      "loadCage": false,
+      "renderSubdivision": false,
+      "renderSubdivision": false,
+      "renderTimeSubdivision": false
+    },
+    "subdivisionLevel": 2,
+    "uvMap": "Texture",
+    "vmadOverrides": 7
+  },
+  "mapping": [
+    {
+      "evidence": [
+        "Texture layers/textureLayer/txtrLocator taxonomy"
+      ],
+      "slice": "P5",
+      "source": "advancedMaterial",
+      "status": "inert",
+      "target": "ShaderTreeLayer"
+    },
+    {
+      "evidence": [
+        "Commands/Set camera/light group"
+      ],
+      "slice": "defer",
+      "source": "areaLight",
+      "status": "unsupported",
+      "target": null
+    },
+    {
+      "evidence": [
+        "Commands/Set camera/light group"
+      ],
+      "slice": "landed",
+      "source": "camera",
+      "status": "native",
+      "target": "Camera"
+    },
+    {
+      "evidence": [
+        "Texture layers/textureLayer/txtrLocator taxonomy"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneDisplacement",
+      "status": "native",
+      "target": "Displacement"
+    },
+    {
+      "evidence": [
+        "Texture layers/imageMap"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneFloat",
+      "status": "native",
+      "target": "FloatValue"
+    },
+    {
+      "evidence": [
+        "Surface/SurfaceOverrides shaderMods"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneMatStandardSurface",
+      "status": "native",
+      "target": "Material"
+    },
+    {
+      "evidence": [
+        "Texture layers/imageMap"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneRgbSpectrum",
+      "status": "native",
+      "target": "TexConstant"
+    },
+    {
+      "evidence": [
+        "Commands/Set effect/opacity/blend"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneRoundEdges",
+      "status": "native",
+      "target": "RoundEdges"
+    },
+    {
+      "evidence": [
+        "Texture layers/imageMap"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneTexScratches",
+      "status": "native",
+      "target": "TexScratches"
+    },
+    {
+      "evidence": [
+        "Texture layers/projType"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneTransformValue",
+      "status": "native",
+      "target": "TransformValue"
+    },
+    {
+      "evidence": [
+        "Surface/SurfaceOverrides shaderMods"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneUniversalmat",
+      "status": "native",
+      "target": "Material"
+    },
+    {
+      "evidence": [
+        "Texture layers/projType"
+      ],
+      "slice": "landed",
+      "source": "cmOctaneUvwProj",
+      "status": "native",
+      "target": "UvwProj"
+    },
+    {
+      "evidence": [
+        "Commands/Group"
+      ],
+      "slice": "P5",
+      "source": "defaultShader",
+      "status": "inert",
+      "target": "ShaderTreeLayer"
+    },
+    {
+      "evidence": [
+        "Commands/Set camera/light group"
+      ],
+      "slice": "landed",
+      "source": "envMaterial",
+      "status": "folded",
+      "target": "SkyLight"
+    },
+    {
+      "evidence": [
+        "Commands/Set camera/light group"
+      ],
+      "slice": "landed",
+      "source": "environment",
+      "status": "native",
+      "target": "SkyLight"
+    },
+    {
+      "evidence": [
+        "Commands/Group"
+      ],
+      "slice": "P5",
+      "source": "group",
+      "status": "inert",
+      "target": "ShaderTreeGroup"
+    },
+    {
+      "evidence": [
+        "Commands/Set camera/light group"
+      ],
+      "slice": "P6",
+      "source": "lightMaterial",
+      "status": "inert",
+      "target": "ShaderTreeLayer"
+    },
+    {
+      "evidence": [
+        "Commands/Group",
+        "Commands/Set effect/opacity/blend"
+      ],
+      "slice": "P5",
+      "source": "mask",
+      "status": "inert",
+      "target": "ShaderTreeGroup"
+    },
+    {
+      "evidence": [
+        "Commands/Select instances/sources"
+      ],
+      "slice": "landed",
+      "source": "material.octaneRenderer",
+      "status": "folded",
+      "target": "Material"
+    },
+    {
+      "evidence": [
+        "Pipeline/Imported shaders/parenting group"
+      ],
+      "slice": "landed",
+      "source": "mesh",
+      "status": "native",
+      "target": "MeshRef"
+    },
+    {
+      "evidence": [
+        "Runtime metrics/Pass path-trace timing"
+      ],
+      "slice": "landed",
+      "source": "polyRender",
+      "status": "native",
+      "target": "KernelSettings"
+    },
+    {
+      "evidence": [
+        "Render outputs/create/filename/format/locator/saving"
+      ],
+      "slice": "P6",
+      "source": "renderOutput",
+      "status": "unsupported",
+      "target": "Output"
+    },
+    {
+      "evidence": [
+        "Pipeline/Imported shaders/parenting group"
+      ],
+      "slice": "landed",
+      "source": "rotation",
+      "status": "folded",
+      "target": "MeshRef"
+    },
+    {
+      "evidence": [
+        "Pipeline/Imported shaders/parenting group"
+      ],
+      "slice": "landed",
+      "source": "scale",
+      "status": "folded",
+      "target": "MeshRef"
+    },
+    {
+      "evidence": [
+        "Core system/Shader tree namespace",
+        "Core system/Tree-driven shading toggle"
+      ],
+      "slice": "P5",
+      "source": "scene",
+      "status": "inert",
+      "target": "ShaderTreeRoot"
+    },
+    {
+      "evidence": [
+        "Node graph/addInput/remInput"
+      ],
+      "slice": "P5",
+      "source": "schmNode",
+      "status": "inert",
+      "target": null
+    },
+    {
+      "evidence": [
+        "Commands/Group",
+        "Core system/Organize mode"
+      ],
+      "slice": "P5",
+      "source": "shaderFolder",
+      "status": "inert",
+      "target": "ShaderTreeGroup"
+    },
+    {
+      "evidence": [
+        "Pipeline/Imported shaders/parenting group"
+      ],
+      "slice": "landed",
+      "source": "translation",
+      "status": "folded",
+      "target": "MeshRef"
+    }
+  ],
+  "simplifications": [
+    {
+      "feature": "standardSurface.inputs",
+      "lxoOrdinal": 64,
+      "reason": "the native Material has no texture inputs for the non-albedo Standard Surface color channels; their linked RGB values are folded to the inline channels where one exists and edges into the remaining inert pins are preserved; source channels with no native consumer: coatingAnisotropy, coatingRotation, filmIor, filmwidth, opacity, scatteringAnisotropy, sheenBrdf, subsurface, subsurfaceAnisotropy, thinWall"
+    },
+    {
+      "feature": "standardSurface.dispersion",
+      "lxoOrdinal": 64,
+      "reason": "source dispersion mode 'Abbenumber' has no coefficient in the fixture; native dispersion stays off"
+    },
+    {
+      "feature": "displacement.sampling",
+      "lxoOrdinal": 65,
+      "reason": "source levelOfDetail/filterType/filtersize are resolved as sampling fields (LOD bound plus a post-sampling Gaussian approximation); the native bake samples the procedural texture directly and does not build an internal displacement map"
+    },
+    {
+      "feature": "scratches",
+      "lxoOrdinal": 63,
+      "reason": "TexScratches is tetopath's own layered-groove field; it maps the source layer count, curl, rotation, frequency, steps, seed, and scratch color, but it is not a pixel-exact transcription of the Spectral pattern"
+    },
+    {
+      "feature": "roundEdges.mode",
+      "lxoOrdinal": 62,
+      "reason": "source mode 'Accurate' is approximated by tetopath's shading-only edge rounding; positions and silhouettes are unchanged"
+    }
+  ],
+  "sourceTree": {
+    "byRole": {
+      "camera": 1,
+      "geometry": 2,
+      "group": 18,
+      "light": 2,
+      "mask": 1,
+      "material": 7,
+      "other": 14,
+      "renderOutput": 2,
+      "texture": 19
+    },
+    "byScope": {
+      "local": 2,
+      "scene": 64
+    },
+    "byStatus": {
+      "folded": 5,
+      "inert": 8,
+      "native": 13,
+      "unsupported": 2,
+      "unverified": 0
+    },
+    "file": "library/scene-mesh/imports/example1.lxo",
+    "format": "lxob",
+    "nodes": 66,
+    "roots": 57
+  },
+  "summary": {
+    "consumedItems": 6,
+    "itemsTotal": 66,
+    "mappingStatuses": {
+      "folded": 5,
+      "inert": 8,
+      "native": 13,
+      "unsupported": 2,
+      "unverified": 0
+    },
+    "nativeItems": 27,
+    "nativeLinks": 18,
+    "placeholderItems": 2,
+    "simplifications": 5,
+    "sourceTreeNodes": 66,
+    "translatedItems": 24,
+    "unsupportedItems": 2,
+    "warnings": 0
+  },
+  "translated": [
+    {
+      "channels": [
+        "albedo",
+        "bumpHeight",
+        "coat",
+        "coatDarkening",
+        "coatIor",
+        "coatRoughness",
+        "diffuseModel",
+        "dispersionMode",
+        "emissionColor",
+        "emissionWeight",
+        "fakeShadows",
+        "ior",
+        "model",
+        "roughness",
+        "sheen",
+        "sheenColor",
+        "sheenRoughness",
+        "specular",
+        "transmission",
+        "transmissionColor",
+        "transmissionDepth"
+      ],
+      "lxoOrdinal": 61,
+      "lxoType": "cmOctaneUniversalmat",
+      "name": "Spectral Universal Material",
+      "tetopathType": "Material"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 57,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (12)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "albedo",
+        "bumpHeight",
+        "coat",
+        "coatDarkening",
+        "coatIor",
+        "coatRoughness",
+        "diffuseModel",
+        "dispersion",
+        "dispersionMode",
+        "emissionColor",
+        "emissionWeight",
+        "fakeShadows",
+        "ior",
+        "model",
+        "roughness",
+        "sheen",
+        "sheenColor",
+        "sheenRoughness",
+        "specular",
+        "transmission",
+        "transmissionColor",
+        "transmissionDepth"
+      ],
+      "lxoOrdinal": 64,
+      "lxoType": "cmOctaneMatStandardSurface",
+      "name": "Spectral Standard Surface Material",
+      "note": "free-standing material graph; baseColor -> albedo, other color inputs folded to inline values",
+      "tetopathType": "Material"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 47,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 54,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (8)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 56,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (10)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 53,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (7)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 51,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (5)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 55,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (9)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 49,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (3)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 52,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (6)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 50,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (4)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 45,
+      "lxoType": "cmOctaneFloat",
+      "name": "Spectral Float Value (2)",
+      "tetopathType": "FloatValue"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 46,
+      "lxoType": "cmOctaneFloat",
+      "name": "Spectral Float Value",
+      "tetopathType": "FloatValue"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 48,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (2)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "value"
+      ],
+      "lxoOrdinal": 58,
+      "lxoType": "cmOctaneRgbSpectrum",
+      "name": "Spectral RGB Color (11)",
+      "tetopathType": "TexConstant"
+    },
+    {
+      "channels": [
+        "amount",
+        "clamp",
+        "direction",
+        "filter",
+        "filterRadius",
+        "lod",
+        "mapType",
+        "system",
+        "uvSet",
+        "zero"
+      ],
+      "lxoOrdinal": 65,
+      "lxoType": "cmOctaneDisplacement",
+      "name": "Spectral Texture Displacement",
+      "tetopathType": "Displacement"
+    },
+    {
+      "channels": [
+        "curvature",
+        "frequency",
+        "layers",
+        "patternRotation",
+        "seed",
+        "steps"
+      ],
+      "lxoOrdinal": 63,
+      "lxoType": "cmOctaneTexScratches",
+      "name": "Spectral Scratches",
+      "tetopathType": "TexScratches"
+    },
+    {
+      "channels": [
+        "order",
+        "rotation",
+        "scale",
+        "translation"
+      ],
+      "lxoOrdinal": 59,
+      "lxoType": "cmOctaneTransformValue",
+      "name": "Spectral Transform Value",
+      "tetopathType": "TransformValue"
+    },
+    {
+      "channels": [
+        "uvSet"
+      ],
+      "lxoOrdinal": 60,
+      "lxoType": "cmOctaneUvwProj",
+      "name": "Spectral Mesh UV Projection",
+      "tetopathType": "UvwProj"
+    },
+    {
+      "channels": [
+        "mode",
+        "radius",
+        "roundness",
+        "sourceMode"
+      ],
+      "lxoOrdinal": 62,
+      "lxoType": "cmOctaneRoundEdges",
+      "name": "Spectral Round Edges",
+      "tetopathType": "RoundEdges"
+    },
+    {
+      "channels": [
+        "fStop",
+        "filmWidth",
+        "focalLength",
+        "focusDistance",
+        "fov",
+        "position",
+        "target"
+      ],
+      "lxoOrdinal": 3,
+      "lxoType": "camera",
+      "name": "Camera",
+      "note": "target derived from the rotation item (order zxy)",
+      "tetopathType": "Camera"
+    },
+    {
+      "channels": [
+        "groundColor",
+        "intensity",
+        "skyColor"
+      ],
+      "lxoOrdinal": 4,
+      "lxoType": "environment",
+      "name": "Environment",
+      "note": "Spectral TextureEnvironment/New mapped to the native sky lobe",
+      "tetopathType": "SkyLight"
+    },
+    {
+      "channels": [
+        "meshFile",
+        "position",
+        "rotation",
+        "scale",
+        "smoothShading",
+        "subdivisionLevel"
+      ],
+      "lxoOrdinal": 2,
+      "lxoType": "mesh",
+      "name": "Cube",
+      "note": "document-level geometry -> sidecar imported1.obj",
+      "tetopathType": "MeshRef"
+    },
+    {
+      "channels": [
+        "giClamp",
+        "maxDepth",
+        "maxSubdivisionLevel",
+        "mode",
+        "resolution",
+        "spp"
+      ],
+      "lxoOrdinal": null,
+      "lxoType": "default",
+      "name": "kernelSettings",
+      "note": "transport defaults; maxSubdivisionLevel is the ceiling consumed by MeshRef.renderSubdivision",
+      "tetopathType": "KernelSettings"
+    }
+  ],
+  "unsupported": [
+    {
+      "lxoOrdinal": 1,
+      "lxoType": "mesh",
+      "mappingSlice": "landed",
+      "mappingStatus": "native",
+      "mappingTarget": "MeshRef",
+      "name": "Mesh",
+      "nativeItem": 26,
+      "reason": "second Spectral mesh wrapper for document layer \"Cube\"; geometry is emitted once on \"Cube\"",
+      "status": "placeholder"
+    },
+    {
+      "lxoOrdinal": 43,
+      "lxoType": "areaLight",
+      "mappingSlice": "defer",
+      "mappingStatus": "unsupported",
+      "name": "Area Light",
+      "nativeItem": 27,
+      "reason": "area lights are not implemented",
+      "status": "placeholder"
+    }
+  ],
+  "warnings": []
+}

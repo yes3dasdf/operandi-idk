@@ -1,0 +1,49 @@
+// Fixture for the O2 attribute service (docs/design/29 §3, O2; docs/design/
+// osomsl.md §8 "remaining renderer services").
+//
+// The pinned `oslc` leaves `getattribute`, `isconnected` and `isconstant` as
+// runtime ops at both `-O0` and `-O1`. This shader exercises the closed O2
+// set: the `s`/`t` userdata, `osl:version`, a type-mismatched lookup, an absent
+// renderer name, and the two attribute predicates. Everything it reads is
+// deterministic, so `osl_surface_smoke` can compute the Stage A slots from the
+// hit sample.
+surface attribute_probe(
+    float gain = 1.0,
+    output color albedo = 0,
+    output float roughness = 0,
+    output color f0 = 0)
+{
+    // Standard userdata: the hit's texture coordinates.
+    float sval = -1;
+    float tval = -1;
+    int ok_s = getattribute("s", sval);
+    int ok_t = getattribute("t", tval);
+
+    // The language version the compiler implements.
+    int version = 0;
+    int ok_version = getattribute("osl:version", version);
+
+    // A type mismatch is a lookup miss: the destination must stay untouched.
+    float wrong = 0.25;
+    int ok_wrong = getattribute("osl:version", wrong);
+
+    // An absent renderer attribute is a lookup miss, not a compile error.
+    int missing = 7;
+    int ok_missing = getattribute("tetopath:missing", missing);
+
+    // No shader-group connections exist, so no parameter is connected.
+    int connected = isconnected(gain);
+    // Only a `.oso` const symbol is known constant here; params are not.
+    int const_literal = isconstant(0.5);
+    int const_param = isconstant(gain);
+
+    albedo = color(sval, tval, 0.5 * float(ok_s + ok_t));
+
+    roughness = 0.25 + 0.1 * float(const_literal) +
+                0.01 * float(const_param) + 0.001 * float(connected) +
+                0.0001 * float(version - 11503) + 0.00001 * wrong +
+                0.000001 * missing;
+
+    f0 = 0.02 * color(float(ok_version), float(ok_wrong),
+                      float(ok_missing));
+}

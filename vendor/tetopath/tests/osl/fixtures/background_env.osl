@@ -1,0 +1,14 @@
+// Fixture for the envmap/background promotion path (docs/design/29 §5.2,
+// docs/design/29-osl-gpu-compiler.md O6).
+//
+// `environment()` takes a string input parameter, and `background()` is the
+// OSL background closure. The Stage B packet has no separate background type,
+// so the emitter maps the constructor to its emission lobe. MaterialX's
+// `envmap.osl` uses exactly this shape.
+shader background_env(
+    float Kb = 1,
+    string filename = "tests/osl/fixtures/texture_grid.ppm")
+{
+    color envColor = environment(filename, I);
+    Ci = Kb * envColor * background();
+}

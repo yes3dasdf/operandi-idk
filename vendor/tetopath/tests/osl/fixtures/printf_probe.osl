@@ -1,0 +1,11 @@
+// O2 printf debug-ring slice: scalar, aggregate-expanded and string arguments,
+// plus a literal percent. Nothing prints to stdout; the GPU records site ids
+// and the host formats the ring from the emitted site metadata.
+shader printf_probe(float gain = 1.0, output color albedo = color(0.0))
+{
+    color tint = color(1.0, 2.0, 3.0);
+    printf("gain=%f int=%d\n", gain, 7);
+    printf("tint=%f label=%s\n", tint, "ok");
+    printf("plain %% done\n");
+    albedo = color(gain, 0.0, 0.0);
+}

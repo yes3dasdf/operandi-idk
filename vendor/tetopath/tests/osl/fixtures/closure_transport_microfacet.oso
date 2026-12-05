@@ -1,0 +1,14 @@
+OpenShadingLanguage 1.00
+shader closure_transport_microfacet
+oparam	closure color	Ci	0
+global	normal	N
+const	string	$cm	"microfacet"
+const	string	$cggx	"ggx"
+const	float	$alpha	0.25
+const	float	$eta	1.5
+const	int	$refr	0
+temp	closure color	$m
+code ___main___
+	closure	$m	$cm	$cggx	N	$alpha	$eta	$refr
+	assign	Ci	$m
+	end

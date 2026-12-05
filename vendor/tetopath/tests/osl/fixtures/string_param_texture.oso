@@ -1,0 +1,9 @@
+OpenShadingLanguage 1.00
+surface string_param_texture
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{0,0}
+param	string	filename	"tests/osl/fixtures/texture_grid.ppm"		%read{0,0} %write{2147483647,-1}
+global	float	u	%read{0,0} %write{2147483647,-1} %derivs
+global	float	v	%read{0,0} %write{2147483647,-1} %derivs
+code ___main___
+	texture		albedo filename u v 	 %line{12} %argrw{"wrrr"} %argderivs{2,3}
+	end

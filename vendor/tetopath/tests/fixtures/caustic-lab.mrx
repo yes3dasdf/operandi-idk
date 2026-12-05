@@ -1,0 +1,277 @@
+{
+  "format": "tetopath-scene",
+  "version": 1,
+  "items": [
+    {
+      "id": 1,
+      "name": "camera",
+      "type": "Camera",
+      "channels": {
+        "position": {
+          "type": "color",
+          "v": [
+            0,
+            1.8,
+            4.6
+          ]
+        },
+        "target": {
+          "type": "color",
+          "v": [
+            0,
+            0.35,
+            0
+          ]
+        },
+        "fov": {
+          "type": "float",
+          "v": 40
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "key",
+      "type": "AreaLight",
+      "channels": {
+        "enabled": {
+          "type": "bool",
+          "v": true
+        },
+        "solo": {
+          "type": "bool",
+          "v": false
+        },
+        "locked": {
+          "type": "bool",
+          "v": false
+        },
+        "visible": {
+          "type": "bool",
+          "v": true
+        },
+        "shadows": {
+          "type": "bool",
+          "v": true
+        },
+        "shadowSamples": {
+          "type": "int",
+          "v": 4
+        },
+        "shadowSoftness": {
+          "type": "percent",
+          "v": 0
+        },
+        "shadowBias": {
+          "type": "float",
+          "v": 0
+        },
+        "diffuse": {
+          "type": "percent",
+          "v": 1
+        },
+        "specular": {
+          "type": "percent",
+          "v": 1
+        },
+        "color": {
+          "type": "color",
+          "v": [
+            1,
+            0.97,
+            0.9
+          ]
+        },
+        "temperature": {
+          "type": "float",
+          "v": 0
+        },
+        "intensity": {
+          "type": "float",
+          "v": 6
+        },
+        "exposure": {
+          "type": "float",
+          "v": 0
+        },
+        "role": {
+          "type": "string",
+          "v": "Other"
+        },
+        "group": {
+          "type": "string",
+          "v": ""
+        },
+        "include": {
+          "type": "string",
+          "v": ""
+        },
+        "exclude": {
+          "type": "string",
+          "v": ""
+        },
+        "bounceCard": {
+          "type": "bool",
+          "v": false
+        },
+        "twoSided": {
+          "type": "bool",
+          "v": false
+        },
+        "radius": {
+          "type": "float",
+          "v": 0.05
+        },
+        "coneAngle": {
+          "type": "float",
+          "v": 45
+        },
+        "penumbra": {
+          "type": "percent",
+          "v": 0.2
+        },
+        "range": {
+          "type": "float",
+          "v": 0
+        },
+        "position": {
+          "type": "color",
+          "v": [
+            -0.6,
+            3.2,
+            -1
+          ]
+        },
+        "direction": {
+          "type": "color",
+          "v": [
+            0.15,
+            -1,
+            0.2
+          ]
+        },
+        "sizeX": {
+          "type": "float",
+          "v": 1.6
+        },
+        "sizeY": {
+          "type": "float",
+          "v": 1.6
+        },
+        "softboxWidth": {
+          "type": "float",
+          "v": 1.6
+        },
+        "softboxHeight": {
+          "type": "float",
+          "v": 1.6
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "orb",
+      "type": "Sphere",
+      "channels": {
+        "center": {
+          "type": "color",
+          "v": [
+            0,
+            1,
+            0
+          ]
+        },
+        "radius": {
+          "type": "float",
+          "v": 1
+        },
+        "material": {
+          "type": "string",
+          "v": "glass"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "glass",
+      "type": "Material",
+      "channels": {
+        "model": {
+          "type": "string",
+          "v": "Specular"
+        },
+        "albedo": {
+          "type": "color",
+          "v": [
+            0.02,
+            0.02,
+            0.02
+          ]
+        },
+        "roughness": {
+          "type": "float",
+          "v": 0.02
+        },
+        "ior": {
+          "type": "float",
+          "v": 1.5
+        },
+        "transmission": {
+          "type": "float",
+          "v": 1
+        },
+        "transmissionColor": {
+          "type": "color",
+          "v": [
+            0.97,
+            0.99,
+            1
+          ]
+        },
+        "transmissionDepth": {
+          "type": "float",
+          "v": 2
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "floorMat",
+      "type": "Material",
+      "channels": {
+        "model": {
+          "type": "string",
+          "v": "Diffuse"
+        },
+        "albedo": {
+          "type": "color",
+          "v": [
+            0.55,
+            0.55,
+            0.58
+          ]
+        },
+        "roughness": {
+          "type": "float",
+          "v": 0
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "floor",
+      "type": "Plane",
+      "channels": {
+        "y": {
+          "type": "float",
+          "v": 0
+        },
+        "material": {
+          "type": "string",
+          "v": "floorMat"
+        }
+      }
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,19 @@
+// Fixture for dotted struct parameter transport (docs/design/29 §2,
+// docs/design/29-osl-gpu-compiler.md O6).
+//
+// `oslc` emits `param struct color4 Cin` as a container and puts the real
+// parameter storage in the dotted fields `Cin.rgb` and `Cin.a`. The emitter
+// must skip the container, bind the fields under their dotted names, and
+// refuse a program that uses the aggregate as a whole value.
+struct color4 {
+    color rgb;
+    float a;
+};
+
+surface struct_param(
+    color4 Cin = {color(0.5, 0.25, 0.125), 0.75},
+    float Gain = 1.0,
+    output color albedo = 0)
+{
+    albedo = Cin.rgb * Cin.a * Gain;
+}

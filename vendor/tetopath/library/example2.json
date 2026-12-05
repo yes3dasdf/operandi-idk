@@ -1,0 +1,2870 @@
+{
+  "format": "tetopath-material-library",
+  "version": 1,
+  "source": {
+    "file": "example2.orbx",
+    "importer": "tetopath-import-shader-library",
+    "assetMode": "constant"
+  },
+  "entries": [
+    {
+      "id": "example2/Aluminum",
+      "name": "Aluminum",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "165",
+        "graphName": "Aluminum",
+        "rootNode": "166",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Aluminum",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.8937059999999999
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "roughness": 0.8937059999999999,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "166",
+            "sourceType": "UniversalMaterial",
+            "name": "Aluminum",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "168",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "169",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.8937, 0.8937, 0.8937]"
+          },
+          {
+            "sourceNode": "166",
+            "sourceType": "UniversalMaterial",
+            "name": "Aluminum",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "176",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Blobby_Goo",
+      "name": "Blobby_Goo",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "246",
+        "graphName": "Blobby_Goo",
+        "rootNode": "256",
+        "rootType": "SpecularMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Blobby_Goo",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.1
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.4
+            },
+            "transmission": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmissionColor": {
+              "type": "color",
+              "v": [
+                0.726415,
+                0.320755,
+                0.3
+              ]
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.1,
+        "specular": 1.0,
+        "transmission": 1.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "256",
+            "sourceType": "SpecularMaterial",
+            "name": "Blobby_Goo",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission",
+              "transmissionColor"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "247",
+            "sourceType": "ScatteringMedium",
+            "name": "Scattering",
+            "feature": "subsurface",
+            "reason": "scattering medium is approximated by tinting the transmission color with the scattering color; absorption, scale, and phase have no native consumer"
+          },
+          {
+            "sourceNode": "256",
+            "sourceType": "SpecularMaterial",
+            "name": "Blobby_Goo",
+            "feature": "material.model",
+            "reason": "Specular material mapped to native Specular with transmission = 1"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/Car_Paint_Clear_Coat",
+      "name": "Car_Paint_Clear_Coat",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "936",
+        "graphName": "Car_Paint_Clear_Coat",
+        "rootNode": "951",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Car_Paint_Clear_Coat",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.01
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            },
+            "bumpHeight": {
+              "type": "float",
+              "v": 0.01
+            }
+          }
+        },
+        {
+          "id": 2,
+          "name": "Turbulence texture",
+          "type": "TexNoise",
+          "channels": {
+            "noiseType": {
+              "type": "string",
+              "v": "Value"
+            },
+            "colorA": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "colorB": {
+              "type": "color",
+              "v": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "octaves": {
+              "type": "int",
+              "v": 3
+            },
+            "gain": {
+              "type": "float",
+              "v": 0.5
+            },
+            "seed": {
+              "type": "int",
+              "v": 0
+            },
+            "projection": {
+              "type": "string",
+              "v": "UV"
+            },
+            "scale": {
+              "type": "color",
+              "v": [
+                0.002,
+                0.002,
+                0.002
+              ]
+            },
+            "offset": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "rotation": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        }
+      ],
+      "links": [
+        {
+          "from": {
+            "node": 2,
+            "channel": "output"
+          },
+          "to": {
+            "item": 1,
+            "channel": "bump"
+          }
+        }
+      ],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.01,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "938",
+            "sourceType": "TurbulenceTexture",
+            "name": "Turbulence texture",
+            "nativeType": "TexNoise",
+            "channels": [
+              "colorA",
+              "colorB",
+              "gain",
+              "noiseType",
+              "octaves",
+              "offset",
+              "projection",
+              "rotation",
+              "scale",
+              "seed"
+            ]
+          },
+          {
+            "sourceNode": "951",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Clear_Coat",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "bumpHeight",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "945",
+            "sourceType": "XYZToUVW",
+            "name": "XYZ to UVW",
+            "feature": "projection",
+            "reason": "XYZ-to-UVW projection is folded to UV because detail maps are tangent-space"
+          },
+          {
+            "sourceNode": "940",
+            "sourceType": "TransformValue",
+            "name": "Transform value",
+            "feature": "transform.rotationOrder",
+            "reason": "rotation order 2.0 is applied as XYZ"
+          },
+          {
+            "sourceNode": "938",
+            "sourceType": "TurbulenceTexture",
+            "name": "Turbulence texture",
+            "feature": "turbulence",
+            "reason": "Spectral turbulence is approximated by native value-noise fBm with the same octave/gain/transform settings"
+          },
+          {
+            "sourceNode": "937",
+            "sourceType": "MultiplyTexture",
+            "name": "Multiply texture",
+            "feature": "multiply",
+            "reason": "second multiply input is folded away"
+          },
+          {
+            "sourceNode": "951",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Clear_Coat",
+            "feature": "bump",
+            "reason": "bump strength defaults to 0.01 (the source has no height-strength channel)"
+          },
+          {
+            "sourceNode": "951",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Clear_Coat",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/Car_Paint_Flakes",
+      "name": "Car_Paint_Flakes",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "1058",
+        "graphName": "Car_Paint_Flakes",
+        "rootNode": "1067",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Car_Paint_Flakes",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0331048,
+                0.184475,
+                1.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.2
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 5.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.0331048,
+          0.184475,
+          1.0
+        ],
+        "roughness": 0.2,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "1067",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Flakes",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "1060",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "1067",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Flakes",
+            "feature": "normal",
+            "reason": "constant normal input is not a normal map; ignored"
+          },
+          {
+            "sourceNode": "1067",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Flakes",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "1060",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "path": "assets/Grumble_Map.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Car_Paint_Ground",
+      "name": "Car_Paint_Ground",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "962",
+        "graphName": "Car_Paint_Ground",
+        "rootNode": "963",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Car_Paint_Ground",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0331048,
+                0.184475,
+                1.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.4
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 3.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.0331048,
+          0.184475,
+          1.0
+        ],
+        "roughness": 0.4,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "963",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Ground",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "963",
+            "sourceType": "UniversalMaterial",
+            "name": "Car_Paint_Ground",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/Carbon_Fibers",
+      "name": "Carbon_Fibers",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "416",
+        "graphName": "Carbon_Fibers",
+        "rootNode": "437",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Carbon_Fibers",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.075
+            },
+            "specular": {
+              "type": "float",
+              "v": 0.7612609999999999
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "roughness": 0.075,
+        "specular": 0.7612609999999999,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "437",
+            "sourceType": "UniversalMaterial",
+            "name": "Carbon_Fibers",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "438",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.5000, 0.5000, 0.5000]"
+          },
+          {
+            "sourceNode": "439",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.7613, 0.7613, 0.7613]"
+          },
+          {
+            "sourceNode": "425",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "417",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "460",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "468",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "476",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "437",
+            "sourceType": "UniversalMaterial",
+            "name": "Carbon_Fibers",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "437",
+            "sourceType": "UniversalMaterial",
+            "name": "Carbon_Fibers",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "417",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Carbon_Twill_Bump_2.tif"
+          },
+          {
+            "sourceNode": "429",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Carbon_Twill.tif"
+          },
+          {
+            "sourceNode": "460",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Carbon_Twill_Orientation.tif"
+          },
+          {
+            "sourceNode": "468",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Anisotropie_Lin_Tiled.tif"
+          },
+          {
+            "sourceNode": "476",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Anisotropie_Lin_Tiled.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Coating",
+      "name": "Coating",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "204",
+        "graphName": "Coating",
+        "rootNode": "236",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Coating",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.00740735
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.00740735,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "236",
+            "sourceType": "UniversalMaterial",
+            "name": "Coating",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "209",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0148, 0.0148, 0.0148]"
+          },
+          {
+            "sourceNode": "210",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "206",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "236",
+            "sourceType": "UniversalMaterial",
+            "name": "Coating",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "236",
+            "sourceType": "UniversalMaterial",
+            "name": "Coating",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "206",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Carbon_Twill_Bump_2.tif"
+          },
+          {
+            "sourceNode": "218",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Copper",
+      "name": "Copper",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "1105",
+        "graphName": "Copper",
+        "rootNode": "1106",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Copper",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.64306526148225,
+                0.55858207043025,
+                0.5107539445065
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.14364
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.64306526148225,
+          0.55858207043025,
+          0.5107539445065
+        ],
+        "roughness": 0.14364,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "1106",
+            "sourceType": "UniversalMaterial",
+            "name": "Copper",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "1137",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.8019, 0.6966, 0.6369]"
+          },
+          {
+            "sourceNode": "1129",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.8019, 0.8019, 0.8019]"
+          },
+          {
+            "sourceNode": "1109",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1436, 0.1436, 0.1436]"
+          },
+          {
+            "sourceNode": "1111",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0050, 0.0050, 0.0050]"
+          },
+          {
+            "sourceNode": "1106",
+            "sourceType": "UniversalMaterial",
+            "name": "Copper",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "1106",
+            "sourceType": "UniversalMaterial",
+            "name": "Copper",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "1118",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Meassured_Gold (Microscratched)",
+      "name": "Meassured_Gold (Microscratched)",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "547",
+        "graphName": "Meassured_Gold (Microscratched)",
+        "rootNode": "548",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Meassured_Gold (Microscratched)",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.977275,
+                0.87119,
+                0.698795
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.02
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.977275,
+          0.87119,
+          0.698795
+        ],
+        "roughness": 0.02,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "548",
+            "sourceType": "UniversalMaterial",
+            "name": "Meassured_Gold (Microscratched)",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "566",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.9773, 1.0000, 1.0000]"
+          },
+          {
+            "sourceNode": "579",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [1.0000, 0.8712, 1.0000]"
+          },
+          {
+            "sourceNode": "560",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [1.0000, 1.0000, 0.6988]"
+          },
+          {
+            "sourceNode": "583",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "548",
+            "sourceType": "UniversalMaterial",
+            "name": "Meassured_Gold (Microscratched)",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "548",
+            "sourceType": "UniversalMaterial",
+            "name": "Meassured_Gold (Microscratched)",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "583",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Scratches_06.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Metal",
+      "name": "Metal",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "906",
+        "graphName": "Metal",
+        "rootNode": "916",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Metal",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.290428
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "roughness": 0.290428,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "916",
+            "sourceType": "UniversalMaterial",
+            "name": "Metal",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "918",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "907",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.2904, 0.2904, 0.2904]"
+          },
+          {
+            "sourceNode": "916",
+            "sourceType": "UniversalMaterial",
+            "name": "Metal",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "909",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Paint",
+      "name": "Paint",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "1078",
+        "graphName": "Paint",
+        "rootNode": "1095",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Paint",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.02,
+                0.02,
+                0.02
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.290428
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "roughness": 0.290428,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "1095",
+            "sourceType": "UniversalMaterial",
+            "name": "Paint",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "1079",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.2904, 0.2904, 0.2904]"
+          },
+          {
+            "sourceNode": "1095",
+            "sourceType": "UniversalMaterial",
+            "name": "Paint",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "1081",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Plastic_Black_Rough",
+      "name": "Plastic_Black_Rough",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "492",
+        "graphName": "Plastic_Black_Rough",
+        "rootNode": "493",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Plastic_Black_Rough",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.01,
+                0.01,
+                0.01
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.1734545
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "roughness": 0.1734545,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "493",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Rough",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "496",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1735, 0.1735, 0.1735]"
+          },
+          {
+            "sourceNode": "498",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0020, 0.0020, 0.0020]"
+          },
+          {
+            "sourceNode": "493",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Rough",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "493",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Rough",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "506",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_05_Tiled_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Plastic_Black_Slick",
+      "name": "Plastic_Black_Slick",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "364",
+        "graphName": "Plastic_Black_Slick",
+        "rootNode": "365",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Plastic_Black_Slick",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.01,
+                0.01,
+                0.01
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.021563799999999994
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "roughness": 0.021563799999999994,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "365",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Slick",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "368",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0216, 0.0216, 0.0216]"
+          },
+          {
+            "sourceNode": "370",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0010, 0.0010, 0.0010]"
+          },
+          {
+            "sourceNode": "365",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Slick",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "365",
+            "sourceType": "UniversalMaterial",
+            "name": "Plastic_Black_Slick",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "401",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "path": "assets/Scratches_06.tif"
+          },
+          {
+            "sourceNode": "377",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_05_Tiled_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Red_Fabric",
+      "name": "Red_Fabric",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "677",
+        "graphName": "Red_Fabric",
+        "rootNode": "877",
+        "rootType": "DiffuseMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Red_Fabric",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Diffuse"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.3583375,
+                0.1077002,
+                0.1077002
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.4
+            },
+            "specular": {
+              "type": "float",
+              "v": 0.05
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Diffuse",
+        "albedo": [
+          0.3583375,
+          0.1077002,
+          0.1077002
+        ],
+        "roughness": 0.4,
+        "specular": 0.05,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "877",
+            "sourceType": "DiffuseMaterial",
+            "name": "Red_Fabric",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "717",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "729",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1167, 0.0154, 0.0154]"
+          },
+          {
+            "sourceNode": "869",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1070, 0.1070, 0.1070]"
+          },
+          {
+            "sourceNode": "877",
+            "sourceType": "DiffuseMaterial",
+            "name": "Red_Fabric",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          }
+        ],
+        "unsupported": [
+          {
+            "sourceNode": "877",
+            "sourceType": "DiffuseMaterial",
+            "name": "Red_Fabric",
+            "feature": "transmission",
+            "reason": "Diffuse material transmission has no native equivalent; the material stays opaque"
+          }
+        ],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/SSS_Blue",
+      "name": "SSS_Blue",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "633",
+        "graphName": "SSS_Blue",
+        "rootNode": "641",
+        "rootType": "SpecularMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "SSS_Blue",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.1
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmissionColor": {
+              "type": "color",
+              "v": [
+                0.75,
+                0.833333,
+                1.0
+              ]
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.1,
+        "specular": 1.0,
+        "transmission": 1.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "641",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Blue",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission",
+              "transmissionColor"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "634",
+            "sourceType": "ScatteringMedium",
+            "name": "Scattering",
+            "feature": "subsurface",
+            "reason": "scattering medium is approximated by tinting the transmission color with the scattering color; absorption, scale, and phase have no native consumer"
+          },
+          {
+            "sourceNode": "641",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Blue",
+            "feature": "material.model",
+            "reason": "Specular material mapped to native Specular with transmission = 1"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/SSS_Chocklate",
+      "name": "SSS_Chocklate",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "276",
+        "graphName": "SSS_Chocklate",
+        "rootNode": "295",
+        "rootType": "SpecularMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "SSS_Chocklate",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.06097099999999999
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.3
+            },
+            "transmission": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmissionColor": {
+              "type": "color",
+              "v": [
+                0.075,
+                0.045,
+                0.04
+              ]
+            },
+            "bumpHeight": {
+              "type": "float",
+              "v": 0.01
+            }
+          }
+        },
+        {
+          "id": 2,
+          "name": "Noise texture",
+          "type": "TexNoise",
+          "channels": {
+            "noiseType": {
+              "type": "string",
+              "v": "Value"
+            },
+            "colorA": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "colorB": {
+              "type": "color",
+              "v": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "octaves": {
+              "type": "int",
+              "v": 8
+            },
+            "gain": {
+              "type": "float",
+              "v": 0.8
+            },
+            "seed": {
+              "type": "int",
+              "v": 0
+            },
+            "projection": {
+              "type": "string",
+              "v": "UV"
+            },
+            "scale": {
+              "type": "color",
+              "v": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "offset": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "rotation": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        }
+      ],
+      "links": [
+        {
+          "from": {
+            "node": 2,
+            "channel": "output"
+          },
+          "to": {
+            "item": 1,
+            "channel": "bump"
+          }
+        }
+      ],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.06097099999999999,
+        "specular": 1.0,
+        "transmission": 1.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "312",
+            "sourceType": "NoiseTexture",
+            "name": "Noise texture",
+            "nativeType": "TexNoise",
+            "channels": [
+              "colorA",
+              "colorB",
+              "gain",
+              "noiseType",
+              "octaves",
+              "offset",
+              "projection",
+              "rotation",
+              "scale",
+              "seed"
+            ]
+          },
+          {
+            "sourceNode": "295",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Chocklate",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "bumpHeight",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission",
+              "transmissionColor"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "293",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1219, 0.1219, 0.1219]"
+          },
+          {
+            "sourceNode": "294",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "316",
+            "sourceType": "TransformValue",
+            "name": null,
+            "feature": "transform.rotationOrder",
+            "reason": "rotation order 2.0 is applied as XYZ"
+          },
+          {
+            "sourceNode": "312",
+            "sourceType": "NoiseTexture",
+            "name": "Noise texture",
+            "feature": "noise.contrast",
+            "reason": "contrast is folded into the native noise ramp"
+          },
+          {
+            "sourceNode": "300",
+            "sourceType": "MultiplyTexture",
+            "name": "Multiply texture",
+            "feature": "multiply",
+            "reason": "second multiply input is folded away"
+          },
+          {
+            "sourceNode": "295",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Chocklate",
+            "feature": "bump",
+            "reason": "bump strength defaults to 0.01 (the source has no height-strength channel)"
+          },
+          {
+            "sourceNode": "277",
+            "sourceType": "ScatteringMedium",
+            "name": "Scattering",
+            "feature": "subsurface",
+            "reason": "scattering medium is approximated by tinting the transmission color with the scattering color; absorption, scale, and phase have no native consumer"
+          },
+          {
+            "sourceNode": "295",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Chocklate",
+            "feature": "material.model",
+            "reason": "Specular material mapped to native Specular with transmission = 1"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "284",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_05_Tiled_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/SSS_Milk",
+      "name": "SSS_Milk",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "655",
+        "graphName": "SSS_Milk",
+        "rootNode": "663",
+        "rootType": "SpecularMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "SSS_Milk",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.01
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.33
+            },
+            "transmission": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmissionColor": {
+              "type": "color",
+              "v": [
+                0.8,
+                0.85,
+                1.0
+              ]
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.01,
+        "specular": 1.0,
+        "transmission": 1.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "663",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Milk",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission",
+              "transmissionColor"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "658",
+            "sourceType": "ScatteringMedium",
+            "name": "Scattering",
+            "feature": "subsurface",
+            "reason": "scattering medium is approximated by tinting the transmission color with the scattering color; absorption, scale, and phase have no native consumer"
+          },
+          {
+            "sourceNode": "663",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Milk",
+            "feature": "material.model",
+            "reason": "Specular material mapped to native Specular with transmission = 1"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/SSS_Red",
+      "name": "SSS_Red",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "884",
+        "graphName": "SSS_Red",
+        "rootNode": "892",
+        "rootType": "SpecularMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "SSS_Red",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.1
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.5
+            },
+            "transmission": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmissionColor": {
+              "type": "color",
+              "v": [
+                1.0,
+                0.2,
+                0.2
+              ]
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "roughness": 0.1,
+        "specular": 1.0,
+        "transmission": 1.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "892",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Red",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission",
+              "transmissionColor"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "886",
+            "sourceType": "ScatteringMedium",
+            "name": "Scattering",
+            "feature": "subsurface",
+            "reason": "scattering medium is approximated by tinting the transmission color with the scattering color; absorption, scale, and phase have no native consumer"
+          },
+          {
+            "sourceNode": "892",
+            "sourceType": "SpecularMaterial",
+            "name": "SSS_Red",
+            "feature": "material.model",
+            "reason": "Specular material mapped to native Specular with transmission = 1"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": []
+      }
+    },
+    {
+      "id": "example2/Steel",
+      "name": "Steel",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "594",
+        "graphName": "Steel",
+        "rootNode": "595",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Steel",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Metal"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.40095675,
+                0.40095675,
+                0.40095675
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.10305349999999999
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.0
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Metal",
+        "albedo": [
+          0.40095675,
+          0.40095675,
+          0.40095675
+        ],
+        "roughness": 0.10305349999999999,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "595",
+            "sourceType": "UniversalMaterial",
+            "name": "Steel",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "620",
+            "sourceType": "FalloffMap",
+            "name": "Falloff map",
+            "feature": "falloff",
+            "reason": "Fresnel falloff has no native node; using 0.5"
+          },
+          {
+            "sourceNode": "621",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.8019, 0.8019, 0.8019]"
+          },
+          {
+            "sourceNode": "598",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1031, 0.1031, 0.1031]"
+          },
+          {
+            "sourceNode": "595",
+            "sourceType": "UniversalMaterial",
+            "name": "Steel",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Metal because diffuse is black and specular is textured or non-white"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "605",
+            "sourceType": "GreyImage",
+            "name": "Greyscale image",
+            "path": "assets/Metal_Surface_Tiled_01_B.tif"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Wood_Black_Painted",
+      "name": "Wood_Black_Painted",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "1016",
+        "graphName": "Wood_Black_Painted",
+        "rootNode": "1049",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Wood_Black_Painted",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.018520369999999998,
+                0.018520369999999998,
+                0.018520369999999998
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.1758259
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.4
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.018520369999999998,
+          0.018520369999999998,
+          0.018520369999999998
+        ],
+        "roughness": 0.1758259,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "1049",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Black_Painted",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "1041",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0185, 0.0185, 0.0185]"
+          },
+          {
+            "sourceNode": "1033",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.1758, 0.1758, 0.1758]"
+          },
+          {
+            "sourceNode": "1025",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0254, 0.0254, 0.0254]"
+          },
+          {
+            "sourceNode": "1049",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Black_Painted",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "1049",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Black_Painted",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "1017",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "path": "assets/Wood_01.jpg"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Wood_Floor",
+      "name": "Wood_Floor",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "330",
+        "graphName": "Wood_Floor",
+        "rootNode": "347",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Wood_Floor",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.338533
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.4
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "roughness": 0.338533,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "347",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Floor",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "331",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "feature": "image",
+            "reason": "embedded image is folded to a constant (use --assets reference to keep the path)"
+          },
+          {
+            "sourceNode": "339",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.3385, 0.3385, 0.3385]"
+          },
+          {
+            "sourceNode": "350",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0366, 0.0366, 0.0366]"
+          },
+          {
+            "sourceNode": "347",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Floor",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "347",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_Floor",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "331",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "path": "assets/Wood_01.jpg"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example2/Wood_White_Painted",
+      "name": "Wood_White_Painted",
+      "root": 1,
+      "source": {
+        "file": "example2.orbx",
+        "graph": "974",
+        "graphName": "Wood_White_Painted",
+        "rootNode": "1007",
+        "rootType": "UniversalMaterial"
+      },
+      "items": [
+        {
+          "id": 1,
+          "name": "Wood_White_Painted",
+          "type": "Material",
+          "channels": {
+            "model": {
+              "type": "string",
+              "v": "Specular"
+            },
+            "albedo": {
+              "type": "color",
+              "v": [
+                0.42053450000000003,
+                0.42053450000000003,
+                0.42053450000000003
+              ]
+            },
+            "roughness": {
+              "type": "float",
+              "v": 0.3683475
+            },
+            "specular": {
+              "type": "float",
+              "v": 1.0
+            },
+            "ior": {
+              "type": "float",
+              "v": 1.4
+            },
+            "transmission": {
+              "type": "float",
+              "v": 0.0
+            }
+          }
+        }
+      ],
+      "links": [],
+      "preview": {
+        "model": "Specular",
+        "albedo": [
+          0.42053450000000003,
+          0.42053450000000003,
+          0.42053450000000003
+        ],
+        "roughness": 0.3683475,
+        "specular": 1.0,
+        "transmission": 0.0
+      },
+      "report": {
+        "translated": [
+          {
+            "sourceNode": "1007",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_White_Painted",
+            "nativeType": "Material",
+            "channels": [
+              "albedo",
+              "ior",
+              "model",
+              "roughness",
+              "specular",
+              "transmission"
+            ]
+          }
+        ],
+        "approximations": [
+          {
+            "sourceNode": "992",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.4205, 0.4205, 0.4205]"
+          },
+          {
+            "sourceNode": "984",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.3683, 0.3683, 0.3683]"
+          },
+          {
+            "sourceNode": "975",
+            "sourceType": "GradientTexture",
+            "name": "Gradient",
+            "feature": "gradient.ramp",
+            "reason": "gradient is folded to its midpoint color [0.0366, 0.0366, 0.0366]"
+          },
+          {
+            "sourceNode": "1007",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_White_Painted",
+            "feature": "bump",
+            "reason": "constant bump input is not a height field; ignored"
+          },
+          {
+            "sourceNode": "1007",
+            "sourceType": "UniversalMaterial",
+            "name": "Wood_White_Painted",
+            "feature": "material.model",
+            "reason": "Universal material mapped to Specular (diffuse albedo + specular weight)"
+          }
+        ],
+        "unsupported": [],
+        "unresolvedAssets": [
+          {
+            "sourceNode": "977",
+            "sourceType": "RGBImage",
+            "name": "RGB image",
+            "path": "assets/Wood_01.jpg"
+          }
+        ]
+      }
+    }
+  ]
+}

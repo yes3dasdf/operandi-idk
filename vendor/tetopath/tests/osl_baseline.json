@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "case": {
+    "fixture": "tests/fixtures/mandelbulb.mrx",
+    "res": "640x360",
+    "spp": 16,
+    "depth": 2
+  },
+  "cpu": {
+    "hash": "0x08dea71d765726b0",
+    "note": "Portable software-oracle image. A change here is a deliberate M0/M1 image reset; record the reason in PROJECT.md."
+  },
+  "metal": {
+    "hash": "0x440b8091107e083c",
+    "device": "Apple M4",
+    "ms_median": 41.369,
+    "note": "Machine-local M0 target for the M1 bit-exact comparison. Hardware hashes are not portable; compare only on the same device and toolchain."
+  }
+}

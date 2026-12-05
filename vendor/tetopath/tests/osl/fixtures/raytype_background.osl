@@ -1,0 +1,19 @@
+// Fixture for the O4 ray-type promotion path (docs/design/29 §5.5,
+// docs/design/29-osl-gpu-compiler.md O4, docs/design/osomsl.md §8).
+//
+// MaterialX's `raytype_background.osl` uses `raytype("camera")` to emit the
+// authored colour on camera rays and an environment lookup on every secondary
+// ray. The pinned `oslc` emits the same `raytype <dst> <name>` op that the
+// emitter lowers to the hit payload's ray-type mask. The default filename is
+// the committed texture fixture so the plan can resolve it without a parameter.
+surface raytype_background(
+    color Cin = 1,
+    string envmap_filename = "tests/osl/fixtures/texture_grid.ppm")
+{
+    color bgColor = Cin;
+    if (!raytype("camera"))
+    {
+        bgColor = environment(envmap_filename, I);
+    }
+    Ci = bgColor * emission();
+}

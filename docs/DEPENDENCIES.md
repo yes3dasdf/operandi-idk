@@ -1455,19 +1455,24 @@ maintainer's own clean-room path tracer, as a separate GPL project through
 a small C ABI (`crates/operandi-tetopath/native/ot.h`). It is used only
 with the `tetopath` feature; without it the crate builds with no tetopath.
 
-- tetopath: GPL-3.0-only, built from the maintainer's checkout at
-  `/Volumes/build/devel/projects/tetopath` (its own Git repository with the
-  GitLab remote; `OPERANDI_TETOPATH_SRC` overrides). Operandi's
-  `development/tetopath/src` is a symlink to it, so the docs' relative
-  source links resolve to the same tree; never edit tetopath through a
-  second copy. The checkout carries the TetoRender → tetopath absorption
-  (device config, GLTF PBR material, OSL stdlib/conformance, AOV/MetalFX)
-  and the multi-program SDF transport; tag `operandi-pin-2026-12-04` is the
-  first commit that includes both. Only original source, headers, tests and
-  build tooling are in the tree — no research notes or other projects' code
-  enter it. The `ot_*` bridge is Operandi's, in this crate.
-  **Reproducibility:** build against a tagged tetopath commit (or point
-  `OPERANDI_TETOPATH_SRC` at one) when packaging.
+- tetopath: GPL-3.0-only, vendored as source in `vendor/tetopath` so a fresh
+  clone can build the renderer; `vendor/tetopath/VENDORED.txt` records the
+  source commit, tag and any uncommitted paths. tetopath is still developed
+  in its own checkout (its own Git repository with the GitLab remote):
+  `scripts/sync-tetopath-vendor.sh` pushes that working tree into the vendor
+  snapshot, and `scripts/build-tetopath.sh` copies the snapshot to
+  `development/tetopath/src`, builds it there and leaves vendor untouched.
+  `OPERANDI_TETOPATH_SRC` points the build at a live checkout instead (the
+  maintainer's `development/tetopath/src` symlink does the same); never edit
+  tetopath through the vendor copy. The snapshot carries the TetoRender →
+  tetopath absorption (device config, GLTF PBR material, OSL
+  stdlib/conformance, AOV/MetalFX) and the multi-program SDF transport; tag
+  `operandi-pin-2026-12-04` is the first commit that includes both. Only
+  original source, headers, tests and build tooling are in the tree — no
+  research notes or other projects' code enter it. The `ot_*` bridge is
+  Operandi's, in this crate.
+  **Reproducibility:** build the commit `VENDORED.txt` records (or point
+  `OPERANDI_TETOPATH_SRC` at that commit) when packaging.
   **Licence resolution (maintainer, 2026-12-02):** Operandi's own source
   stays GPL-3.0-or-later. The combined distribution that links tetopath is
   documented as GPL-3.0-only, because a GPL-3.0-only part cannot grant

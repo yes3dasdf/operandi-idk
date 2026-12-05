@@ -1,0 +1,77 @@
+{
+  "format": "tetopath-scene",
+  "version": 1,
+  "items": [
+    {
+      "id": 1,
+      "name": "camera",
+      "type": "Camera",
+      "channels": {
+        "position": {"type": "color", "v": [0.0, 1.6, 4.2]},
+        "target": {"type": "color", "v": [0.0, 1.0, 0.0]},
+        "fov": {"type": "float", "v": 40}
+      }
+    },
+    {
+      "id": 2,
+      "name": "sun",
+      "type": "SunLight",
+      "channels": {
+        "enabled": {"type": "bool", "v": true},
+        "color": {"type": "color", "v": [1.0, 0.97, 0.9]},
+        "intensity": {"type": "float", "v": 4.0},
+        "direction": {"type": "color", "v": [0.3, -1.0, 0.2]}
+      }
+    },
+    {
+      "id": 3,
+      "name": "teapot",
+      "type": "MeshRef",
+      "channels": {
+        "meshFile": {"type": "string", "v": "../utah_teapot.obj"},
+        "position": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "rotation": {"type": "color", "v": [0.0, 0.0, 0.0]},
+        "scale": {"type": "color", "v": [1.0, 1.0, 1.0]},
+        "smoothShading": {"type": "bool", "v": false},
+        "subdivisionLevel": {"type": "int", "v": 0},
+        "material": {"type": "string", "v": "paint"}
+      }
+    },
+    {
+      "id": 4,
+      "name": "paint",
+      "type": "Material",
+      "channels": {
+        "model": {"type": "string", "v": "Specular"},
+        "albedo": {"type": "color", "v": [0.5, 0.5, 0.5]},
+        "roughness": {"type": "float", "v": 0.35},
+        "specular": {"type": "float", "v": 0.08}
+      }
+    },
+    {
+      "id": 5,
+      "name": "paintImage",
+      "type": "TexImage",
+      "channels": {
+        "file": {"type": "string", "v": "texture-lab.ppm"},
+        "projection": {"type": "string", "v": "UV"},
+        "wrap": {"type": "string", "v": "Repeat"},
+        "colorSpace": {"type": "string", "v": "sRGB"}
+      }
+    },
+    {
+      "id": 6,
+      "name": "kernelSettings",
+      "type": "KernelSettings",
+      "channels": {
+        "mode": {"type": "string", "v": "PathTracer"},
+        "maxDepth": {"type": "int", "v": 2},
+        "spp": {"type": "int", "v": 0},
+        "resolution": {"type": "string", "v": "640x360"}
+      }
+    }
+  ],
+  "links": [
+    {"from": {"node": 5, "channel": "output"}, "to": {"item": 4, "channel": "albedo"}}
+  ]
+}

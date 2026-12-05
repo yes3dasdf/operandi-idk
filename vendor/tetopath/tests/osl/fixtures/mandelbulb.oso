@@ -1,0 +1,114 @@
+OpenShadingLanguage 1.00
+shader mandelbulb
+param	float	power	8		%read{20,30} %write{2147483647,-1}
+param	int	iterations	10		%read{7,7} %write{2147483647,-1}
+param	point	center	0 0 0		%read{0,40} %write{2147483647,-1}
+param	float	scale	1		%read{1,50} %write{2147483647,-1}
+param	float	bailout	2		%read{10,10} %write{2147483647,-1}
+oparam	float	dist	0		%read{2147483647,-1} %write{50,50}
+oparam	color	surface	0.5 0.5 0.5		%read{2147483647,-1} %write{51,51}
+global	point	P	%read{0,40} %write{2147483647,-1}
+local	point	p	%read{2,44} %write{1,44}
+local	float	r	%read{4,4} %write{2,2}
+local	float	dr	%read{7,49} %write{3,44}
+local	float	zr	%read{7,48} %write{4,44}
+local	int	___345_i	%read{7,44} %write{6,44}
+local	float	___346_theta	%read{7,44} %write{7,44}
+local	float	___346_phi	%read{7,44} %write{7,44}
+local	float	___346_rp	%read{7,44} %write{7,44}
+temp	vector	$tmp1	%read{1,1} %write{0,0}
+const	float	$const1	1		%read{3,29} %write{2147483647,-1}
+const	int	$const2	0		%read{6,22} %write{2147483647,-1}
+temp	int	$tmp2	%read{7,44} %write{7,44}
+temp	int	$tmp3	%read{7,44} %write{7,44}
+temp	int	$tmp4	%read{7,44} %write{7,44}
+temp	int	$tmp5	%read{7,44} %write{7,44}
+temp	int	$tmp6	%read{5,44} %write{6,44}
+temp	float	$tmp7	%read{7,44} %write{7,44}
+temp	float	$tmp8	%read{7,44} %write{7,44}
+const	int	$const3	2		%read{14,14} %write{2147483647,-1}
+temp	float	$tmp9	%read{7,44} %write{7,44}
+temp	float	$tmp10	%read{7,44} %write{7,44}
+const	float	$const4	-1		%read{18,18} %write{2147483647,-1}
+const	string	$const5	"clamp"		%read{16,16} %write{2147483647,-1}
+temp	float	$tmp11	%read{7,44} %write{7,44}
+temp	float	$tmp12	%read{7,44} %write{7,44}
+const	int	$const6	1		%read{21,44} %write{2147483647,-1}
+temp	float	$tmp13	%read{7,44} %write{7,44}
+temp	float	$tmp14	%read{7,44} %write{7,44}
+temp	float	$tmp15	%read{7,44} %write{7,44}
+temp	float	$tmp16	%read{7,44} %write{7,44}
+temp	float	$tmp17	%read{7,44} %write{7,44}
+temp	vector	$tmp18	%read{7,44} %write{7,44}
+temp	float	$tmp19	%read{7,44} %write{7,44}
+temp	float	$tmp20	%read{7,44} %write{7,44}
+temp	float	$tmp21	%read{7,44} %write{7,44}
+temp	float	$tmp22	%read{7,44} %write{7,44}
+temp	float	$tmp23	%read{7,44} %write{7,44}
+temp	float	$tmp24	%read{7,44} %write{7,44}
+temp	float	$tmp25	%read{7,44} %write{7,44}
+temp	vector	$tmp26	%read{7,44} %write{7,44}
+temp	vector	$tmp27	%read{7,44} %write{7,44}
+temp	vector	$tmp28	%read{7,44} %write{7,44}
+const	float	$const7	0.5		%read{47,47} %write{2147483647,-1}
+temp	float	$tmp29	%read{47,47} %write{46,46}
+temp	float	$tmp30	%read{46,46} %write{45,45}
+const	float	$const8	9.99999972e-10		%read{45,45} %write{2147483647,-1}
+temp	float	$tmp31	%read{48,48} %write{47,47}
+temp	float	$tmp32	%read{49,49} %write{48,48}
+temp	float	$tmp33	%read{50,50} %write{49,49}
+const	color	$const9	0.550000012 0.600000024 0.720000029		%read{51,51} %write{2147483647,-1}
+code ___main___
+	sub		$tmp1 P center 	 %line{10} %argrw{"wrr"}
+	div		p $tmp1 scale 	%argrw{"wrr"}
+	length		r p 	%line{11} %argrw{"wr"}
+	assign		dr $const1 	%argrw{"wr"}
+	assign		zr r 	%argrw{"wr"}
+	for		$tmp6 7 14 44 45 	%line{12} %argrw{"r"}
+	assign		___345_i $const2 	%argrw{"wr"}
+	lt		$tmp2 ___345_i iterations 	%argrw{"wrr"}
+	neq		$tmp3 $tmp2 $const2 	%argrw{"wrr"}
+	if		$tmp3 13 13 	%argrw{"r"}
+	lt		$tmp4 zr bailout 	%argrw{"wrr"}
+	neq		$tmp5 $tmp4 $const2 	%argrw{"wrr"}
+	assign		$tmp3 $tmp5 	%argrw{"wr"}
+	neq		$tmp6 $tmp3 $const2 	%argrw{"wrr"}
+	compref		$tmp9 p $const3 	%line{13} %argrw{"wrr"}
+	div		$tmp10 $tmp9 zr 	%argrw{"wrr"}
+	functioncall	$const5 19 	%argrw{"r"}
+	min		$tmp11 $tmp10 $const1 	 %line{141} %argrw{"wrr"}
+	max		$tmp8 $tmp11 $const4 	%argrw{"wrr"}
+	acos		$tmp7 $tmp8 	 %line{13} %argrw{"wr"}
+	mul		___346_theta $tmp7 power 	%argrw{"wrr"}
+	compref		$tmp13 p $const6 	%line{14} %argrw{"wrr"}
+	compref		$tmp14 p $const2 	%argrw{"wrr"}
+	atan2		$tmp12 $tmp13 $tmp14 	%argrw{"wrr"}
+	mul		___346_phi $tmp12 power 	%argrw{"wrr"}
+	sub		$tmp16 power $const1 	%line{15} %argrw{"wrr"}
+	pow		$tmp15 zr $tmp16 	%argrw{"wrr"}
+	mul		___346_rp $tmp15 power 	%argrw{"wrr"}
+	mul		$tmp17 ___346_rp dr 	%line{16} %argrw{"wrr"}
+	add		dr $tmp17 $const1 	%argrw{"wrr"}
+	pow		zr zr power 	%line{17} %argrw{"wrr"}
+	sin		$tmp19 ___346_theta 	%line{18} %argrw{"wr"}
+	cos		$tmp20 ___346_phi 	%argrw{"wr"}
+	mul		$tmp21 $tmp19 $tmp20 	%argrw{"wrr"}
+	sin		$tmp22 ___346_theta 	%argrw{"wr"}
+	sin		$tmp23 ___346_phi 	%argrw{"wr"}
+	mul		$tmp24 $tmp22 $tmp23 	%argrw{"wrr"}
+	cos		$tmp25 ___346_theta 	%argrw{"wr"}
+	vector		$tmp18 $tmp21 $tmp24 $tmp25 	%argrw{"wrrr"}
+	mul		$tmp26 zr $tmp18 	%argrw{"wrr"}
+	sub		$tmp27 P center 	%line{19} %argrw{"wrr"}
+	div		$tmp28 $tmp27 scale 	%argrw{"wrr"}
+	add		p $tmp26 $tmp28 	%argrw{"wrr"}
+	length		zr p 	%line{20} %argrw{"wr"}
+	add		___345_i ___345_i $const6 	%line{12} %argrw{"wrr"}
+	max		$tmp30 zr $const8 	%line{22} %argrw{"wrr"}
+	log		$tmp29 $tmp30 	%argrw{"wr"}
+	mul		$tmp31 $const7 $tmp29 	%argrw{"wrr"}
+	mul		$tmp32 $tmp31 zr 	%argrw{"wrr"}
+	div		$tmp33 $tmp32 dr 	%argrw{"wrr"}
+	mul		dist $tmp33 scale 	%argrw{"wrr"}
+	assign		surface $const9 	%line{23} %argrw{"wr"}
+	end

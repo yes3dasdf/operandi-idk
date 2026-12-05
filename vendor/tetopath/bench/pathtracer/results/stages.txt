@@ -1,0 +1,384 @@
+scene=cornell width=640 height=360 spp=1 bounces=3
+config=mega/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=1.00 ms
+setup: 3.55 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 4.707 ms GPU):
+  path               4.707 ms  ( 100.0%)  n=1
+  interval sum       4.707 ms  ( 100.0%)
+config=mega/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=1.01 ms
+setup: 7.58 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 0.687 ms GPU):
+  path               0.687 ms  ( 100.0%)  n=1
+  interval sum       0.687 ms  ( 100.0%)
+config=wavefront/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=1.00 ms
+setup: 3.53 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.256 ms GPU):
+  finalize           0.423 ms  (   6.8%)  n=3
+  generate           0.432 ms  (   6.9%)  n=1
+  intersect          2.781 ms  (  44.5%)  n=3
+  shade              1.585 ms  (  25.3%)  n=3
+  shadow             0.810 ms  (  12.9%)  n=3
+  interval sum       6.030 ms  (  96.4%)
+config=wavefront/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=0.98 ms
+setup: 3.40 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.660 ms GPU):
+  finalize           0.432 ms  (   6.5%)  n=3
+  generate           0.432 ms  (   6.5%)  n=1
+  intersect          0.755 ms  (  11.3%)  n=3
+  shade              1.760 ms  (  26.4%)  n=3
+  shadow             0.587 ms  (   8.8%)  n=3
+  interval sum       3.966 ms  (  59.5%)
+config=hybrid/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=1.00 ms
+setup: 3.66 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 6.489 ms GPU):
+  bounce             5.892 ms  (  90.8%)  n=3
+  generate           0.465 ms  (   7.2%)  n=1
+  interval sum       6.357 ms  (  98.0%)
+config=hybrid/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=1.00 ms
+setup: 4.69 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 4.887 ms GPU):
+  bounce             2.135 ms  (  43.7%)  n=3
+  generate           0.425 ms  (   8.7%)  n=1
+  interval sum       2.560 ms  (  52.4%)
+config=hybrid/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=0.97 ms
+setup: 4.12 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 7.013 ms GPU):
+  bounce             4.473 ms  (  63.8%)  n=3
+  finalize           0.531 ms  (   7.6%)  n=3
+  generate           0.426 ms  (   6.1%)  n=1
+  shadow             1.150 ms  (  16.4%)  n=3
+  interval sum       6.580 ms  (  93.8%)
+config=hybrid/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: cornell  640x360  tris=4460  nodes=2717  materials=8  lights=2  BVH=0.99 ms
+setup: 5.58 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.516 ms GPU):
+  bounce             2.140 ms  (  32.8%)  n=3
+  finalize           0.502 ms  (   7.7%)  n=3
+  generate           0.434 ms  (   6.7%)  n=1
+  shadow             0.716 ms  (  11.0%)  n=3
+  interval sum       3.792 ms  (  58.2%)
+
+scene=simple width=640 height=360 spp=1 bounces=3
+config=mega/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.21 ms
+setup: 3.73 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 2.019 ms GPU):
+  path               2.019 ms  ( 100.0%)  n=1
+  interval sum       2.019 ms  ( 100.0%)
+config=mega/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.20 ms
+setup: 3.79 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 0.813 ms GPU):
+  path               0.813 ms  ( 100.0%)  n=1
+  interval sum       0.813 ms  ( 100.0%)
+config=wavefront/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.20 ms
+setup: 3.74 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 4.621 ms GPU):
+  finalize           0.431 ms  (   9.3%)  n=3
+  generate           0.434 ms  (   9.4%)  n=1
+  intersect          1.240 ms  (  26.8%)  n=3
+  shade              1.543 ms  (  33.4%)  n=3
+  shadow             0.666 ms  (  14.4%)  n=3
+  interval sum       4.315 ms  (  93.4%)
+config=wavefront/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.21 ms
+setup: 3.88 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.296 ms GPU):
+  finalize           0.423 ms  (   6.7%)  n=3
+  generate           0.424 ms  (   6.7%)  n=1
+  intersect          0.698 ms  (  11.1%)  n=3
+  shade              1.556 ms  (  24.7%)  n=3
+  shadow             0.635 ms  (  10.1%)  n=3
+  interval sum       3.734 ms  (  59.3%)
+config=hybrid/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.20 ms
+setup: 3.75 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 2.658 ms GPU):
+  bounce             2.295 ms  (  86.4%)  n=3
+  generate           0.346 ms  (  13.0%)  n=1
+  interval sum       2.641 ms  (  99.4%)
+config=hybrid/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.21 ms
+setup: 3.82 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 4.055 ms GPU):
+  bounce             1.803 ms  (  44.4%)  n=3
+  generate           0.409 ms  (  10.1%)  n=1
+  interval sum       2.212 ms  (  54.5%)
+config=hybrid/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.20 ms
+setup: 3.76 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 4.645 ms GPU):
+  bounce             2.526 ms  (  54.4%)  n=3
+  finalize           0.555 ms  (  11.9%)  n=3
+  generate           0.626 ms  (  13.5%)  n=1
+  shadow             0.904 ms  (  19.5%)  n=3
+  interval sum       4.610 ms  (  99.3%)
+config=hybrid/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: simple  640x360  tris=992  nodes=571  materials=4  lights=2  BVH=0.22 ms
+setup: 3.96 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 5.753 ms GPU):
+  bounce             1.610 ms  (  28.0%)  n=3
+  finalize           0.417 ms  (   7.2%)  n=3
+  generate           0.419 ms  (   7.3%)  n=1
+  shadow             0.664 ms  (  11.5%)  n=3
+  interval sum       3.111 ms  (  54.1%)
+
+scene=complex width=640 height=360 spp=1 bounces=3
+config=mega/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=29.06 ms
+setup: 11.55 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 4.956 ms GPU):
+  path               4.956 ms  ( 100.0%)  n=1
+  interval sum       4.956 ms  ( 100.0%)
+config=mega/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=28.77 ms
+setup: 11.46 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 0.562 ms GPU):
+  path               0.562 ms  ( 100.0%)  n=1
+  interval sum       0.562 ms  ( 100.0%)
+config=wavefront/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=29.03 ms
+setup: 9.61 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 5.452 ms GPU):
+  finalize           0.340 ms  (   6.2%)  n=3
+  generate           0.403 ms  (   7.4%)  n=1
+  intersect          2.700 ms  (  49.5%)  n=3
+  shade              1.072 ms  (  19.7%)  n=3
+  shadow             0.925 ms  (  17.0%)  n=3
+  interval sum       5.440 ms  (  99.8%)
+config=wavefront/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=29.14 ms
+setup: 10.77 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.334 ms GPU):
+  finalize           0.357 ms  (   5.6%)  n=3
+  generate           0.471 ms  (   7.4%)  n=1
+  intersect          0.689 ms  (  10.9%)  n=3
+  shade              1.238 ms  (  19.5%)  n=3
+  shadow             0.502 ms  (   7.9%)  n=3
+  interval sum       3.257 ms  (  51.4%)
+config=hybrid/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=28.88 ms
+setup: 9.70 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 4.707 ms GPU):
+  bounce             3.982 ms  (  84.6%)  n=3
+  generate           0.438 ms  (   9.3%)  n=1
+  interval sum       4.419 ms  (  93.9%)
+config=hybrid/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=29.00 ms
+setup: 9.35 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 5.111 ms GPU):
+  bounce             1.408 ms  (  27.6%)  n=3
+  generate           0.449 ms  (   8.8%)  n=1
+  interval sum       1.857 ms  (  36.3%)
+config=hybrid/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=28.86 ms
+setup: 11.06 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.631 ms GPU):
+  bounce             3.813 ms  (  57.5%)  n=3
+  finalize           0.611 ms  (   9.2%)  n=3
+  generate           0.461 ms  (   7.0%)  n=1
+  shadow             1.262 ms  (  19.0%)  n=3
+  interval sum       6.147 ms  (  92.7%)
+config=hybrid/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: complex  640x360  tris=108933  nodes=63001  materials=8  lights=4  BVH=29.05 ms
+setup: 11.29 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 4.267 ms GPU):
+  bounce             1.065 ms  (  25.0%)  n=3
+  finalize           0.316 ms  (   7.4%)  n=3
+  generate           0.430 ms  (  10.1%)  n=1
+  shadow             0.372 ms  (   8.7%)  n=3
+  interval sum       2.184 ms  (  51.2%)
+
+scene=lights width=640 height=360 spp=1 bounces=3
+config=mega/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=1.00 ms
+setup: 8.89 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 3.733 ms GPU):
+  path               3.733 ms  ( 100.0%)  n=1
+  interval sum       3.733 ms  ( 100.0%)
+config=mega/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=0.99 ms
+setup: 3.53 ms  accel=yes
+pipelines:
+  pt_mega            simd=32 maxThreads=1024
+stage timing (calibrated to 0.891 ms GPU):
+  path               0.891 ms  ( 100.0%)  n=1
+  interval sum       0.891 ms  ( 100.0%)
+config=wavefront/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=1.07 ms
+setup: 4.38 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 7.883 ms GPU):
+  finalize           0.531 ms  (   6.7%)  n=3
+  generate           0.407 ms  (   5.2%)  n=1
+  intersect          3.537 ms  (  44.9%)  n=3
+  shade              2.129 ms  (  27.0%)  n=3
+  shadow             1.094 ms  (  13.9%)  n=3
+  interval sum       7.698 ms  (  97.6%)
+config=wavefront/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=1.00 ms
+setup: 5.08 ms  accel=yes
+pipelines:
+  pt_wf_intersect    simd=32 maxThreads=1024
+  pt_wf_shade        simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 7.058 ms GPU):
+  finalize           0.477 ms  (   6.8%)  n=3
+  generate           0.463 ms  (   6.6%)  n=1
+  intersect          0.886 ms  (  12.6%)  n=3
+  shade              1.806 ms  (  25.6%)  n=3
+  shadow             0.697 ms  (   9.9%)  n=3
+  interval sum       4.330 ms  (  61.3%)
+config=hybrid/sw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=1.04 ms
+setup: 3.83 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 6.421 ms GPU):
+  bounce             5.811 ms  (  90.5%)  n=3
+  generate           0.452 ms  (   7.0%)  n=1
+  interval sum       6.264 ms  (  97.5%)
+config=hybrid/hw/inline
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=1.00 ms
+setup: 3.96 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+stage timing (calibrated to 5.377 ms GPU):
+  bounce             2.594 ms  (  48.2%)  n=3
+  generate           0.435 ms  (   8.1%)  n=1
+  interval sum       3.029 ms  (  56.3%)
+config=hybrid/sw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=0.99 ms
+setup: 8.15 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 7.597 ms GPU):
+  bounce             4.827 ms  (  63.5%)  n=3
+  finalize           0.738 ms  (   9.7%)  n=3
+  generate           0.451 ms  (   5.9%)  n=1
+  shadow             1.170 ms  (  15.4%)  n=3
+  interval sum       7.186 ms  (  94.6%)
+config=hybrid/hw/split
+ptbench: Apple M4 | unified=1 raytracing=1 maxThreads=1024x1024x1024
+scene: lights  640x360  tris=4474  nodes=2727  materials=15  lights=16  BVH=0.99 ms
+setup: 4.99 ms  accel=yes
+pipelines:
+  pt_hy_bounce       simd=32 maxThreads=1024
+  pt_shadow          simd=32 maxThreads=1024
+stage timing (calibrated to 6.387 ms GPU):
+  bounce             1.935 ms  (  30.3%)  n=3
+  finalize           0.476 ms  (   7.5%)  n=3
+  generate           0.440 ms  (   6.9%)  n=1
+  shadow             0.682 ms  (  10.7%)  n=3
+  interval sum       3.533 ms  (  55.3%)
+

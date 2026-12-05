@@ -1,0 +1,51 @@
+OpenShadingLanguage 1.00
+shader stage_a_surface
+param	float	gain	1		%read{0,0} %write{2147483647,-1}
+param	color	tint	0.8 0.5 0.2		%read{0,0} %write{2147483647,-1}
+param	float	rough	0.4		%read{0,0} %write{2147483647,-1}
+oparam	color	albedo	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	roughness	0		%read{2147483647,-1} %write{0,0}
+oparam	color	f0	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	transmission	0		%read{2147483647,-1} %write{0,0}
+oparam	color	emissionColor	0 0 0		%read{2147483647,-1} %write{0,0}
+oparam	float	emissionWeight	0		%read{2147483647,-1} %write{0,0}
+global	point	P	%read{0,0} %write{2147483647,-1}
+global	normal	N	%read{0,0} %write{2147483647,-1}
+global	float	u	%read{0,0} %write{2147483647,-1}
+global	float	v	%read{0,0} %write{2147483647,-1}
+const	float	$const0	0.5		%read{0,0} %write{2147483647,-1}
+const	int	$const1	1		%read{0,0} %write{2147483647,-1}
+const	int	$const2	0		%read{0,0} %write{2147483647,-1}
+const	float	$const3	0.25		%read{0,0} %write{2147483647,-1}
+const	float	$const4	1		%read{0,0} %write{2147483647,-1}
+const	float	$const5	0		%read{0,0} %write{2147483647,-1}
+const	color	$const6	0.04 0.04 0.04		%read{0,0} %write{2147483647,-1}
+const	float	$const7	0.1		%read{0,0} %write{2147483647,-1}
+temp	float	$tmp1	%read{0,0} %write{0,0}
+temp	float	$tmp2	%read{0,0} %write{0,0}
+temp	float	$tmp3	%read{0,0} %write{0,0}
+temp	color	$tmp4	%read{0,0} %write{0,0}
+temp	float	$tmp5	%read{0,0} %write{0,0}
+temp	float	$tmp6	%read{0,0} %write{0,0}
+temp	float	$tmp7	%read{0,0} %write{0,0}
+temp	color	$tmp8	%read{0,0} %write{0,0}
+temp	float	$tmp9	%read{0,0} %write{0,0}
+temp	float	$tmp10	%read{0,0} %write{0,0}
+code ___main___
+	compref	$tmp1 N $const1
+	mul	$tmp2 $tmp1 $const0
+	add	$tmp3 $tmp2 $const0
+	mul	$tmp4 tint $tmp3
+	mul	albedo $tmp4 gain
+	mul	$tmp5 u $const3
+	add	$tmp6 rough $tmp5
+	min	$tmp7 $tmp6 $const4
+	max	roughness $tmp7 $const5
+	assign	f0 $const6
+	mul	$tmp8 tint v
+	mul	emissionColor $tmp8 $const7
+	mul	emissionWeight gain $const0
+	compref	$tmp9 P $const2
+	mul	$tmp10 $tmp9 $const7
+	add	albedo albedo $tmp10
+	end

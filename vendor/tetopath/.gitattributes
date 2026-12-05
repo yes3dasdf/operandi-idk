@@ -1,0 +1,18 @@
+* text=auto eol=lf
+
+*.lxo binary
+*.metallib binary
+*.spv binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.exr binary
+*.tga binary
+*.a binary
+*.dylib binary
+
+*.mrx text eol=lf
+*.obj text eol=lf
+*.mtlx text eol=lf
+*.osl text eol=lf
+*.bcm text eol=lf

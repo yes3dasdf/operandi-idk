@@ -1,0 +1,302 @@
+{
+  "compiler": "oslc 1.15.3.0",
+  "format": "OpenShadingLanguage 1.00",
+  "programs": [
+    {
+      "file": "bounded_loop.oso",
+      "params": [
+        {
+          "name": "step_size",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.125"
+          ]
+        },
+        {
+          "name": "total",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        }
+      ],
+      "shader": "o0_bounded_loop",
+      "type": "shader",
+      "ops": 11,
+      "hash": "0x00b8effb4080f3ba"
+    },
+    {
+      "file": "branch.oso",
+      "params": [
+        {
+          "name": "x",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.5"
+          ]
+        },
+        {
+          "name": "threshold",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.25"
+          ]
+        },
+        {
+          "name": "result",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "output": true,
+          "defaults": [
+            "low"
+          ]
+        }
+      ],
+      "shader": "o0_branch",
+      "type": "shader",
+      "ops": 13,
+      "hash": "0xd9976f4ea51dadf5"
+    },
+    {
+      "file": "constant.oso",
+      "params": [
+        {
+          "name": "gain",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.25"
+          ]
+        },
+        {
+          "name": "tint",
+          "type": "color",
+          "output": false,
+          "defaults": [
+            "0.100000001",
+            "0.200000003",
+            "0.300000012"
+          ]
+        },
+        {
+          "name": "weights",
+          "type": "float[3]",
+          "output": false,
+          "defaults": [
+            "0.25",
+            "0.5",
+            "0.25"
+          ]
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        },
+        {
+          "name": "color_out",
+          "type": "color",
+          "output": true,
+          "defaults": [
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "weighted",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        }
+      ],
+      "shader": "o0_constant",
+      "type": "shader",
+      "ops": 13,
+      "hash": "0x9ba53f73a2285c6f"
+    },
+    {
+      "file": "sdf_sphere.oso",
+      "params": [
+        {
+          "name": "center",
+          "type": "point",
+          "output": false,
+          "defaults": [
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "radius",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "1"
+          ]
+        },
+        {
+          "name": "dist",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        },
+        {
+          "name": "surface",
+          "type": "color",
+          "output": true,
+          "defaults": [
+            "0.800000012",
+            "0.800000012",
+            "0.800000012"
+          ]
+        }
+      ],
+      "shader": "o0_sdf_sphere",
+      "type": "shader",
+      "ops": 4,
+      "hash": "0x5852f99fc4b404cf"
+    },
+    {
+      "file": "texture_lookup.oso",
+      "params": [
+        {
+          "name": "filename",
+          "type": "string",
+          "output": false,
+          "defaults": [
+            "texture.exr"
+          ]
+        },
+        {
+          "name": "uv_u",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.5"
+          ]
+        },
+        {
+          "name": "uv_v",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.5"
+          ]
+        },
+        {
+          "name": "sampled",
+          "type": "color",
+          "output": true,
+          "defaults": [
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "alpha",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "1"
+          ]
+        }
+      ],
+      "shader": "o0_texture_lookup",
+      "type": "shader",
+      "ops": 2,
+      "hash": "0xcc81b165531e2343"
+    },
+    {
+      "file": "vector_math.oso",
+      "params": [
+        {
+          "name": "origin",
+          "type": "point",
+          "output": false,
+          "defaults": [
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "axis",
+          "type": "vector",
+          "output": false,
+          "defaults": [
+            "0",
+            "1",
+            "0"
+          ]
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "output": false,
+          "defaults": [
+            "0.5"
+          ]
+        },
+        {
+          "name": "projected",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        },
+        {
+          "name": "crossed",
+          "type": "vector",
+          "output": true,
+          "defaults": [
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "distance_out",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        },
+        {
+          "name": "softened",
+          "type": "float",
+          "output": true,
+          "defaults": [
+            "0"
+          ]
+        }
+      ],
+      "shader": "o0_vector_math",
+      "type": "shader",
+      "ops": 12,
+      "hash": "0xac70649231907e35"
+    }
+  ]
+}

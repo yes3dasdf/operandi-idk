@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "estimator": "2026-11-05",
+  "note": "Software oracle hashes. A change here is a deliberate image/estimator reset; record the reason in PROJECT.md and keep the pre-change baseline. Never compare hardware hashes to this set.",
+  "cases": [
+    {
+      "fixture": "demo",
+      "res": "160x90",
+      "spp": 2,
+      "depth": 3,
+      "hash": "0x7879afaa53edb3fd"
+    },
+    {
+      "fixture": "materials",
+      "res": "160x90",
+      "spp": 2,
+      "depth": 3,
+      "hash": "0xfe0b4abe0d2831c2"
+    },
+    {
+      "fixture": "runtime/imported1.mrx",
+      "res": "160x90",
+      "spp": 2,
+      "depth": 3,
+      "hash": "0x018095201c7befc4"
+    },
+    {
+      "fixture": "tests/fixtures/layered-tree.mrx",
+      "res": "160x90",
+      "spp": 2,
+      "depth": 3,
+      "hash": "0x4199ecfa7a26616e"
+    }
+  ]
+}

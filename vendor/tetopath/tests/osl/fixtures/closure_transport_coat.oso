@@ -1,0 +1,17 @@
+OpenShadingLanguage 1.00
+shader closure_transport_coat
+oparam	closure color	Ci	0
+global	normal	N
+const	vector	$u	1.0 0.0 0.0
+const	color	$tint	1.0 1.0 1.0
+const	color	$clear	0.0 0.0 0.0
+const	float	$rx	0.5
+const	float	$ry	0.5
+const	float	$eta	1.5
+const	string	$cd	"dielectric_bsdf"
+const	string	$cggx	"ggx"
+temp	closure color	$c
+code ___main___
+	closure	$c	$cd	N	$u	$tint	$clear	$rx	$ry	$eta	$cggx
+	assign	Ci	$c
+	end

@@ -1,0 +1,26 @@
+# teto app default cube primitive: the baked unit cube from
+# teto core::mesh_io (a 1x1x1 cube centred on the origin, outward-facing
+# triangles). The render bridge (src/render/scene_bridge.cpp cube_mesh_path)
+# names this file for every `+ Cube` instance; the engine resolves MeshRef
+# meshes as-given first. Kept in engine-relative library space so headless
+# runs and the GUI agree on the same data.
+v -0.5 -0.5 -0.5
+v  0.5 -0.5 -0.5
+v  0.5  0.5 -0.5
+v -0.5  0.5 -0.5
+v -0.5 -0.5  0.5
+v  0.5 -0.5  0.5
+v  0.5  0.5  0.5
+v -0.5  0.5  0.5
+f 5 6 7
+f 5 7 8
+f 2 1 4
+f 2 4 3
+f 6 2 3
+f 6 3 7
+f 1 5 8
+f 1 8 4
+f 8 7 3
+f 8 3 4
+f 1 2 6
+f 1 6 5

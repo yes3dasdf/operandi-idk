@@ -1,0 +1,16 @@
+OpenShadingLanguage 1.00
+shader closure_transport_emission
+oparam	closure color	Ci	0
+const	string	$ce	"emission"
+const	string	$ct	"transparent"
+const	color	$col	0.2 0.4 0.8
+const	color	$half	0.5 0.5 0.5
+temp	closure color	$e
+temp	closure color	$t
+code ___main___
+	closure	$e	$ce
+	mul	$e	$e	$col
+	closure	$t	$ct
+	mul	$t	$t	$half
+	add	Ci	$e	$t
+	end

@@ -1,0 +1,58 @@
+OpenShadingLanguage 1.00
+shader closure_packet
+oparam	closure color	Ci	0
+global	normal	N
+const	string	$cdiffuse	"diffuse"
+const	string	$cmicrofacet	"microfacet"
+const	string	$cggx	"ggx"
+const	string	$cemission	"emission"
+const	string	$ctransparent	"transparent"
+const	string	$choldout	"holdout"
+const	string	$csheen	"sheen_bsdf"
+const	string	$creflection	"reflection"
+const	string	$crefraction	"refraction"
+const	float	$w25	0.25
+const	float	$w50	0.5
+const	color	$tint	1 2 3
+const	color	$alb	0.8 0.4 0.2
+const	float	$rough	0.35
+const	float	$xalpha	0.15
+const	float	$yalpha	0.25
+const	float	$eta	1.5
+const	int	$refr	1
+temp	closure color	$d
+temp	closure color	$md
+temp	closure color	$e
+temp	closure color	$em
+temp	closure color	$m
+temp	closure color	$s
+temp	closure color	$t
+temp	closure color	$h
+temp	closure color	$rf
+temp	closure color	$rr
+temp	closure color	$sum1
+temp	closure color	$sum2
+temp	closure color	$sum3
+temp	closure color	$sum4
+temp	closure color	$sum5
+temp	closure color	$sum6
+code ___main___
+	closure	$d	$cdiffuse	N
+	mul	$md	$d	$w25
+	closure	$e	$cemission
+	mul	$em	$e	$tint
+	mul	$em	$em	$w50
+	closure	$m	$cmicrofacet	$cggx	N	N	$xalpha	$yalpha	$eta	$refr
+	closure	$s	$csheen	N	$alb	$rough
+	closure	$t	$ctransparent
+	closure	$h	$choldout
+	closure	$rf	$creflection	N	$eta
+	closure	$rr	$crefraction	N	$eta
+	add	$sum1	$md	$em
+	add	$sum2	$sum1	$m
+	add	$sum3	$sum2	$s
+	add	$sum4	$sum3	$t
+	add	$sum5	$sum4	$h
+	add	$sum6	$sum5	$rf
+	add	Ci	$sum6	$rr
+	end

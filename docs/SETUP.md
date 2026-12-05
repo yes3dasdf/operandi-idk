@@ -182,6 +182,28 @@ On Windows, run `scripts/build-cycles.sh` in Git Bash. The maintainer's
 Windows release builds do this, but a contributor build with
 `cargo run --features cycles` is **not yet tested on Windows**.
 
+### tetopath live preview (macOS)
+
+tetopath is the engine the Preview uses. Its source is vendored in
+`vendor/tetopath` (GPL-3.0-only), so a clone needs no second checkout. It
+needs Xcode's Metal toolchain and OpenSubdiv:
+
+```bash
+brew install opensubdiv   # or build with TETOPATH_SUBDIV=native
+scripts/build-tetopath.sh
+cargo run --locked -p operandi-app --features tetopath
+```
+
+`scripts/build-tetopath.sh` fetches and builds MaterialX on the first run
+(CMake and network needed) and installs the library into
+`development/tetopath/install`. `scripts/bundle-dev.sh` turns the feature on
+automatically when `vendor/tetopath` is present; set `OPERANDI_TETOPATH=0`
+to leave it out. To build against a live tetopath checkout instead, set
+`OPERANDI_TETOPATH_SRC`; `scripts/sync-tetopath-vendor.sh` copies that
+checkout's working tree back into `vendor/tetopath` when its improvements
+should be published. [DEPENDENCIES.md](DEPENDENCIES.md) records the
+licence and the vendored commit.
+
 ### USD export (macOS only for now)
 
 Build Cycles first: USD comes from the same Blender library download.

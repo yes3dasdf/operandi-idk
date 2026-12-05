@@ -1,0 +1,38 @@
+// Fixture for the named-space projection slice (docs/design/29 §3, O2;
+// docs/design/osomsl.md §9 item 8).
+//
+// tetopath's P/N/I globals live in object space, so OSL's "common" synonym is
+// object space here. `transform("world", P)` is therefore object→world, and
+// `transform("object", P)` is identity. The two-space forms exercise the
+// reverse maps and the camera view. `transform("camera", "world", ...)` walks
+// camera→world through the inverse affine, so a renderer that dropped the
+// translation or transposed the rows diverges immediately.
+surface space_transform_probe(
+    output color albedo = 0,
+    output float roughness = 0,
+    output color f0 = 0)
+{
+    point pw = transform("world", P);
+    point po = transform("world", "object", pw);
+    point pi = transform("object", P);
+    point pc = transform("world", "camera", pw);
+    point pcw = transform("camera", "world", pc);
+    vector dw = transform("world", I);
+    normal nw = transform("world", N);
+    // Two-edge normal chains. The inverse transpose of the composed map is not
+    // the product of the per-edge inverse transposes, so a renderer that
+    // applies the normal rule once per edge diverges here; the return trip to
+    // object space must recover N.
+    normal ncam = transform("object", "camera", N);
+    normal nco = transform("camera", "object", ncam);
+    // Two-edge point chains: object→camera must agree with object→world→camera,
+    // and the return trip must recover P.
+    point pco = transform("object", "camera", P);
+    point poc = transform("camera", "object", pco);
+
+    albedo = color(pw.x, po.y, poc.z) * 0.25 +
+             color(pco.x, pc.z, pcw.y) * 0.75;
+    roughness = clamp(length(dw) * 0.1 + abs(nw.y) * 0.2 + abs(ncam.z) * 0.3,
+                      0.0, 1.0);
+    f0 = color(pw.x * 0.05, po.y * 0.05, pcw.z * 0.05 + nco.y * 0.02);
+}
