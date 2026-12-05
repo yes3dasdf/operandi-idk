@@ -484,28 +484,31 @@ pub fn build_packet(
     // The plan says the packet reports these; keep that promise rather than
     // let a switched-on setting quietly do nothing on this engine.
     if settings.denoise {
-        if settings.denoise_method == "metalfx" {
-            // MetalFX temporal denoise is the one tetopath denoiser the
-            // Preview can ask for so far. It is a display-stage effect: the
-            // supervisor runs it on the raw film and leaves the raw film and
-            // AOVs untouched. Opt-in (the Preview defaults to off); an
-            // unsupported device falls back with a named status.
-            items.push(json!({
-                "id": 1_000_100,
-                "name": "denoise",
-                "type": "Denoise",
-                "channels": {
-                    "method": channel("string", json!("metalfx")),
-                },
-            }));
-        } else {
-            report.note(
-                "denoising is not applied on the tetopath path yet (M3); MetalFX temporal denoise is the opt-in method"
-                    .to_string(),
-            );
-        }
-    } else if settings.denoise_method == "metalfx" {
-        report.note("MetalFX temporal denoise is off because Denoise is off".to_string());
+        // Every method tetopath's Denoise layer accepts is forwarded as named:
+        // "auto"/"oidn" use OIDN when it is compiled in and the bilateral
+        // floor otherwise, "atrous" is the CPU oracle, and "metalfx" is the
+        // opt-in temporal filter. tetopath never falls back silently: its
+        // status line (OtStatus.denoise) names what actually ran.
+        let method = match settings.denoise_method.as_str() {
+            "metalfx" | "oidn" | "atrous" => settings.denoise_method.as_str(),
+            _ => "auto",
+        };
+        items.push(json!({
+            "id": 1_000_100,
+            "name": "denoise",
+            "type": "Denoise",
+            "channels": {
+                "method": channel("string", json!(method)),
+            },
+        }));
+    } else if matches!(
+        settings.denoise_method.as_str(),
+        "metalfx" | "oidn" | "atrous"
+    ) {
+        report.note(format!(
+            "{} denoise is off because Denoise is off",
+            settings.denoise_method
+        ));
     }
     if !settings.passes.is_empty() || !settings.values.is_empty() {
         report.note(
@@ -4258,21 +4261,11 @@ mod tests {
     }
 
     #[test]
-    fn denoise_passes_and_light_groups_are_stated_not_dropped() {
-        let dir = temp_dir("denoise");
+    fn light_groups_are_stated_not_dropped() {
+        let dir = temp_dir("lightgroups");
         let mut settings = settings();
-        settings.denoise = true;
         settings.light_groups = vec!["key".into()];
         let packet = build_packet(&[cube()], &settings, &dir).expect("build");
-        assert!(
-            packet
-                .report
-                .unsupported
-                .iter()
-                .any(|s| s.contains("denois")),
-            "{:?}",
-            packet.report
-        );
         assert!(
             packet
                 .report
@@ -4283,6 +4276,54 @@ mod tests {
             packet.report
         );
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn auto_denoise_becomes_a_post_layer() {
+        let dir = temp_dir("auto_denoise");
+        let mut settings = settings();
+        settings.denoise = true;
+        settings.denoise_method = "auto".into();
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let denoise = item_of(&scene, "Denoise");
+        assert_eq!(denoise["channels"]["method"]["v"], "auto");
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("denois")),
+            "{:?}",
+            packet.report
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// OIDN and the CPU oracle are named as themselves; an unknown method
+    /// falls back to tetopath's "auto" rather than sending a word it refuses.
+    #[test]
+    fn every_denoise_method_is_forwarded_by_name() {
+        for (requested, expected) in [
+            ("metalfx", "metalfx"),
+            ("oidn", "oidn"),
+            ("atrous", "atrous"),
+            ("auto", "auto"),
+            ("unexpected", "auto"),
+        ] {
+            let dir = temp_dir("denoise_method");
+            let mut settings = settings();
+            settings.denoise = true;
+            settings.denoise_method = requested.into();
+            let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+            let scene = scene_json(&packet);
+            assert_eq!(
+                item_of(&scene, "Denoise")["channels"]["method"]["v"],
+                expected,
+                "{requested}"
+            );
+            fs::remove_dir_all(dir).ok();
+        }
     }
 
     #[test]

@@ -67,6 +67,15 @@ pub fn status_text(status: Status, samples_done: u32, samples_total: u32) -> Str
     }
 }
 
+/// The denoise line for the status bar (W7): the engine's own words for the
+/// filter that ran, or its named fallback. `None` when nothing ran or before
+/// the first status arrives.
+pub fn denoise_note(status: Option<&str>) -> Option<&str> {
+    status
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "off")
+}
+
 /// Elapsed render time: counts only while rendering, freezes while paused
 /// or finished, starts over on a restart.
 #[derive(Clone, Copy, Debug, Default)]
@@ -544,6 +553,21 @@ mod tests {
             "Rendering – 64 / 256 samples"
         );
         assert_eq!(status_text(Status::Finished, 256, 256), "Finished");
+    }
+
+    /// W7: the status bar shows what denoised, but nothing when it did not
+    /// run or has not reported yet.
+    #[test]
+    fn denoise_note_names_the_filter_or_nothing() {
+        assert_eq!(denoise_note(None), None);
+        assert_eq!(denoise_note(Some("")), None);
+        assert_eq!(denoise_note(Some("  ")), None);
+        assert_eq!(denoise_note(Some("off")), None);
+        assert_eq!(denoise_note(Some("metalfx")), Some("metalfx"));
+        assert_eq!(
+            denoise_note(Some("bilateral fallback: OIDN support was not compiled in")),
+            Some("bilateral fallback: OIDN support was not compiled in")
+        );
     }
 
     #[test]

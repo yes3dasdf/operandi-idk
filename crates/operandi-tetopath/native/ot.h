@@ -35,8 +35,10 @@ extern "C" {
 /* v1 (M0 spike): scene from JSON, start/pause/resume/finish/cancel, linear
  * film snapshot, status and result callbacks.
  * v2 (M1 live state machine): camera-only restart, retained-scene update,
- * plan-retention keys, and the reuse flags in OtStatus. */
-#define OT_ABI_VERSION 2
+ * plan-retention keys, and the reuse flags in OtStatus.
+ * v3 (M3 denoise): OtStatus.denoise names the filter that actually ran, or
+ * the named fallback, so the host never has to guess. */
+#define OT_ABI_VERSION 3
 
 /* Structs shared with Rust, for ot_struct_size. */
 enum {
@@ -91,6 +93,9 @@ typedef struct OtStatus {
   const char* error;         /* non-empty when state == OT_STATE_FAILED */
   int scene_reused;          /* start_camera kept the previous scene clone */
   int plan_reused;           /* the backend reused its retained plan */
+  const char* denoise;       /* last post-denoise status ("off", "metalfx",
+                              * "oidn ...", "bilateral fallback: ..."); never
+                              * null, empty only before the first publish */
 } OtStatus;
 
 /* Callbacks run on tetopath's worker thread. They must be cheap and must

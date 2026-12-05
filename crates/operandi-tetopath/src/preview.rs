@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use operandi_cycles::{Image, RenderControl, RenderMesh, Settings};
 
 use crate::packet::{Report, build_packet};
-use crate::{Backend, Config, Film, LiveSession, Message, State};
+use crate::{Backend, Config, Film, LiveSession, Message, State, Status};
 
 /// How often tetopath publishes a linear film to the preview. 12 ms is the
 /// cadence tetopath's own preview uses. The first and last frames always
@@ -140,42 +140,60 @@ fn render_packet(
 ///
 /// `note` reports what [`build_packet`] could not translate. Frames come from
 /// on-demand linear snapshots, so no AOV or post byte ever enters the linear
-/// image path (§5.4).
-pub fn render_preview_live<F, G>(
+/// image path (§5.4). `status` reports each changed engine status, including
+/// `Status::denoise` (the filter that actually ran, fallbacks named); the
+/// Preview shows it in its status bar.
+// Three live streams (notes, frames, status) plus the render inputs; a struct
+// of callbacks would add a boilerplate type at every call site for no gain.
+#[allow(clippy::too_many_arguments)]
+pub fn render_preview_live<F, G, H>(
     meshes: &[RenderMesh],
     settings: &Settings,
     control: &RenderControl,
     backend: Backend,
     mut note: F,
     mut frame: G,
+    mut status: H,
 ) -> Result<Image, String>
 where
     F: FnMut(&Report),
     G: FnMut(Film),
+    H: FnMut(&Status),
 {
     if settings.width == 0 || settings.height == 0 {
         return Err("tetopath: the preview has no pixels to render".into());
     }
     let dir = temp_dir();
     let result = render_live(
-        meshes, settings, control, backend, &mut note, &mut frame, &dir,
+        meshes,
+        settings,
+        control,
+        backend,
+        &mut note,
+        &mut frame,
+        &mut status,
+        &dir,
     );
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
-fn render_live<F, G>(
+// Mirrors `render_preview_live`'s streams plus the packet's temp directory.
+#[allow(clippy::too_many_arguments)]
+fn render_live<F, G, H>(
     meshes: &[RenderMesh],
     settings: &Settings,
     control: &RenderControl,
     backend: Backend,
     note: &mut F,
     frame: &mut G,
+    on_status: &mut H,
     dir: &std::path::Path,
 ) -> Result<Image, String>
 where
     F: FnMut(&Report),
     G: FnMut(Film),
+    H: FnMut(&Status),
 {
     let packet = build_packet(meshes, settings, dir)?;
     note(&packet.report);
@@ -209,6 +227,9 @@ where
     let mut paused = false;
     let mut finished = false;
     let mut key = None;
+    // The last denoise line handed to the caller, so a status that repeats it
+    // (every publish does) is not sent again.
+    let mut last_denoise: Option<String> = None;
     // The first film is published immediately; later ones respect the gap.
     let mut last_frame = Instant::now() - MIN_FRAME_GAP;
     let mut final_film = None;
@@ -241,21 +262,27 @@ where
         // snapshot below supplies the pacing wait.
         if let Some(message) = live.session().try_message() {
             match message {
-                Message::Status(status) if status.generation == generation => match status.state {
-                    State::Done => break,
-                    State::Failed => {
-                        let reason = if status.error.is_empty() {
-                            live.session().last_error()
-                        } else {
-                            status.error
-                        };
-                        return Err(format!("tetopath: render failed: {reason}"));
+                Message::Status(status) if status.generation == generation => {
+                    if last_denoise.as_deref() != Some(status.denoise.as_str()) {
+                        last_denoise = Some(status.denoise.clone());
+                        on_status(&status);
                     }
-                    State::Idle if started.elapsed() > Duration::from_secs(2) => {
-                        return Err("tetopath: the renderer stopped without a frame".into());
+                    match status.state {
+                        State::Done => break,
+                        State::Failed => {
+                            let reason = if status.error.is_empty() {
+                                live.session().last_error()
+                            } else {
+                                status.error
+                            };
+                            return Err(format!("tetopath: render failed: {reason}"));
+                        }
+                        State::Idle if started.elapsed() > Duration::from_secs(2) => {
+                            return Err("tetopath: the renderer stopped without a frame".into());
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                },
+                }
                 Message::Status(_) => {} // superseded generation
                 Message::Linear(film) => {
                     final_film = Some(film);
@@ -557,6 +584,7 @@ mod native {
                 frames += 1;
                 extents.push((film.width, film.height));
             },
+            |_| {},
         )
         .expect("the CPU oracle renders through the live path");
 
@@ -565,6 +593,113 @@ mod native {
         assert_eq!((image.width, image.height), (32, 32));
         assert_eq!(image.samples, 16);
         assert!(image.rgba.iter().any(|v| *v > 0.0), "the frame is black");
+    }
+
+    /// Q3: the denoise status reaches the host through `Status::denoise`, and
+    /// a method the build cannot run names its fallback instead of hiding it.
+    #[test]
+    fn denoise_status_reaches_the_live_callback() {
+        crate::tests::use_installed_resources();
+        let mut settings = cube_settings(16);
+        settings.samples = 4;
+        settings.denoise = true;
+        settings.denoise_method = "auto".into();
+        let control = RenderControl::default();
+        let mut seen: Vec<String> = Vec::new();
+        render_preview_live(
+            &[cube()],
+            &settings,
+            &control,
+            Backend::Cpu,
+            |_| {},
+            |_| {},
+            |status| seen.push(status.denoise.clone()),
+        )
+        .expect("the CPU oracle renders with denoise on");
+
+        let last = seen.last().expect("a status arrived");
+        assert!(
+            last.contains("bilateral") || last.contains("oidn") || last.contains("atrous"),
+            "the status names the filter that ran, got {seen:?}"
+        );
+    }
+
+    /// Q3 comparison probe: RMSE against a high-sample reference plus wall
+    /// time for every denoise arm and sample count. It prints a CSV table; the
+    /// numbers go in the docs/additions todo, not in an assertion, so a
+    /// driver or a macOS version change is reported rather than failing the
+    /// suite.
+    ///
+    /// OIDN is not in the vendored build, so "auto" is the bilateral floor
+    /// here; a build with `third_party/oidn` fills in the OIDN row.
+    ///
+    /// cargo test --release -p operandi-tetopath --features tetopath -- \
+    ///   denoise_sweep --ignored --nocapture
+    #[test]
+    #[ignore = "renders a Metal sweep; run with --ignored --nocapture"]
+    fn denoise_sweep() {
+        crate::tests::use_installed_resources();
+        let size = 128;
+        let control = RenderControl::default();
+        let mut reference_settings = cube_settings(size);
+        reference_settings.samples = 256;
+        reference_settings.denoise = false;
+        reference_settings.time_limit = 120.0;
+        let reference = render_preview(
+            &[cube()],
+            &reference_settings,
+            &control,
+            Backend::Metal,
+            |_| {},
+        )
+        .expect("the reference renders");
+        let reference: Vec<f32> = reference
+            .rgba
+            .chunks(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+
+        println!("spp,arm,status,ms,rmse");
+        for spp in [1u32, 4, 16] {
+            for (arm, method, denoise) in [
+                ("off", "", false),
+                ("auto", "auto", true),
+                ("metalfx", "metalfx", true),
+            ] {
+                let mut settings = cube_settings(size);
+                settings.samples = spp;
+                settings.denoise = denoise;
+                settings.denoise_method = method.into();
+                settings.time_limit = 120.0;
+                let mut last = String::new();
+                let started = Instant::now();
+                let image = render_preview_live(
+                    &[cube()],
+                    &settings,
+                    &control,
+                    Backend::Metal,
+                    |_| {},
+                    |_| {},
+                    |status| {
+                        if !status.denoise.is_empty() {
+                            last = status.denoise.clone();
+                        }
+                    },
+                )
+                .expect("the sweep arm renders");
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                let mut squared = 0.0f64;
+                for (i, pixel) in image.rgba.chunks(4).enumerate() {
+                    for c in 0..3 {
+                        let d = f64::from(pixel[c]) - f64::from(reference[i * 3 + c]);
+                        squared += d * d;
+                    }
+                }
+                let count = image.rgba.len() / 4 * 3;
+                let rmse = (squared / count as f64).sqrt();
+                println!("{spp},{arm},{last},{ms:.1},{rmse:.6}");
+            }
+        }
     }
 
     /// A camera-facing quad at z = 0, two units across, with UVs from (0, 0)
@@ -1280,6 +1415,7 @@ mod native {
             Backend::Cpu,
             |_| {},
             |_| panic!("a cancelled render must not publish a frame"),
+            |_| {},
         );
         assert!(result.is_err(), "a cancelled render must return an error");
     }
@@ -1307,6 +1443,7 @@ mod native {
                 extents.push((film.width, film.height));
                 eprintln!("progressive frame {frames}");
             },
+            |_| {},
         )
         .expect("Metal renders progressively");
 

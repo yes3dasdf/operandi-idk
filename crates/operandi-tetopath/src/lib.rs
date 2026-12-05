@@ -23,7 +23,7 @@ pub mod preview;
 pub mod scene;
 
 /// Version of the C interface this crate speaks (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: i32 = 2;
+pub const OT_ABI_VERSION: i32 = 3;
 
 /// What a build without the renderer says.
 pub const NOT_INCLUDED: &str = "This build of Operandi doesn't include the tetopath renderer. Run \
@@ -75,6 +75,10 @@ pub struct Status {
     pub scene_reused: bool,
     /// The backend reused its retained plan.
     pub plan_reused: bool,
+    /// The filter that actually ran on the last publish, in tetopath's own
+    /// words ("off", "metalfx", "oidn ...", "bilateral fallback: ...", or a
+    /// named deferral). Empty before the first publish.
+    pub denoise: String,
 }
 
 /// How a generation runs.
@@ -555,6 +559,7 @@ unsafe extern "C" fn on_status(user: *mut std::ffi::c_void, status: *const nativ
         error: c_string(raw.error),
         scene_reused: raw.scene_reused != 0,
         plan_reused: raw.plan_reused != 0,
+        denoise: c_string(raw.denoise),
     }));
 }
 

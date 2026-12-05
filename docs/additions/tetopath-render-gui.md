@@ -120,9 +120,21 @@ sends them, the Preview's Noise Threshold becomes `adaptiveStrength` 1:1
 - **Dither** — next: an app-side ordered dither at 8-bit quantization, with a
   strength row. tetopath's channel can carry it later if we move display into
   the renderer.
-- **Denoise** — Cycles only today (the Preview's Denoise checkbox). tetopath
-  has no denoise layer in this build; the packet reports it as unsupported
-  rather than pretending.
+- **Denoise** — request and status landed 2026-12-05; the visible film is
+  still MetalFX-only. The Preview's Denoise checkbox emits one tetopath
+  `Denoise` post layer: the engine's own filter (`auto`, OIDN when the build
+  has it, the bilateral floor otherwise) or the opt-in MetalFX temporal
+  filter when **MetalFX Denoise** is checked. tetopath's
+  `SupervisorStatus.denoise` crosses the C ABI (`OtStatus.denoise`, ABI v3)
+  and the Preview's status bar shows what ran, including a named fallback
+  ("denoise: metalfx", "denoise: bilateral fallback: …"). Raw film, AOVs and
+  file output stay un-denoised. Note that the engine's bilateral/OIDN/atrous
+  denoise is a *display-stage* post: the linear film the Preview reads is raw
+  unless MetalFX ran, so those methods report a status but do not change the
+  picture yet (Q3b in the integration TODO). Only MetalFX is visible. The
+  comparison sweep is `denoise_sweep` in
+  `crates/operandi-tetopath/src/preview.rs`; OIDN needs a tetopath build with
+  `third_party/oidn`.
 - **Bloom / glare / vignette** — tetopath has post layers but no kernel knob
   exposes them yet. Keep them out of the panel until the engine's settings
   exist; add a row only with a matching channel.

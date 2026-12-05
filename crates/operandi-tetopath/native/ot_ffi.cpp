@@ -25,6 +25,11 @@ struct OtSession {
   tetopath::Scene scene;
   std::string base_dir;  // payload paths resolve relative to this
   bool have_scene = false;
+  // The last denoise line forwarded from a publish, so the per-publish frame
+  // callback only sends a status when it changes (the Rust side already
+  // dedupes, but this keeps the channel from filling at the publish rate).
+  std::string last_denoise;
+  bool have_denoise = false;
   std::unique_ptr<tetopath::RenderSupervisor> supervisor;
   // Worker and control threads both write/read the error string.
   std::mutex error_mu;
@@ -62,6 +67,7 @@ OtStatus map_status(const tetopath::SupervisorStatus& status) {
   out.error = status.error.c_str();
   out.scene_reused = status.scene_reused ? 1 : 0;
   out.plan_reused = status.plan_reused ? 1 : 0;
+  out.denoise = status.denoise.c_str();
   return out;
 }
 
@@ -108,9 +114,21 @@ OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
     auto* session = new OtSession();
     session->cb = *callbacks;
     session->supervisor = std::make_unique<tetopath::RenderSupervisor>(
-        // FrameFn: display bytes; the Rust side ignores them for now (the
-        // linear film arrives through on_result / ot_snapshot_film).
-        [](const unsigned char*, int, int, tetopath::SupervisorStatus) {},
+        // FrameFn: the display bytes are ignored for now (the linear film
+        // arrives through on_result / ot_snapshot_film), but the publish
+        // status carries the live denoise line, so forward it. Status
+        // callbacks are cheap by contract (the Rust side copies into a
+        // channel), so an extra one per publish is safe.
+        [session](const unsigned char*, int, int,
+                  tetopath::SupervisorStatus status) {
+          if (!session->have_denoise ||
+              session->last_denoise != status.denoise) {
+            session->have_denoise = true;
+            session->last_denoise = status.denoise;
+            const OtStatus mapped = map_status(status);
+            session->cb.on_status(session->cb.user, &mapped);
+          }
+        },
         [session](tetopath::SupervisorStatus status) {
           const OtStatus mapped = map_status(status);
           session->cb.on_status(session->cb.user, &mapped);

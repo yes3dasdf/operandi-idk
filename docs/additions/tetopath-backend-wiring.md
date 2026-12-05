@@ -27,8 +27,8 @@ reports these).
 | Sheen tint | `Input::SheenTint` | `sheenColor` | **Fixed 2026-12-03:** Cycles' Sheen Tint and tetopath's `sheenColor` are both a colour multiplied into the sheen lobe; written 1:1 (white default). |
 | Coat tint | `Input::CoatTint` | no channel | **Fixed 2026-12-03:** a non-white tint with a coat on is reported; tetopath's coat stays clear. |
 | Dispersion | `Input::DispersionScale`, `Input::DispersionAbbe` | `dispersionMode`, `dispersion`, `dispersionScale` | **Fixed 2026-12-03:** a non-zero scale writes Abbe mode with the same Abbe number and scale (Cycles' two Principled sockets are OpenPBR's, OPM-Q02). tetopath resolves them to a Cauchy pair at plan time. |
-| AOVs / Render Output passes | `Settings.passes`, `Settings.values` | `OtConfig.aov_mask` + AOV buffers | The ABI carries the mask but only returns beauty. Needs an AOV snapshot or callback (ABI v3). |
-| Denoise | `Settings.denoise` | supervisor denoise config | The ABI has no denoise fields; the linear film is raw. tetopath's denoiser is a display-stage post. |
+| AOVs / Render Output passes | `Settings.passes`, `Settings.values` | `OtConfig.aov_mask` + AOV buffers | The ABI carries the mask but only returns beauty. Needs an AOV snapshot or callback (ABI v4; v3 added the denoise status). |
+| Denoise | `Settings.denoise`, `Settings.denoise_method` | `Denoise` post layer + `SupervisorStatus.denoise` | **Requested 2026-12-05:** the packet emits one `Denoise` post layer with `auto`/`oidn`/`atrous`/`metalfx`; `auto`/`oidn` use OIDN when built and the bilateral floor otherwise. It stays display-only (raw film/AOVs untouched), and `OtStatus.denoise` (ABI v3) names what ran or the fallback. Because it is display-stage, only MetalFX changes the linear film the Preview reads; the other methods need a denoised film (integration TODO Q3b). |
 | Light groups | `Settings.light_groups` | `PlanLight.collection` + group AOVs | Blocked on AOV delivery. |
 | Light linking | `SceneLight.light_membership`, `RenderMesh.light_set` | `PlanLight.include`/`exclude` (object/collection names) | The sets-to-names mapping is not built. |
 | Displacement | `RenderShader.displacement` | `PlanMaterial.displacement_*` | **Fixed 2026-12-04:** a Checker/Noise height writes `displacementAmount` (the Displacement Distance) and `displacementZero` 0, with each zone folded to its height so the plan-time bake reads the same offset. Image displacement, stacked layers and nodes are reported (tetopath loads plan images after mesh construction), and a zone outside −1..1 is reported because the bake has no clamp. |
@@ -84,8 +84,11 @@ These stay in the capability panel's "Not supported yet" list.
 1. **Ray depths, Maximum Radiance, World Lights Diffuse** — done 2026-12-03.
 2. **Coat IOR, sheen tint, dispersion** — done 2026-12-03. Diffuse model
    stays reported, because tetopath's Oren-Nayar has no roughness of its own.
-3. **AOV delivery** — ABI v3; unlocks Render Output passes and light groups.
-4. **Denoise** — ABI fields plus a display-stage decision.
+3. **AOV delivery** — ABI v4 (v3 carried the denoise status); unlocks Render
+   Output passes and light groups.
+4. **Denoise** — done 2026-12-05: both arms, the status line across ABI v3,
+   and the comparison probe. OIDN still needs a build with
+   `third_party/oidn`.
 5. **Displacement** — procedural done 2026-12-04; image displacement still
    needs a tetopath change (plan images load after mesh construction).
 6. **Light groups / linking** — after AOV delivery and the sets-to-names

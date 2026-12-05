@@ -169,6 +169,9 @@ enum Message {
         summary: String,
         entries: Vec<String>,
     },
+    /// tetopath's denoise status: the filter that actually ran, or its named
+    /// fallback (W7).
+    Denoise(String),
 }
 
 struct Job {
@@ -214,6 +217,9 @@ pub(crate) struct PreviewState {
     note: Option<String>,
     /// Every entry of the last tetopath report, for the capabilities panel.
     report: Option<Vec<String>>,
+    /// tetopath's last denoise line (W7): the filter that ran, or its named
+    /// fallback. The status bar shows it; cleared when a render restarts.
+    denoise: Option<String>,
     /// The capabilities panel is open.
     capabilities_open: bool,
     pub(crate) lut: Lut,
@@ -280,6 +286,7 @@ impl Default for PreviewState {
             engine: Engine::Tetopath,
             note: None,
             report: None,
+            denoise: None,
             capabilities_open: false,
             lut: Lut::Srgb,
             shading: Shading::Full,
@@ -618,6 +625,7 @@ impl Operandi {
         p.request = None;
         p.note = None;
         p.report = None;
+        p.denoise = None;
         p.capabilities_open = false;
         p.pending = None;
         p.finished = false;
@@ -798,6 +806,7 @@ impl Operandi {
         self.preview.pending = None;
         self.preview.note = None;
         self.preview.report = None;
+        self.preview.denoise = None;
         self.preview.applied_serial = self.preview.scene_serial;
         let engine = self.preview.engine;
         let Some(request) = self.preview_request() else {
@@ -871,6 +880,11 @@ impl Operandi {
                             }
                         }
                     };
+                    let mut send_status = |status: &operandi_tetopath::Status| {
+                        if !status.denoise.is_empty() {
+                            let _ = tx.send(Message::Denoise(status.denoise.clone()));
+                        }
+                    };
                     let result = operandi_tetopath::preview::render_preview_live(
                         &meshes,
                         &settings,
@@ -878,6 +892,7 @@ impl Operandi {
                         backend,
                         &mut send_note,
                         &mut send_frame,
+                        &mut send_status,
                     );
                     let _ = tx.send(Message::Done(result));
                     return;
@@ -1062,6 +1077,7 @@ impl Operandi {
                     p.note = (!summary.is_empty()).then_some(summary);
                     p.report = Some(entries);
                 }
+                Ok(Message::Denoise(text)) => p.denoise = Some(text),
                 Ok(Message::Coarse(image)) => {
                     job.full = true;
                     job.seen = job.control.progress().preview_generation;
@@ -2268,6 +2284,15 @@ impl Operandi {
         let left = match preview_kit_note(&self.editor.scene) {
             Some(note) => format!("{left} · {note}"),
             None => left,
+        };
+        // W7: tetopath names the filter that actually denoised, including a
+        // named fallback; Cycles has no such status line.
+        let left = match (
+            self.preview.engine,
+            preview::denoise_note(self.preview.denoise.as_deref()),
+        ) {
+            (Engine::Tetopath, Some(note)) => format!("{left} · denoise: {note}"),
+            _ => left,
         };
         let color = Color32::from_gray(200);
         let font = egui::FontId::proportional(12.);

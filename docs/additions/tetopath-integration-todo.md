@@ -118,8 +118,8 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
 [tetopath-live-renderer.md](tetopath-live-renderer.md) M3.
 
 - [ ] **Q1. ABI v3 for AOVs.** `OtConfig.aov_mask` exists but only beauty
-      comes back. Add an AOV snapshot or callback (bump `OT_ABI_VERSION`;
-      never expose C++ types). Files: `crates/operandi-tetopath/native/ot.h`,
+      comes back. Add an AOV snapshot or callback (bump `OT_ABI_VERSION` to
+      v4; v3 added the denoise status; never expose C++ types). Files: `crates/operandi-tetopath/native/ot.h`,
       `native.rs`, `lib.rs`, `live.rs`; tetopath `OtConfig`/AOV buffers.
       Tests: version mismatch refused; each requested pass returns a buffer;
       no callback after destroy. *Size L.*
@@ -127,14 +127,35 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
       ABI mask, save EXR/PNG as the existing render outputs do, and report
       unsupported passes. Files: `render_outputs_save_tests.rs`,
       `render_item_ui.rs`, `packet.rs`. *Size M.*
-- [ ] **Q3. Denoise.** MetalFX temporal denoise is wired opt-in
-      (2026-12-04): Preview Settings adds "MetalFX Denoise" (off by
-      default), the packet emits a `Denoise` post layer with
-      `method = "metalfx"`, and tetopath runs it on the raw film before
-      display (its `SupervisorStatus.denoise` names a fallback). Still open:
-      surface that status through `OtStatus` (with Q1's ABI v3), the
-      auto/OIDN arm, and the comparison sweep. Tests: the packet emits the
-      item; the request carries the method and turns Denoise on. *Size M.*
+- [x] **Q3. Denoise: request, status, sweep.** (2026-12-05) The Preview's
+      Denoise checkbox emits one tetopath `Denoise` post layer; `auto`/`oidn`
+      use OIDN when the build has it and the bilateral floor otherwise,
+      `atrous` names the CPU oracle, and the opt-in MetalFX toggle requests
+      the temporal filter falling back with a named status. The engine's
+      `SupervisorStatus.denoise` now crosses the C ABI as `OtStatus.denoise`
+      (ABI v3; every publish forwards a changed line, not only the terminal
+      status) and the Preview's status bar shows the line ("denoise:
+      metalfx", "denoise: bilateral fallback: …"), cleared when a render
+      restarts. Tests: the packet emits every method by name and no longer
+      reports denoise as unsupported; the live callback receives a non-empty
+      status; the status-bar helper hides "off". The comparison probe
+      `denoise_sweep` prints RMSE against a 256-spp reference and wall time
+      for off/auto/metalfx at 1/4/16 spp, with the 2026-12-05 numbers in
+      [denoise-sweep-2026-12-05.md](denoise-sweep-2026-12-05.md).
+      *Done 2026-12-05.*
+- [ ] **Q3b. A denoised film the Preview can see.** The sweep showed the
+      `auto` arm is RMSE-identical to `off`: that is tetopath's design, not a
+      dead filter. Its bilateral/OIDN/atrous denoise is a display-stage post,
+      and the linear film snapshot the Preview reads is raw unless MetalFX
+      ran (`supervisor.cpp`: `effective_film()` is raw or `metalfx_film`).
+      So `auto`/`oidn`/`atrous` currently run and are reported in the status
+      bar but change nothing on screen; only MetalFX is visible. Either
+      tetopath publishes the post-denoised linear film when a non-MetalFX
+      method runs (a tetopath change, then a re-vendor), or the Preview
+      consumes the display bytes for the final frame and accepts that it
+      skips its own tone map. The first keeps the linear pipeline. Probe:
+      re-run `denoise_sweep`; `auto` should stop matching `off`. *Size M,
+      decision needed.*
 - [ ] **Q4. Light groups.** `PlanLight.collection` plus group AOVs; blocked on
       Q1. *Size M.*
 - [ ] **Q5. Light linking.** Sets-to-names mapping for
@@ -182,11 +203,11 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
       writes `pathTerminationPower`, `adaptiveMinSamples` and
       `rayConeFiltering`. Old scenes keep version 27/36; a non-default row
       saves at version 66. NRC still waits on Metal. *Done 2026-12-04.*
-- [ ] **W7. Post.** Dither still open. tetopath denoise has its first arm:
-      MetalFX temporal, opt-in from Preview Settings (2026-12-04), falling
-      back to the regular post denoise on unsupported devices; the auto/OIDN
-      arm and showing the denoise status in the Preview remain. Source:
-      `tetopath-render-gui.md` §Post control. *Size M.*
+- [ ] **W7. Post.** Dither still open. tetopath denoise has its request arm, the
+      status line in the Preview's status bar, and the comparison probe (see
+      Q3); the display-stage filters still need a film the Preview can see
+      (Q3b). Dither is the remaining post item. Source:
+      `tetopath-render-gui.md` §Post control. *Size S.*
 
 ## P2 — SDF families and presentation
 
