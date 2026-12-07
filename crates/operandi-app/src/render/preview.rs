@@ -282,6 +282,11 @@ pub struct Saved {
     /// Display exposure in stops (EV): +1 doubles the light. Applied to the
     /// linear film before the LUT, for both engines.
     pub exposure_ev: f32,
+    /// W7: ordered dither on the 8-bit picture, to break banding in smooth
+    /// gradients. Off by default, like the other display extras.
+    pub dither: bool,
+    /// Dither amount: 0 = none, 1 = one 8-bit step peak to peak.
+    pub dither_strength: f32,
     pub show_controls: bool,
     pub show_status_bar: bool,
     /// Header rows shown (the small triangle at the top right).
@@ -301,6 +306,8 @@ impl Default for Saved {
             denoise: true,
             denoise_metalfx: false,
             exposure_ev: 0.0,
+            dither: false,
+            dither_strength: 1.0,
             show_controls: true,
             show_status_bar: true,
             show_header: true,
@@ -317,6 +324,8 @@ impl Saved {
             && (0.0..=1.0).contains(&self.threshold)
             && self.exposure_ev.is_finite()
             && (-20.0..=20.0).contains(&self.exposure_ev)
+            && self.dither_strength.is_finite()
+            && (0.0..=1.0).contains(&self.dither_strength)
             && self
                 .size
                 .iter()
@@ -333,6 +342,13 @@ impl Saved {
             .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
             .filter(Self::valid)
             .unwrap_or_default()
+    }
+    /// The display dither these settings ask for.
+    pub fn display_dither(&self) -> Dither {
+        Dither {
+            on: self.dither,
+            strength: self.dither_strength,
+        }
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
@@ -413,6 +429,17 @@ impl Request {
         s
     }
 
+    /// The Preview's settings for the tetopath engine: the scene's Render
+    /// Outputs ride along as `passes`/`values`, so the packet can ask for the
+    /// AOVs it can produce and report the rest (Q2).
+    pub fn tetopath_settings(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
+        let mut s = self.settings(scene);
+        let outputs = scene.shading_tree().render_outputs();
+        s.passes = operandi_cycles::output_passes(&outputs);
+        s.values = operandi_cycles::output_values(&outputs);
+        s
+    }
+
     /// The coarse first pass: big pixels, one sample. It denoises when the
     /// full pass does: the kept Cycles session starts afresh when Denoise
     /// changes between renders (operandi_cycles::Session), which would
@@ -483,13 +510,160 @@ pub fn renders_differently(a: &operandi_core::Scene, b: &operandi_core::Scene) -
     })
 }
 
+/// The part of a saved Preview picture the Render Outputs read (Q2): its
+/// linear pixels, how many samples they took, and the AOV planes tetopath
+/// returned with them.
+pub(crate) struct OutputPicture<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [f32],
+    pub samples: u32,
+    pub passes: &'a [(operandi_cycles::Pass, Vec<f32>)],
+}
+
+/// Writes the Render Outputs tetopath produced (its AOVs) beside a saved
+/// Preview picture (Q2). Only the outputs
+/// [`operandi_tetopath::output_supported`] names are written; the Preview's
+/// capability panel names the rest, so nothing is silently black.
+pub(crate) fn save_render_outputs(
+    outputs: &[operandi_core::render_outputs::RenderOutput],
+    path: &std::path::Path,
+    picture: OutputPicture<'_>,
+    options: crate::file_io_preferences::ImageOptions,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    use operandi_core::shader_tree::OutputEffect;
+    let OutputPicture {
+        width,
+        height,
+        rgba,
+        samples,
+        passes,
+    } = picture;
+    let count = width as usize * height as usize;
+    let mut rgba = rgba.to_vec();
+    // tetopath's depth pass is 0 where the ray missed; the film has no alpha
+    // to say so, and the Depth output reads the alpha to choose its far
+    // value. Derive it from the depth plane.
+    if let Some((_, depth)) = passes
+        .iter()
+        .find(|(pass, _)| *pass == operandi_cycles::Pass::Depth)
+    {
+        for i in 0..count.min(depth.len() / 4) {
+            rgba[i * 4 + 3] = if depth[i * 4] > 0.0 { 1.0 } else { 0.0 };
+        }
+    }
+    let image = operandi_cycles::Image {
+        width,
+        height,
+        rgba,
+        device: String::new(),
+        used_gpu: false,
+        denoised: false,
+        samples: samples.max(1),
+        light_groups: Vec::new(),
+        passes: passes.to_vec(),
+        values: Vec::new(),
+        cryptomatte_manifests: Vec::new(),
+    };
+    let pictures = operandi_cycles::output_pictures_in(outputs, &image, &Default::default());
+    let mut written = Vec::new();
+    for (output, (_, output_rgba)) in outputs.iter().zip(pictures) {
+        if !operandi_tetopath::output_supported(output.effect, output.in_group) {
+            continue;
+        }
+        // The picture already is Final Color and carries Alpha.
+        if matches!(
+            output.effect,
+            OutputEffect::FinalColor | OutputEffect::Alpha
+        ) {
+            continue;
+        }
+        let meta = crate::image_viewer::OutputMeta::of(output);
+        let (file, format) = crate::render_ui::output_file(path, output);
+        match format {
+            Some(format) => crate::image_viewer::save_output(
+                &file,
+                &output_rgba,
+                width,
+                height,
+                format,
+                meta,
+                crate::image_viewer::ViewTransform::Srgb,
+                options,
+            )?,
+            None => crate::file_io_preferences::save_rgba(
+                &file,
+                &crate::render_ui::rgba8(
+                    &output_rgba,
+                    meta.writes_srgb(
+                        crate::image_viewer::SaveFormat::Png8,
+                        crate::image_viewer::ViewTransform::Srgb,
+                    ),
+                ),
+                width,
+                height,
+                options,
+            )?,
+        }
+        written.push(file);
+    }
+    Ok(written)
+}
+
+/// Ordered 8×8 Bayer thresholds (0..63): the classic pattern that turns a
+/// smooth 8-bit ramp into even texture instead of hard bands.
+const BAYER8: [u8; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60,
+    28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15,
+    47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+];
+
+/// Display dither (W7): an ordered offset added just before the picture is
+/// quantized to 8 bits, so smooth gradients step less visibly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dither {
+    pub on: bool,
+    /// 0 = none, 1 = half a step either side (one 8-bit step peak to peak).
+    pub strength: f32,
+}
+
+impl Default for Dither {
+    fn default() -> Self {
+        // Off, but at the strength a switched-on dither starts from.
+        Self {
+            on: false,
+            strength: 1.0,
+        }
+    }
+}
+
+impl Dither {
+    /// The offset in 8-bit levels for the pixel at `(x, y)`.
+    fn offset(&self, x: usize, y: usize) -> f32 {
+        if !self.on || !self.strength.is_finite() {
+            return 0.0;
+        }
+        let threshold = (BAYER8[(y % 8) * 8 + (x % 8)] as f32 + 0.5) / 64.0;
+        (threshold - 0.5) * self.strength.clamp(0.0, 1.0)
+    }
+}
+
 /// Linear RGBA to 8-bit RGBA for the screen and saved PNG/JPEG pictures,
 /// through the display exposure, the effect and the LUT.
 ///
 /// `exposure_ev` is in stops: the linear film is multiplied by `2^EV`.
-pub fn display_pixels(rgba: &[f32], effect: Effect, lut: Lut, exposure_ev: f32) -> Vec<u8> {
+/// `width` is the picture's pixel width; it places the dither pattern.
+pub fn display_pixels(
+    rgba: &[f32],
+    width: usize,
+    effect: Effect,
+    lut: Lut,
+    exposure_ev: f32,
+    dither: Dither,
+) -> Vec<u8> {
     let gain = exposure_gain(exposure_ev);
-    let encode = |v: f32, gain: f32| -> u8 {
+    let width = width.max(1);
+    let encode = |v: f32, gain: f32, offset: f32| -> u8 {
         let v = (v * gain).max(0.0);
         let s = match lut {
             Lut::Srgb if v <= 0.003_130_8 => v * 12.92,
@@ -497,23 +671,28 @@ pub fn display_pixels(rgba: &[f32], effect: Effect, lut: Lut, exposure_ev: f32) 
             Lut::Aces => aces_tonemap(v),
             Lut::Linear => v,
         };
-        (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        (s.clamp(0.0, 1.0) * 255.0 + 0.5 + offset).clamp(0.0, 255.0) as u8
     };
     rgba.as_chunks::<4>()
         .0
         .iter()
-        .flat_map(|p| match effect {
-            // Exposure changes light, not coverage.
-            Effect::Alpha => {
-                let a = encode(p[3], 1.0);
-                [a, a, a, 255]
+        .enumerate()
+        .flat_map(|(i, p)| {
+            let offset = dither.offset(i % width, i / width);
+            match effect {
+                // Exposure changes light, not coverage, and dithering the
+                // coverage view would invent texture the renderer didn't.
+                Effect::Alpha => {
+                    let a = encode(p[3], 1.0, 0.0);
+                    [a, a, a, 255]
+                }
+                Effect::Shading | Effect::FinalColour => [
+                    encode(p[0], gain, offset),
+                    encode(p[1], gain, offset),
+                    encode(p[2], gain, offset),
+                    255,
+                ],
             }
-            Effect::Shading | Effect::FinalColour => [
-                encode(p[0], gain),
-                encode(p[1], gain),
-                encode(p[2], gain),
-                255,
-            ],
         })
         .collect()
 }
@@ -734,17 +913,21 @@ mod tests {
     #[test]
     fn effects_and_luts_change_the_screen_pixels() {
         let px = [0.5, 0.25, 0.0, 0.5];
+        let plain = Dither::default();
         assert_eq!(
-            display_pixels(&px, Effect::Shading, Lut::Linear, 0.0),
+            display_pixels(&px, 1, Effect::Shading, Lut::Linear, 0.0, plain),
             [128, 64, 0, 255]
         );
-        let srgb = display_pixels(&px, Effect::FinalColour, Lut::Srgb, 0.0);
-        assert_eq!(srgb, display_pixels(&px, Effect::Shading, Lut::Srgb, 0.0));
+        let srgb = display_pixels(&px, 1, Effect::FinalColour, Lut::Srgb, 0.0, plain);
+        assert_eq!(
+            srgb,
+            display_pixels(&px, 1, Effect::Shading, Lut::Srgb, 0.0, plain)
+        );
         assert!(srgb[0] > 128);
-        let aces = display_pixels(&px, Effect::Shading, Lut::Aces, 0.0);
+        let aces = display_pixels(&px, 1, Effect::Shading, Lut::Aces, 0.0, plain);
         assert_ne!(aces, srgb, "ACES is its own curve");
         assert_eq!(
-            display_pixels(&px, Effect::Alpha, Lut::Linear, 0.0),
+            display_pixels(&px, 1, Effect::Alpha, Lut::Linear, 0.0, plain),
             [128, 128, 128, 255]
         );
     }
@@ -752,13 +935,14 @@ mod tests {
     #[test]
     fn exposure_is_stops_applied_before_the_lut() {
         let px = [0.5, 0.25, 0.125, 1.0];
+        let plain = Dither::default();
         assert_eq!(
-            display_pixels(&px, Effect::Shading, Lut::Linear, 1.0),
+            display_pixels(&px, 1, Effect::Shading, Lut::Linear, 1.0, plain),
             [255, 128, 64, 255],
             "+1 EV doubles the light"
         );
         assert_eq!(
-            display_pixels(&px, Effect::Shading, Lut::Linear, -1.0),
+            display_pixels(&px, 1, Effect::Shading, Lut::Linear, -1.0, plain),
             [64, 32, 16, 255]
         );
         assert_eq!(exposure_gain(0.0), 1.0);
@@ -766,9 +950,82 @@ mod tests {
         assert_eq!(exposure_gain(f32::NAN), 1.0);
         // Alpha is coverage, not light.
         assert_eq!(
-            display_pixels(&[0.0, 0.0, 0.0, 0.5], Effect::Alpha, Lut::Linear, 2.0),
+            display_pixels(
+                &[0.0, 0.0, 0.0, 0.5],
+                1,
+                Effect::Alpha,
+                Lut::Linear,
+                2.0,
+                plain
+            ),
             [128, 128, 128, 255]
         );
+    }
+
+    #[test]
+    fn ordered_dither_breaks_bands_without_moving_colour() {
+        // A flat grey across a whole 8×8 tile: plain it is one value, with
+        // dither it toggles between the two neighbouring 8-bit levels.
+        let width = 8;
+        let grey = 0.5f32;
+        let px: Vec<f32> = (0..width * 8)
+            .flat_map(|_| [grey, grey, grey, 1.0])
+            .collect();
+        let plain = display_pixels(
+            &px,
+            width,
+            Effect::Shading,
+            Lut::Linear,
+            0.0,
+            Dither::default(),
+        );
+        let on = Dither {
+            on: true,
+            strength: 1.0,
+        };
+        let dithered = display_pixels(&px, width, Effect::Shading, Lut::Linear, 0.0, on);
+        assert_ne!(dithered, plain, "dither changed nothing");
+        for (p, d) in plain.iter().zip(&dithered) {
+            assert!(
+                d.abs_diff(*p) <= 1,
+                "dither moved {p} by more than one 8-bit step ({d})"
+            );
+        }
+        // Half the tile lands on each side, so the ramp looks even, and
+        // the average stays where the plain picture was.
+        let low = dithered.iter().filter(|v| **v == plain[0] - 1).count();
+        let rgb: Vec<u8> = dithered
+            .chunks(4)
+            .flat_map(|p| p[..3].iter().copied())
+            .collect();
+        let sum: u64 = rgb.iter().map(|v| u64::from(*v)).sum();
+        assert!(low > 0, "no pixel went below the plain level");
+        let mean = sum as f32 / rgb.len() as f32;
+        assert!(
+            (mean - f32::from(plain[0])).abs() < 0.6,
+            "dither shifted the average: {mean} vs {}",
+            plain[0]
+        );
+        // Strength 0 means no dither at all.
+        let off = Dither {
+            on: true,
+            strength: 0.0,
+        };
+        assert_eq!(
+            display_pixels(&px, width, Effect::Shading, Lut::Linear, 0.0, off),
+            plain
+        );
+    }
+
+    #[test]
+    fn dither_leaves_black_and_white_alone() {
+        let px = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let on = Dither {
+            on: true,
+            strength: 1.0,
+        };
+        let out = display_pixels(&px, 2, Effect::Shading, Lut::Linear, 0.0, on);
+        assert_eq!(out, [0, 0, 0, 255, 255, 255, 255, 255]);
     }
 
     #[test]
@@ -818,6 +1075,32 @@ mod tests {
         assert!(renders_differently(&a, &a.clone().tap_visible()));
     }
 
+    /// Phase C: keying an SDF value poses the document, so moving the
+    /// playhead is an edit the Preview restarts on; a still frame would
+    /// leave the fractal frozen.
+    #[test]
+    fn a_keyed_sdf_value_restarts_the_preview() {
+        use operandi_core::animation::{ChannelKey, at_frames};
+        use operandi_core::item_list::AddItemKind;
+
+        let mut e = operandi_core::Editor::default();
+        e.dispatch(operandi_core::Command::AddItem(AddItemKind::Mandelbulb))
+            .unwrap();
+        let id = e.scene.active().unwrap().id;
+        let rate = e.scene.time.rate;
+        let key = ChannelKey::new(id, "power");
+        for (frame, power) in [(0., 8.0), (24., 12.0)] {
+            e.set_current_time(at_frames(rate, frame), false).unwrap();
+            e.scene.item_mut(id).unwrap().sdf.as_mut().unwrap().power = power;
+            e.key_channels(std::slice::from_ref(&key), "test").unwrap();
+        }
+
+        e.set_current_time(at_frames(rate, 0.), false).unwrap();
+        let first = e.scene.clone();
+        e.set_current_time(at_frames(rate, 24.), false).unwrap();
+        assert!(renders_differently(&first, &e.scene));
+    }
+
     trait TapVisible {
         fn tap_visible(self) -> Self;
     }
@@ -847,6 +1130,9 @@ mod tests {
         assert_eq!(old.samples, 64);
         assert_eq!(old.exposure_ev, 0.0);
         assert!(!old.denoise_metalfx, "MetalFX is opt-in");
+        assert!(!old.dither, "Dither is off by default");
+        assert_eq!(old.dither_strength, 1.0);
+        assert_eq!(old.display_dither(), Dither::default());
         // Nonsense is rejected.
         std::fs::write(&path, br#"{"version":1,"samples":0}"#).unwrap();
         assert_eq!(Saved::load(&path), Saved::default());
@@ -855,6 +1141,23 @@ mod tests {
         assert!(!bad.valid());
         bad.exposure_ev = 25.0;
         assert!(!bad.valid(), "exposure stops are limited to +-20 EV");
+        bad.exposure_ev = 0.0;
+        bad.dither_strength = 1.5;
+        assert!(!bad.valid(), "dither strength is limited to 0..1");
+        bad.dither_strength = f32::NAN;
+        assert!(!bad.valid());
+        let display = Saved {
+            dither: true,
+            dither_strength: 0.25,
+            ..Default::default()
+        };
+        assert_eq!(
+            display.display_dither(),
+            Dither {
+                on: true,
+                strength: 0.25
+            }
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

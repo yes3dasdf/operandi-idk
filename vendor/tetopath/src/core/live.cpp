@@ -262,7 +262,11 @@ bool is_sdf_field_channel(const std::string& name) {
          name == "maxDistance" || name == "power" ||
          name == "iterations" || name == "bailout" ||
          name == "juliaC" || name == "juliaW" || name == "foldScale" ||
-         name == "minRadius" || name == "fixedRadius";
+         name == "minRadius" || name == "fixedRadius" ||
+         name == "inversionRadius" || name == "similarityScale" ||
+         name == "boxLimit" || name == "boxRotation" ||
+         name == "boxRotationAngle" || name == "boxRotationOn" ||
+         name == "variant" || name == "stepScale";
 }
 
 bool is_shading_channel(const std::string& name) {

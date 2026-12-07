@@ -704,6 +704,11 @@ fn soft_light(
         visible_to_camera: false,
         affects_diffuse: true,
         affects_specular: true,
+        shadow_samples: 1,
+        shadow_softness: 0.0,
+        shadow_bias: 0.0,
+        two_sided: false,
+        role: operandi_core::camera_light::LightRole::Other,
         // The key's square shows as the gloss highlight.
         visible_to_reflection: true,
         visible_to_refraction: true,

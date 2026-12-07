@@ -211,6 +211,9 @@ impl Editor {
                     AddItemKind::Mandelbar => {
                         self.scene.add_mandelbar(None)?;
                     }
+                    AddItemKind::Kleinian => {
+                        self.scene.add_kleinian(None)?;
+                    }
                     AddItemKind::Locator => {
                         self.scene.add_locator()?;
                     }
@@ -256,6 +259,7 @@ impl Editor {
                     AddItemKind::BurningShip => "New Burning Ship",
                     AddItemKind::Celtic => "New Celtic",
                     AddItemKind::Mandelbar => "New Mandelbar",
+                    AddItemKind::Kleinian => "New Kleinian",
                     AddItemKind::Locator => "New Locator",
                     AddItemKind::Environment => "New Environment",
                     AddItemKind::Volume => "New VDB Volume",

@@ -485,6 +485,7 @@ tree-material TreeMaterial
 tree-node-material TreeNodeMaterial
 tree-output TreeOutput
 tree-reference TreeReference
+tree-sdf TreeSdf
 tree-shader TreeShader
 tree-texture TreeTexture
 tree-uv-map TreeUvMap

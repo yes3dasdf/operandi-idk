@@ -116,7 +116,9 @@ This stays short; the detail is in the sections below.
    re-renders rather than reusing the previous plan (the camera/scene
    classification itself is covered by `live.rs` tests); keeping one session
    across jobs is a later step. Richer textures (the plain image slice is
-   in), light calibration and the capability panel are in; AOVs remain.
+   in), light calibration and the capability panel are in; AOV delivery is
+   in (ABI v4, below), and Render Outputs are mapped to it and saved (Q2,
+   2026-12-05).
 5. M2/M3/M4 only from real use, in that order.
 
 Nothing here changes the default build: the feature stays off on all
@@ -331,10 +333,14 @@ have nothing to do with the renderer.
   directly in an egui texture, bypassing Operandi's viewer transform — the
   two engines would then differ for reasons unrelated to the renderer.
 
-The final result uses `ResultFn` (linear + AOVs). Map tetopath AOVs to
-Operandi `Pass` values (`beauty`, `normal`, `depth`, `material`, `albedo`,
-`noise`) and drop the rest until Operandi has an output for them. Report the
-drop.
+The final result uses `ResultFn` (linear + AOVs). The ABI delivers them as
+one `OtAov` callback per requested pass after the film (ABI v4,
+2026-12-05). Map tetopath AOVs to Operandi `Pass` values (`beauty`,
+`normal`, `depth`, `material`, `albedo`, `noise`) and drop the rest until
+Operandi has an output for them. Report the drop. The Rust adapter exposes
+each plane as `Message::Aov`. The Preview maps Render Outputs to the mask
+and saves the supported planes beside its picture (Q2, 2026-12-05); the
+passes tetopath cannot produce are named in the packet report.
 
 ## 6. Translation table
 
@@ -355,7 +361,8 @@ drop.
 | `Settings.region` | unsupported in v1 | Report and render full frame. |
 | `SceneLight.ies` | unsupported | Report. |
 | `SceneLight` portal shape | unsupported | Report. |
-| light groups / light linking | unsupported | Report; do not silently flatten. |
+| light groups | group name carried; group AOVs unsupported | A light's `lpe_label` reaches the `group` channel (a Light Group item matches it); per-group render passes are reported (Q4, 2026-12-05). |
+| light linking | object-name include/exclude | A light's receiver-set mask becomes the shorter `include`/`exclude` list of `meshN`/`sdfN` names; tetopath's Metal transport refuses linked lights, so that packet renders on the CPU (Q5, 2026-12-05). Per-object Receive Shadows is reported. |
 | `RenderShader.node_graph` (Cycles node graph) | `OslShader`/node items if a mapping exists | Unsupported in v1; report and refuse the surface (or fall back to its constant inputs). |
 | instancing, replicators, volumes, curves, USD/VRM extras | not in `RenderMesh` | They either become meshes upstream or are unsupported; keep the existing `scene_meshes_at` filtering. |
 
@@ -511,6 +518,12 @@ ignores the SDF list, so the capability panel names each SDF item under
 Cycles; tetopath's supported list gains it. Breathing it with keyed `power`
 and item scale is the next slice.
 
+**Later (2026-12-04/05).** The clay-only/material-tag limits above are
+superseded by Phase F: each SDF carries a material tag, and the packet emits
+one shared `Material` per tag with the tag's shader-tree surface. Programs
+1–10 followed through the same `OslSdf` item, and breathing landed with
+keyed `power`/scale restarting the Preview (Phase C).
+
 **M2 capability panel (landed 2026-12-03).** The Preview's ⚠ badge shows the
 number of unsupported features and opens an Engine Capabilities window: this
 scene's translation report (every distinct reason, not just the first), what
@@ -606,6 +619,11 @@ Notes:
   a channel and never calls egui from the callback.
 - `OtStatus.generation` is the stale-result guard; the adapter drops frames
   from older generations.
+- As built (ABI v4, 2026-12-05), the result is `on_result` + optional
+  `on_aov(user, const OtAov*)`, one call per requested data pass, with an
+  `OtAov` of channel, extent, components and borrowed floats. `ot_linear`
+  was not needed: the result callback carries the final film and on-demand
+  snapshots carry the progressive ones (M1).
 
 ## 8. Build, packaging and licences
 
@@ -625,9 +643,14 @@ Notes:
 - Feature-gate: `--features tetopath`; default builds must not require the
   library. On non-macOS, the feature is unavailable with a clear message
   (tetopath's GPU backend is Metal; its CPU oracle exists but is not a
-  cross-platform product renderer).
+  cross-platform product renderer). A build without tetopath offers the
+  longer-standing Cycles Preview path instead, and the Engine picker greys
+  out the engine the build lacks.
 - Codesign and notarise the dylib with the app; keep the rpath relative to
-  the bundle.
+  the bundle. `scripts/bundle-dev.sh` and `scripts/release-macos.sh` stage
+  the dylib in `Contents/Frameworks` and the Metal kernels, shader manifest
+  and tetopath licence in `Contents/Resources` through one block in
+  `scripts/macos-app-bundle.sh`; the release signing loop covers the dylib.
 
 ### Licence and clean room
 
@@ -656,8 +679,8 @@ Notes:
 | **M0 — spike** | Build `liboperandi_tetopath`, C ABI, render a hard-coded cube through a camera. | A 64×64 linear frame comes back; cancel and destroy do not crash. |
 | **M1 — live preview** | Scene camera (`scene.render_camera()` / Camera popup), `RenderMesh` → tetopath meshes, constant materials, one sun/sky, progressive frames, pause/resume/finish/cancel. | Move the camera item and the Preview follows; move a cube and it restarts; no viewport-camera fallback. |
 | **M2 — materials/lights** | Principled constants (Specular Ior Level converted to F0, 0.5 → 0.04), plain image textures (landed 2026-12-02), Checker/Noise procedurals on albedo/roughness (landed 2026-12-02), environment layers with HDRI, per-ray visibility and a gradient fallback (landed 2026-12-03), UV-mapped bump/normal maps with their amplitude/scale (landed 2026-12-03), physical light units with a calibration test (landed 2026-12-03) and the capability report panel (landed 2026-12-03); displacement still to do. | A textured, lit test scene matches Cycles closely enough for framing and exposure; unsupported materials say why. |
-| **M3 — quality** | Subdivision, normals/UV seams, denoise, AOVs/EXR, post/display decision, performance and memory. | Golden images, no leaks over repeated starts, 1080p preview at interactive rates. |
-| **M4 — product** | Preferences/engine selector, docs, feature flags, packaging, CI. | Feature-off builds unchanged; feature-on macOS build signed; Windows/Linux still build. |
+| **M3 — quality** | Subdivision, normals/UV seams, denoise, AOVs/EXR, post/display decision, performance and memory. | Golden images, no leaks over repeated starts, 1080p preview at interactive rates. Measured 2026-12-06: a warm 1080p restart puts its first frame up in ~30 ms and RSS stays flat over 12 starts ([preview-performance-2026-12-06.md](preview-performance-2026-12-06.md)). |
+| **M4 — product** | Preferences/engine selector, docs, feature flags, packaging, CI. | Feature-off builds unchanged; feature-on macOS build signed; Windows/Linux still build. Checked 2026-12-06: the Engine picker falls back to Cycles without tetopath, all four feature combinations compile, the release script stages the dylib/kernels/licence, the About licence line follows the GPL-3.0-only combined distribution, and the Guide has a Preview page. A signed/notarized release is still a maintainer-Mac run. |
 | **M5 — optional** | Final Render window, region rendering, temporary camera override, OSL/MaterialX features. | Decide from real use, not upfront. |
 
 ## 10. Test plan
@@ -673,10 +696,19 @@ Notes:
 - **Translation:** unit tests for mesh UVs/normals/transform, light shapes,
   material constants, unsupported-op reports.
 - **Golden renders:** same `.mrx` through the tetopath CLI and through the
-  library (byte-identical for a fixed backend/spp); same scene through Cycles
-  and tetopath with a perceptual tolerance for framing/exposure only.
+  library (byte-identical for a fixed backend/spp; the opt-in test
+  `tetopath_cli_and_library_render_the_same_film` compares the CLI's
+  `bench --cpu` film hash with the library's, 2026-12-06); same scene through
+  Cycles and tetopath with a perceptual tolerance for framing/exposure only
+  (`cycles_and_tetopath_agree_on_framing_and_exposure`, 2026-12-06: one box
+  at 160×120, 32 spp; measured exposure ratio 0.954, centroid offset 0.001
+  of the frame, silhouette area ratio 0.994).
 - **Memory/threads:** no leaked Metal objects; callbacks are `Send`; no UI
-  calls off the main thread.
+  calls off the main thread. The P2 probes
+  `preview_performance_sweep` and
+  `preview_repeated_starts_do_not_grow_memory` print 1080p latency and check
+  RSS over repeated starts; numbers in
+  [preview-performance-2026-12-06.md](preview-performance-2026-12-06.md).
 - **Build matrix:** `--features cycles`, `--features tetopath`, both, neither;
   macOS arm64; Windows/Linux feature-off.
 

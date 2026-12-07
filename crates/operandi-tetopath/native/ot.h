@@ -37,14 +37,17 @@ extern "C" {
  * v2 (M1 live state machine): camera-only restart, retained-scene update,
  * plan-retention keys, and the reuse flags in OtStatus.
  * v3 (M3 denoise): OtStatus.denoise names the filter that actually ran, or
- * the named fallback, so the host never has to guess. */
-#define OT_ABI_VERSION 3
+ * the named fallback, so the host never has to guess.
+ * v4 (M3 AOVs): OtCallbacks.on_aov delivers each data pass requested by
+ * OtConfig.aov_mask, after on_result. The beauty film stays on_result. */
+#define OT_ABI_VERSION 4
 
 /* Structs shared with Rust, for ot_struct_size. */
 enum {
   OT_STRUCT_CONFIG = 0,
   OT_STRUCT_STATUS = 1,
   OT_STRUCT_CALLBACKS = 2,
+  OT_STRUCT_AOV = 3,
 };
 
 /* Supervisor state (tetopath::SupervisorState). */
@@ -98,6 +101,20 @@ typedef struct OtStatus {
                               * null, empty only before the first publish */
 } OtStatus;
 
+/* One requested data pass. `data` is width*height*components floats,
+ * row-major, borrowed for the callback only; free it with nothing (the
+ * library owns it). `channel` is tetopath's AovChannel value (normal 1,
+ * depth 2, material 3, albedo 4, noise 5, volumeDepth 6, density 7,
+ * temperature 8, flame 9, motion 10). Beauty is the linear film on
+ * on_result and has no OtAov. */
+typedef struct OtAov {
+  int channel;
+  int width;
+  int height;
+  int components;   /* 1, 2 or 3 floats per pixel */
+  const float* data;
+} OtAov;
+
 /* Callbacks run on tetopath's worker thread. They must be cheap and must
  * not call back into the handle; the Rust side copies into a channel.
  * `linear` is w*h*3 floats, borrowed for the callback only. */
@@ -105,6 +122,8 @@ typedef struct OtCallbacks {
   void* user;
   void (*on_status)(void* user, const OtStatus* status);
   void (*on_result)(void* user, const float* linear, int w, int h);
+  /* Optional: called once per requested data pass, after on_result. */
+  void (*on_aov)(void* user, const OtAov* aov);
 } OtCallbacks;
 
 OT_API int ot_abi_version(void);

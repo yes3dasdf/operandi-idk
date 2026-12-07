@@ -11,7 +11,7 @@
 //!    silently rendered as a different shape.
 //! 5. Rename, hide, delete, save and reopen keep the item and its id.
 use operandi_core::item_list::AddItemKind;
-use operandi_core::sdf::{MANDELBULB_NAME, SdfEdit, SdfItem};
+use operandi_core::sdf::{MANDELBULB_NAME, SdfEdit, SdfItem, SdfVariant};
 use operandi_core::*;
 
 fn line(e: &mut Editor, text: &str) -> Result<Option<String>> {
@@ -286,6 +286,70 @@ fn add_item_makes_a_defaulted_quaternion_and_saves_it() {
 }
 
 #[test]
+fn add_item_makes_a_defaulted_kleinian_and_saves_it() {
+    use operandi_core::sdf::{KLEINIAN_NAME, SdfProgram};
+
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Kleinian)).unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, KLEINIAN_NAME);
+    assert_eq!(sdf.program, SdfProgram::Kleinian);
+    assert_eq!(sdf.inversion_radius, 1.0);
+    assert_eq!(sdf.similarity_scale, 2.0);
+    assert_eq!(sdf.julia_c, [0.5, 0.5, 0.5, 0.0]);
+    assert_eq!(sdf.min_radius, 0.01);
+    assert!(sdf.validate().is_ok());
+
+    for edit in [
+        SdfEdit::InversionRadius(0.0),
+        SdfEdit::SimilarityScale(-1.0),
+        SdfEdit::MinRadius(0.0),
+        SdfEdit::Offset([0.0, f64::NAN, 0.0]),
+        // A row another program uses is still refused here.
+        SdfEdit::Power(2.0),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::SimilarityScale(2.5),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.similarity_scale, 2.5);
+
+    let dir = std::env::temp_dir().join(format!("operandi-kleinian-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kleinian.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene
+            .item(id)
+            .unwrap()
+            .sdf
+            .as_ref()
+            .unwrap()
+            .similarity_scale,
+        2.0
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn refused_parameters_leave_the_item_untouched_and_edits_undo() {
     let mut e = Editor::default();
     let id = add_bulb(&mut e);
@@ -299,6 +363,8 @@ fn refused_parameters_leave_the_item_untouched_and_edits_undo() {
         SdfEdit::MaxSteps(0),
         SdfEdit::MaxSteps(4097),
         SdfEdit::MaxDistance(0.0),
+        SdfEdit::StepScale(0.05),
+        SdfEdit::StepScale(1.5),
         SdfEdit::Scale(0.0),
         SdfEdit::BoundsMin([2.0, -1.5, -1.5]),
         SdfEdit::BoundsMax([-2.0, 1.5, 1.5]),
@@ -448,6 +514,133 @@ fn a_material_tag_edits_undoes_and_survives_save_and_reopen() {
     assert_eq!(
         e.scene.item(second).unwrap().sdf.as_ref().unwrap().material,
         "Wax"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_step_scale_edits_undoes_and_survives_save_and_reopen() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    let sdf = |e: &Editor| e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf(&e).step_scale, 0.9);
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::StepScale(0.5),
+    })
+    .unwrap();
+    assert_eq!(sdf(&e).step_scale, 0.5);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(sdf(&e).step_scale, 0.9);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(sdf(&e).step_scale, 0.5);
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cautious.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref().unwrap().step_scale, 0.5);
+
+    // The channel sets it too, and rides the same undo step.
+    ok(&mut e, &format!("item.channel stepScale 0.7 item:{id}"));
+    assert_eq!(sdf(&e).step_scale, 0.7);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(sdf(&e).step_scale, 0.5);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_mandelbox_box_limit_and_rotation_edit_undo_and_survive_save_and_reopen() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Mandelbox))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = |e: &Editor| e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf(&e).box_limit, 1.0);
+    assert!(!sdf(&e).rotate);
+    assert_eq!(sdf(&e).rotation_axis, [0.0, 0.0, 1.0]);
+    assert_eq!(sdf(&e).rotation_angle, 0.0);
+
+    for edit in [
+        SdfEdit::BoxLimit(0.7),
+        SdfEdit::Rotate(true),
+        SdfEdit::RotationAxis([0.0, 0.0, 2.0]),
+        SdfEdit::RotationAngle(30.0),
+    ] {
+        e.dispatch(Command::EditSdf { item: id, edit }).unwrap();
+    }
+    assert_eq!(sdf(&e).box_limit, 0.7);
+    assert!(sdf(&e).rotate);
+    assert_eq!(sdf(&e).rotation_axis, [0.0, 0.0, 2.0]);
+    assert_eq!(sdf(&e).rotation_angle, 30.0);
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(sdf(&e).rotation_angle, 0.0);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(sdf(&e).rotation_angle, 30.0);
+
+    // A zero box limit and a zero axis with rotation on are refused, leaving
+    // the item untouched.
+    assert!(
+        e.dispatch(Command::EditSdf {
+            item: id,
+            edit: SdfEdit::BoxLimit(0.0),
+        })
+        .is_err()
+    );
+    assert!(
+        e.dispatch(Command::EditSdf {
+            item: id,
+            edit: SdfEdit::RotationAxis([0.0, 0.0, 0.0]),
+        })
+        .is_err()
+    );
+    assert_eq!(sdf(&e).box_limit, 0.7);
+    assert_eq!(sdf(&e).rotation_axis, [0.0, 0.0, 2.0]);
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-mandelbox-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("box.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    let saved = back.item(id).unwrap().sdf.as_ref().unwrap();
+    assert_eq!(saved.box_limit, 0.7);
+    assert!(saved.rotate);
+    assert_eq!(saved.rotation_axis, [0.0, 0.0, 2.0]);
+    assert_eq!(saved.rotation_angle, 30.0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_quaternion_variant_edits_undoes_and_survives_save_and_reopen() {
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Quaternion))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = |e: &Editor| e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf(&e).variant, SdfVariant::Standard);
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Variant(SdfVariant::Abs),
+    })
+    .unwrap();
+    assert_eq!(sdf(&e).variant, SdfVariant::Abs);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(sdf(&e).variant, SdfVariant::Standard);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(sdf(&e).variant, SdfVariant::Abs);
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-variant-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("variant.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(
+        back.item(id).unwrap().sdf.as_ref().unwrap().variant,
+        SdfVariant::Abs
     );
     std::fs::remove_dir_all(&dir).ok();
 }

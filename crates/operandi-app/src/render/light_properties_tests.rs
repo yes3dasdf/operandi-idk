@@ -7,7 +7,7 @@ use operandi_core::camera_light::{LightEdit, LightKind};
 use operandi_core::item_common::{Choice, DisplayVisible, ItemCommonEdit};
 
 // Tall enough for every light row to fit in the Properties panel.
-const SIZE: Vec2 = vec2(1440., 2600.);
+const SIZE: Vec2 = vec2(1440., 2800.);
 
 fn view_rect() -> Rect {
     Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))
@@ -98,8 +98,9 @@ fn every_item_kind_gets_display_and_assembly_tabs() {
 
 #[test]
 fn light_rows_follow_the_panel_order() {
-    // LP-23: Render, Dissolve, intensity, Light Color, Falloff, Shadow;
-    // size rows; Visible ×3; spot cone rows last.
+    // LP-23: Render, Dissolve, intensity, Exposure, Light Color, Falloff,
+    // Shadow and its tetopath rows, Role; size rows; Visible ×3; spot cone
+    // rows last.
     let mut a = box_app();
     new_light(&mut a, LightKind::Spot);
     a.properties_tab = "Spot Light".into();
@@ -108,9 +109,14 @@ fn light_rows_follow_the_panel_order() {
         "Render",
         "Dissolve",
         "Radiant Intensity",
+        "Exposure",
         "Light Color",
         "Falloff Type",
         "Shadow Type",
+        "Shadow Samples",
+        "Shadow Softness",
+        "Shadow Bias",
+        "Role",
         "Radius",
         "Visible to Camera",
         "Visible to Reflection Rays",

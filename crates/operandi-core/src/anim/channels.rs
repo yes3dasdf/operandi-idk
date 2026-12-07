@@ -13,7 +13,7 @@
 //! distances in metres (or with a unit), percents 0–1 (or `50%`), angles
 //! in radians.
 use crate::camera_light::{
-    AreaShape, CameraEdit, LightBlend, LightEdit, LightFalloff, LightRender, ShadowType,
+    AreaShape, CameraEdit, LightBlend, LightEdit, LightFalloff, LightRender, LightRole, ShadowType,
     VolumetricEdit,
 };
 use crate::shader_tree::{BlendMode, Node, NodeId, ShaderTreeEdit};
@@ -772,6 +772,7 @@ fn layer_edit(scene: &Scene, target: Target, edit: impl FnOnce(&mut Node)) -> Re
 }
 
 const SHADOWS: &[&str] = &["none", "raytrace"];
+const ROLES: &[&str] = &["Key", "Fill", "Rim", "Practical", "Other"];
 /// `RotationOrder::ALL`'s labels, in its order.
 const ROTATION_ORDERS: &[&str] = &["XYZ", "ZXY", "XZY", "YXZ", "YZX", "ZYX"];
 
@@ -930,6 +931,16 @@ static LIGHT: &[Channel] = &[
     ),
     light_channel!("coneAngle", Angle, cone_angle, LightEdit::ConeAngle),
     light_channel!("softEdge", Angle, soft_edge, LightEdit::SoftEdge),
+    light_channel!("exposure", Float, exposure, LightEdit::Exposure),
+    light_channel!(
+        "shadowSoftness",
+        Percent,
+        shadow_softness,
+        LightEdit::ShadowSoftness
+    ),
+    light_channel!("shadowBias", Distance, shadow_bias, LightEdit::ShadowBias),
+    light_channel!("twoSided", Bool, two_sided, LightEdit::TwoSided),
+    light_channel!(enum "role", ROLES, LightRole::ALL, role, LightEdit::Role),
     light_channel!("diffuse", Percent, affect_diffuse, LightEdit::AffectDiffuse),
     light_channel!(
         "specular",
@@ -1005,6 +1016,19 @@ static LIGHT: &[Channel] = &[
                 LightEdit::Shadow(*ShadowType::ALL.get(i).ok_or("Unknown shadow type")?),
             ),
             _ => Err("Expected a shadow type".into()),
+        },
+    },
+    Channel {
+        name: "shadowSamples",
+        ty: ChannelType::Int,
+        applies: is_light,
+        get: |s, t| light(s, t).map(|l| ChannelValue::Int(l.shadow_samples as i64)),
+        set: |_, t, v| match v {
+            ChannelValue::Int(n) if (1..=16).contains(&n) => {
+                light_edit(t, LightEdit::ShadowSamples(n as u32))
+            }
+            ChannelValue::Int(_) => Err("Shadow samples run from 1 to 16".into()),
+            _ => Err("Expected a whole number".into()),
         },
     },
     Channel {
@@ -1247,6 +1271,15 @@ pub fn light_line(item: u64, edit: &LightEdit) -> Option<String> {
         LightEdit::Importance(v) => ("importance", v.to_string()),
         LightEdit::MaterialEnabled(b) => ("enable", b.to_string()),
         LightEdit::Opacity(v) => ("opacity", v.to_string()),
+        LightEdit::Exposure(v) => ("exposure", v.to_string()),
+        LightEdit::ShadowSamples(n) => ("shadowSamples", n.to_string()),
+        LightEdit::ShadowSoftness(v) => ("shadowSoftness", v.to_string()),
+        LightEdit::ShadowBias(v) => ("shadowBias", v.to_string()),
+        LightEdit::TwoSided(b) => ("twoSided", b.to_string()),
+        LightEdit::Role(r) => (
+            "role",
+            pick(ROLES, LightRole::ALL.iter().position(|x| x == r))?,
+        ),
         LightEdit::BlendMode(b) => (
             "blendMode",
             pick(BLENDS, LightBlend::ALL.iter().position(|x| x == b))?,
@@ -1310,6 +1343,16 @@ mod tests {
         round_trip(&mut e, l, "radius", "50cm", "0.5"); // distance
         round_trip(&mut e, l, "dissolve", "25%", "0.25"); // percent
         round_trip(&mut e, l, "dissolve", "0.5", "0.5");
+        // The light extras (W5): exposure, tetopath's shadow rows, the
+        // two-sided area switch and the rig role.
+        round_trip(&mut e, l, "exposure", "1.5", "1.5");
+        round_trip(&mut e, l, "shadowSamples", "8", "8");
+        round_trip(&mut e, l, "shadowSoftness", "50%", "0.5");
+        round_trip(&mut e, l, "shadowBias", "1cm", "0.01");
+        round_trip(&mut e, l, "twoSided", "true", "true");
+        round_trip(&mut e, l, "role", "Key", "Key");
+        assert!(set(&mut e, l, "role", "Bogus").is_err());
+        assert!(set(&mut e, l, "shadowSamples", "0").is_err());
         round_trip(&mut e, l, "prototype", &mesh.to_string(), &mesh.to_string()); // item ref
         round_trip(&mut e, l, "prototype", "none", "none");
         // Int: a Point Light's Volumetrics samples (Mesh Lights have none).

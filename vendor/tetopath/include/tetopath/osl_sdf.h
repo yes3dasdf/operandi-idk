@@ -3,8 +3,9 @@
 // The built-in Mandelbulb is the fixed target for the OSL compiler slice
 // (docs/design/29 §6, docs/design/29-osl-gpu-compiler.md O0a). The Menger
 // sponge, quaternion Julia, Mandelbox, quaternion Mandelbrot, Sierpinski
-// tetrahedron, Mandelbulb Julia, Burning Ship, Mandelbar, Celtic and
-// bicomplex Mandelbrot are the other built-in programs (0–10).
+// tetrahedron, Mandelbulb Julia, Burning Ship, Mandelbar, Celtic, bicomplex
+// Mandelbrot and the Kleinian limit set are the other built-in programs
+// (0–11).
 // This header is the CPU half of the contract; src/gpu/kernels.metal mirrors
 // the formulas and tests/mandelbulb_smoke.cpp gates the shared behaviour.
 // Keep the arithmetic order identical on both sides: the programs are fixed
@@ -29,12 +30,26 @@ inline constexpr int kSdfBurningShipProgram = 7;
 inline constexpr int kSdfMandelbarProgram = 8;
 inline constexpr int kSdfCelticProgram = 9;
 inline constexpr int kSdfBicomplexProgram = 10;
+inline constexpr int kSdfKleinianProgram = 11;
 inline constexpr int kSdfMaxIterations = 64;
 inline constexpr int kSdfMaxSteps = 4096;
+// March step as a fraction of the distance estimate. 0.9 is the historical
+// safe step; a lower value costs steps but is safer where the estimate is not
+// an exact bound (anti-holomorphic or bicomplex programs).
+inline constexpr double kSdfStepScaleMin = 0.1;
+inline constexpr double kSdfStepScaleMax = 1.0;
+// Quaternion step variants (programs 2 and 4). Conjugate/abs are not
+// holomorphic, so the derivative bound is conservative; cap the march step.
+inline constexpr int kSdfQuatStandard = 0;
+inline constexpr int kSdfQuatConjugate = 1;
+inline constexpr int kSdfQuatAbs = 2;
+inline constexpr int kSdfQuatCeltic = 3;
+inline constexpr int kSdfQuatVariantCount = 4;
+inline constexpr double kSdfVariantStepScaleMax = 0.75;
 
 // Program numbers the plan reader and the distance dispatcher both accept.
 inline bool sdf_program_supported(int program) {
-  return program >= kSdfMandelbulbProgram && program <= kSdfBicomplexProgram;
+  return program >= kSdfMandelbulbProgram && program <= kSdfKleinianProgram;
 }
 
 // Mandelbulb distance estimator from docs/design/29 §6.1. `p` is scene space;
@@ -126,6 +141,31 @@ inline double sdf_quat_len(const SdfQuat& q) {
   return std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
 }
 
+// The quaternion step variant's pre-power map. Celtic (3) leaves z alone
+// and folds the product's real part instead, in the estimator loop.
+inline SdfQuat sdf_quat_variant(const SdfQuat& z, int variant) {
+  switch (variant) {
+    case kSdfQuatConjugate:
+      return SdfQuat{z.w, -z.x, -z.y, -z.z};
+    case kSdfQuatAbs:
+      return SdfQuat{std::fabs(z.w), std::fabs(z.x), std::fabs(z.y),
+                     std::fabs(z.z)};
+    default:
+      return z;
+  }
+}
+
+// Rotate `v` about `axis` by `angle` radians (Rodrigues). A zero axis or
+// angle is the identity, so an unset rotation is free of error.
+inline Vec3 sdf_rotate_axis(const Vec3& v, const Vec3& axis, double angle) {
+  const double len = axis.len();
+  if (len < 1e-12 || angle == 0.0) return v;
+  const Vec3 k = axis * (1.0 / len);
+  const double c = std::cos(angle);
+  const double s = std::sin(angle);
+  return v * c + cross(k, v) * s + k * (k.dot(v) * (1.0 - c));
+}
+
 // Quaternion Julia distance estimator (program 2). `julia_c` holds the
 // constant as (x, y, z, w); `power` is an integer 2..8 (the plan reader
 // checks it). `dr` tracks the derivative length; the constant is fixed, so
@@ -143,8 +183,10 @@ inline double quaternion_julia_distance(const PlanSdf& s, const Vec3& p) {
   const double bailout = std::max(1e-9, s.bailout);
   for (int i = 0; i < iterations && zr < bailout; ++i) {
     dr = double(power) * std::pow(std::max(zr, 1e-12), power - 1) * dr;
-    SdfQuat zn = z;
-    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, z);
+    const SdfQuat base = sdf_quat_variant(z, s.variant);
+    SdfQuat zn = base;
+    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, base);
+    if (s.variant == kSdfQuatCeltic) zn.w = std::fabs(zn.w);
     z = SdfQuat{zn.w + c.w, zn.x + c.x, zn.y + c.y, zn.z + c.z};
     zr = sdf_quat_len(z);
   }
@@ -165,10 +207,12 @@ inline double mandelbox_distance(const PlanSdf& s, const Vec3& p) {
   const double fixed2 = s.fixed_radius * s.fixed_radius;
   const int iterations =
       std::max(1, std::min(kSdfMaxIterations, s.iterations));
+  const double limit = s.box_limit > 0.0 ? s.box_limit : 1.0;
+  const Vec3 axis{s.julia_c[0], s.julia_c[1], s.julia_c[2]};
   for (int i = 0; i < iterations; ++i) {
-    z = Vec3{std::max(-1.0, std::min(1.0, z.x)) * 2.0 - z.x,
-             std::max(-1.0, std::min(1.0, z.y)) * 2.0 - z.y,
-             std::max(-1.0, std::min(1.0, z.z)) * 2.0 - z.z};
+    z = Vec3{std::max(-limit, std::min(limit, z.x)) * 2.0 - z.x,
+             std::max(-limit, std::min(limit, z.y)) * 2.0 - z.y,
+             std::max(-limit, std::min(limit, z.z)) * 2.0 - z.z};
     const double r2 = z.dot(z);
     if (r2 < min2) {
       const double k = fixed2 / std::max(min2, 1e-12);
@@ -179,6 +223,7 @@ inline double mandelbox_distance(const PlanSdf& s, const Vec3& p) {
       z = z * k;
       dr *= k;
     }
+    if (s.rotate) z = sdf_rotate_axis(z, axis, s.julia_c[3]);
     z = z * s.fold_scale + c;
     dr = dr * std::fabs(s.fold_scale) + 1.0;
   }
@@ -202,8 +247,10 @@ inline double quaternion_mandelbrot_distance(const PlanSdf& s, const Vec3& p) {
   const double bailout = std::max(1e-9, s.bailout);
   for (int i = 0; i < iterations && zr < bailout; ++i) {
     dr = double(power) * std::pow(std::max(zr, 1e-12), power - 1) * dr + 1.0;
-    SdfQuat zn = z;
-    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, z);
+    const SdfQuat base = sdf_quat_variant(z, s.variant);
+    SdfQuat zn = base;
+    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, base);
+    if (s.variant == kSdfQuatCeltic) zn.w = std::fabs(zn.w);
     z = SdfQuat{zn.w + c.w, zn.x + c.x, zn.y + c.y, zn.z + c.z};
     zr = sdf_quat_len(z);
   }
@@ -391,6 +438,44 @@ inline double bicomplex_distance(const PlanSdf& s, const Vec3& p) {
   return std::max(0.0, estimate) * scale;
 }
 
+// Kleinian limit set distance estimator (program 11). The catalogue's
+// convention: fold the point into the positive octant with abs(p) (three
+// plane reflections, an isometry), invert in the sphere of radius R
+// (derivative factor R^2 / max(|p|^2, min_radius^2)), then apply the
+// similarity p*S - offset. The offset is julia_c.xyz. The clamp keeps the
+// derivative finite near the inversion centre; the escape break stops the
+// loop once the point is far outside the field.
+inline double kleinian_distance(const PlanSdf& s, const Vec3& p) {
+  const double scale = s.scale > 0.0 ? s.scale : 1.0;
+  Vec3 z = (p - s.center) * (1.0 / scale);
+  const double r = std::max(1e-9, s.inversion_radius);
+  const double r2 = r * r;
+  const double sim = std::max(1e-9, s.similarity_scale);
+  const double min_r = std::max(1e-9, s.min_radius);
+  const double min_r2 = min_r * min_r;
+  const Vec3 offset{s.julia_c[0], s.julia_c[1], s.julia_c[2]};
+  double dr = 1.0;
+  const int iterations =
+      std::max(1, std::min(kSdfMaxIterations, s.iterations));
+  for (int i = 0; i < iterations; ++i) {
+    z = Vec3{std::fabs(z.x), std::fabs(z.y), std::fabs(z.z)};
+    const double z2 = std::max(z.dot(z), min_r2);
+    const double k = r2 / z2;
+    z = z * k;
+    z = z * sim - offset;
+    dr *= sim * k;
+    // A near-centre inversion can grow dr past what a float can hold. The
+    // point is then deep in the limit set, so the smallest estimate is the
+    // safe answer; stop instead of overflowing.
+    if (!std::isfinite(dr) || dr > 1e30) {
+      dr = 1e30;
+      break;
+    }
+    if (z.dot(z) > 1e12) break;
+  }
+  return z.len() / std::max(dr, 1e-12) * scale;
+}
+
 // One dispatch point for every built-in program, so the march, the normal
 // and the shadow query cannot drift apart. The plan reader refuses unknown
 // programs before they reach this.
@@ -406,6 +491,8 @@ inline double sdf_program_distance(const PlanSdf& s, const Vec3& p) {
       return celtic_distance(s, p);
     case kSdfBicomplexProgram:
       return bicomplex_distance(s, p);
+    case kSdfKleinianProgram:
+      return kleinian_distance(s, p);
     case kSdfSierpinskiProgram:
       return sierpinski_tetrahedron_distance(s, p);
     case kSdfMengerProgram:
@@ -448,8 +535,10 @@ inline bool sdf_bounds_interval(const PlanSdf& s, const Ray& r, double* t0,
   return true;
 }
 
-// Fused sphere-trace march (docs/design/29 §6.4): t += max(dist * 0.9,
+// Fused sphere-trace march (docs/design/29 §6.4): t += max(dist * step,
 // epsilon), stop at dist < epsilon * t, at max_steps, or past the bound box.
+// `step_scale` is the plan's per-item safety factor, clamped so a hand-built
+// plan cannot stall (0) or overshoot (above 1).
 inline bool sdf_march(const PlanSdf& s, const Ray& r, double t_min,
                       double t_max, double* t_hit) {
   double box0 = 0.0, box1 = 0.0;
@@ -458,6 +547,15 @@ inline bool sdf_march(const PlanSdf& s, const Ray& r, double t_min,
   const double end = std::min(std::min(t_max, box1), s.max_distance);
   if (start > end) return false;
   const double epsilon = std::max(s.epsilon, 1e-9);
+  double step =
+      std::min(kSdfStepScaleMax, std::max(kSdfStepScaleMin, s.step_scale));
+  // The non-standard quaternion steps are not holomorphic, so their scalar
+  // derivative is only a conservative bound. Cap the step even when an item
+  // asks for the standard 0.9.
+  if ((s.program == kSdfJuliaProgram || s.program == kSdfQuaternionProgram) &&
+      s.variant != kSdfQuatStandard) {
+    step = std::min(step, kSdfVariantStepScaleMax);
+  }
   const int steps = std::max(1, std::min(kSdfMaxSteps, s.max_steps));
   double t = start;
   for (int i = 0; i < steps; ++i) {
@@ -467,7 +565,7 @@ inline bool sdf_march(const PlanSdf& s, const Ray& r, double t_min,
       *t_hit = t;
       return true;
     }
-    t += std::max(dist * 0.9, epsilon);
+    t += std::max(dist * step, epsilon);
     if (t > end) return false;
   }
   return false;

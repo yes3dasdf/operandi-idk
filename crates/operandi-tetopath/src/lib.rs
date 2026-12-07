@@ -23,7 +23,7 @@ pub mod preview;
 pub mod scene;
 
 /// Version of the C interface this crate speaks (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: i32 = 3;
+pub const OT_ABI_VERSION: i32 = 4;
 
 /// What a build without the renderer says.
 pub const NOT_INCLUDED: &str = "This build of Operandi doesn't include the tetopath renderer. Run \
@@ -88,6 +88,9 @@ pub struct Config {
     pub height: i32,
     pub spp: i32,
     pub film_scale: i32,
+    /// Bits of [`AovChannel::bit`] to return beside the beauty film. 0 asks
+    /// for none; tetopath returns each requested pass through
+    /// [`Message::Aov`] after the film.
     pub aov_mask: u32,
     pub publish_interval_ms: i32,
     pub min_display_samples: i32,
@@ -133,6 +136,128 @@ pub struct Film {
     pub height: i32,
 }
 
+/// A data pass tetopath can return beside the beauty film (its AovChannel
+/// values; beauty itself is the [`Film`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AovChannel {
+    Normal,
+    Depth,
+    Material,
+    Albedo,
+    Noise,
+    VolumeDepth,
+    Density,
+    Temperature,
+    Flame,
+    Motion,
+}
+
+impl AovChannel {
+    pub const ALL: [AovChannel; 10] = [
+        AovChannel::Normal,
+        AovChannel::Depth,
+        AovChannel::Material,
+        AovChannel::Albedo,
+        AovChannel::Noise,
+        AovChannel::VolumeDepth,
+        AovChannel::Density,
+        AovChannel::Temperature,
+        AovChannel::Flame,
+        AovChannel::Motion,
+    ];
+
+    /// tetopath's AovMaskBit (aov.h), the value `Config.aov_mask` takes.
+    pub fn bit(self) -> u32 {
+        match self {
+            AovChannel::Normal => 1 << 0,
+            AovChannel::Depth => 1 << 1,
+            AovChannel::Material => 1 << 2,
+            AovChannel::Albedo => 1 << 3,
+            AovChannel::Noise => 1 << 4,
+            AovChannel::VolumeDepth => 1 << 5,
+            AovChannel::Density => 1 << 6,
+            AovChannel::Temperature => 1 << 7,
+            AovChannel::Flame => 1 << 8,
+            AovChannel::Motion => 1 << 9,
+        }
+    }
+
+    /// tetopath's AovChannel value; beauty is 0 and has no data pass.
+    pub fn raw(self) -> i32 {
+        AovChannel::ALL
+            .iter()
+            .position(|c| *c == self)
+            .map_or(0, |i| i as i32 + 1)
+    }
+
+    pub fn from_raw(raw: i32) -> Option<Self> {
+        let index = usize::try_from(raw).ok()?.checked_sub(1)?;
+        AovChannel::ALL.get(index).copied()
+    }
+
+    /// Floats per pixel.
+    pub fn components(self) -> usize {
+        match self {
+            AovChannel::Normal | AovChannel::Albedo => 3,
+            AovChannel::Motion => 2,
+            _ => 1,
+        }
+    }
+
+    /// tetopath's own channel name (aov.h).
+    pub fn name(self) -> &'static str {
+        match self {
+            AovChannel::Normal => "normal",
+            AovChannel::Depth => "depth",
+            AovChannel::Material => "material",
+            AovChannel::Albedo => "albedo",
+            AovChannel::Noise => "noise",
+            AovChannel::VolumeDepth => "volumeDepth",
+            AovChannel::Density => "density",
+            AovChannel::Temperature => "temperature",
+            AovChannel::Flame => "flame",
+            AovChannel::Motion => "motion",
+        }
+    }
+}
+
+/// The tetopath data pass behind a Cycles pass (Q2). Only Depth, Normal and
+/// Diffuse Color have a Render Output the Preview can fill from its AOVs;
+/// the packet names the other passes it cannot produce and leaves them out.
+pub fn aov_channel(pass: operandi_cycles::Pass) -> Option<AovChannel> {
+    match pass {
+        operandi_cycles::Pass::Depth => Some(AovChannel::Depth),
+        operandi_cycles::Pass::Normal => Some(AovChannel::Normal),
+        // tetopath's albedo is the surface's linear base colour, which is
+        // what the Diffuse Color output reads.
+        operandi_cycles::Pass::DiffuseColor => Some(AovChannel::Albedo),
+        _ => None,
+    }
+}
+
+/// Whether the Preview can produce a Render Output of `effect` from its AOVs
+/// (Q2). A grouped output needs a Material Group coverage pass tetopath
+/// doesn't have, so it stays out.
+pub fn output_supported(effect: operandi_core::shader_tree::OutputEffect, in_group: bool) -> bool {
+    use operandi_core::shader_tree::OutputEffect as O;
+    !in_group
+        && matches!(
+            effect,
+            O::Depth | O::ShadingNormal | O::GeometricNormal | O::DiffuseColor
+        )
+}
+
+/// One requested data pass: `width * height * components` floats, row-major,
+/// top row first.
+#[derive(Clone, Debug)]
+pub struct Aov {
+    pub channel: AovChannel,
+    pub width: i32,
+    pub height: i32,
+    pub components: usize,
+    pub data: Vec<f32>,
+}
+
 /// What the native library sends back.
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -140,6 +265,8 @@ pub enum Message {
     Status(Status),
     /// The final linear frame of a generation.
     Linear(Film),
+    /// One requested data pass, after the frame.
+    Aov(Aov),
 }
 
 /// A live render session: one native handle plus the channel its worker
@@ -230,6 +357,7 @@ impl LiveSession {
                 user,
                 on_status: Some(on_status),
                 on_result: Some(on_result),
+                on_aov: Some(on_aov),
             };
             let handle = unsafe { native::ot_create(&callbacks) };
             if handle.is_null() {
@@ -495,13 +623,7 @@ impl LiveSession {
     #[cfg(feature = "tetopath")]
     fn check_abi(&self) -> Result<(), String> {
         let version = unsafe { native::ot_abi_version() };
-        if version != native::OT_ABI_VERSION {
-            return Err(format!(
-                "tetopath: library speaks ABI {version}, this crate speaks {}. \
-                 Rerun scripts/build-tetopath.sh.",
-                native::OT_ABI_VERSION
-            ));
-        }
+        check_abi_version(version, native::OT_ABI_VERSION)?;
         for (id, size) in [
             (
                 native::STRUCT_CONFIG,
@@ -515,6 +637,7 @@ impl LiveSession {
                 native::STRUCT_CALLBACKS,
                 std::mem::size_of::<native::OtCallbacks>(),
             ),
+            (native::STRUCT_AOV, std::mem::size_of::<native::OtAov>()),
         ] {
             let got = unsafe { native::ot_struct_size(id) } as usize;
             if got != size {
@@ -539,6 +662,20 @@ impl Drop for LiveSession {
             drop(Box::from_raw(self.inner.user as *mut Sender<Message>));
         }
     }
+}
+
+/// Refuses a library built against another version of `ot.h`. Kept apart
+/// from [`LiveSession::check_abi`] so the refusal itself is testable without
+/// an old library to load.
+#[cfg(feature = "tetopath")]
+fn check_abi_version(version: i32, expected: i32) -> Result<(), String> {
+    if version != expected {
+        return Err(format!(
+            "tetopath: library speaks ABI {version}, this crate speaks {expected}. \
+             Rerun scripts/build-tetopath.sh."
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "tetopath")]
@@ -580,6 +717,42 @@ unsafe extern "C" fn on_result(
     let rgb = slice.to_vec();
     let sender = unsafe { &*(user as *const Sender<Message>) };
     let _ = sender.send(Message::Linear(Film { rgb, width, height }));
+}
+
+#[cfg(feature = "tetopath")]
+unsafe extern "C" fn on_aov(user: *mut std::ffi::c_void, aov: *const native::OtAov) {
+    if user.is_null() || aov.is_null() {
+        return;
+    }
+    // SAFETY: the library passes the plane by pointer for the call, and
+    // `user` is the Sender box created in LiveSession::new.
+    let raw = unsafe { &*aov };
+    let Some(channel) = AovChannel::from_raw(raw.channel) else {
+        return;
+    };
+    let Some(components) = usize::try_from(raw.components).ok() else {
+        return;
+    };
+    // The plane's shape is part of the ABI contract; a plane that does not
+    // match its channel would be copied at the wrong stride.
+    if components != channel.components() || raw.width <= 0 || raw.height <= 0 {
+        return;
+    }
+    if raw.data.is_null() {
+        return;
+    }
+    let count = raw.width as usize * raw.height as usize * components;
+    // SAFETY: the library passes width*height*components floats for the
+    // call; the slice is copied before the callback returns.
+    let data = unsafe { std::slice::from_raw_parts(raw.data, count) }.to_vec();
+    let sender = unsafe { &*(user as *const Sender<Message>) };
+    let _ = sender.send(Message::Aov(Aov {
+        channel,
+        width: raw.width,
+        height: raw.height,
+        components,
+        data,
+    }));
 }
 
 #[cfg(all(test, feature = "tetopath"))]
@@ -754,6 +927,7 @@ f 4 5 8
                     }
                 }
                 Message::Linear(film) => frame = Some(film),
+                Message::Aov(_) => {}
             }
         }
         assert_eq!(state, State::Done, "the generation did not finish");
@@ -771,6 +945,315 @@ f 4 5 8
         let film = session.snapshot_film(generation, 1_000).expect("snapshot");
         assert_eq!(film.rgb.len(), 64 * 64 * 3);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Where the opt-in CLI build lives. `TETOPATH_CLI=1
+    /// scripts/build-tetopath.sh` installs it under `development/`; a live
+    /// tetopath checkout keeps its own `build/tetopath`. The test can name
+    /// another one with `OPERANDI_TETOPATH_CLI`.
+    fn tetopath_cli() -> PathBuf {
+        if let Some(path) = std::env::var_os("OPERANDI_TETOPATH_CLI") {
+            return PathBuf::from(path);
+        }
+        if let Some(src) = std::env::var_os("OPERANDI_TETOPATH_SRC") {
+            let path = PathBuf::from(src).join("build/tetopath");
+            if path.is_file() {
+                return path;
+            }
+        }
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../development/tetopath/install/bin/tetopath")
+    }
+
+    /// FNV-1a over the film's little-endian machine bytes: the same hash the
+    /// CLI's `bench` prints for its linear film, so the two numbers compare
+    /// directly.
+    fn fnv1a_film(rgb: &[f32]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for value in rgb {
+            for byte in value.to_ne_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        hash
+    }
+
+    /// P4 golden parity: the same `.mrx` through the tetopath CLI and through
+    /// this library (its CPU backend) must produce the same linear film, byte
+    /// for byte. The CLI's `bench` runs `render_core`, the function the
+    /// supervisor's CPU backend calls, and prints an FNV-1a hash of the film.
+    ///
+    /// Run with:
+    ///
+    /// ```text
+    /// TETOPATH_CLI=1 scripts/build-tetopath.sh
+    /// cargo test --locked --workspace --features tetopath \
+    ///     tetopath_cli_and_library_render_the_same_film -- --ignored
+    /// ```
+    #[test]
+    #[ignore = "needs the opt-in CLI: TETOPATH_CLI=1 scripts/build-tetopath.sh"]
+    fn tetopath_cli_and_library_render_the_same_film() {
+        use std::process::Command;
+        use_installed_resources();
+
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vendor/tetopath/tests/fixtures/mandelbulb.mrx");
+        assert!(
+            fixture.is_file(),
+            "the parity fixture is missing: {}",
+            fixture.display()
+        );
+        let cli = tetopath_cli();
+        let (width, height, spp) = (48, 27, 2);
+
+        // The CLI arm: one CPU run at the same extent and sample count, and
+        // the film hash the harness prints for its own linear frame.
+        let output = Command::new(&cli)
+            .arg("bench")
+            .arg(&fixture)
+            .args([
+                "--cpu",
+                "--spp",
+                &spp.to_string(),
+                "--res",
+                &format!("{width}x{height}"),
+                "--runs",
+                "1",
+                "--warmup",
+                "0",
+                "--json",
+                "-",
+            ])
+            .output()
+            .unwrap_or_else(|error| {
+                panic!(
+                    "could not run the tetopath CLI ({}): {error}.\n\
+                     Build it with TETOPATH_CLI=1 scripts/build-tetopath.sh",
+                    cli.display()
+                )
+            });
+        assert!(
+            output.status.success(),
+            "tetopath bench failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let row: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("bench writes one JSON row");
+        let cli_hash = row["hash"]
+            .as_str()
+            .expect("the row carries the film hash")
+            .to_string();
+        assert_eq!(row["width"].as_i64(), Some(i64::from(width)));
+        assert_eq!(row["height"].as_i64(), Some(i64::from(height)));
+
+        // The library arm: the supervisor's CPU backend renders the same JSON.
+        let scene = fs::read_to_string(&fixture).expect("read the fixture");
+        let session = LiveSession::new().expect("open a session");
+        session
+            .set_scene_json(&scene, fixture.parent())
+            .expect("set the scene");
+        let config = Config {
+            width,
+            height,
+            spp,
+            backend: Backend::Cpu,
+            label: "golden parity".into(),
+            ..Config::default()
+        };
+        session.start(&config).expect("start");
+
+        let mut film: Option<Film> = None;
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        let mut done = false;
+        while std::time::Instant::now() < deadline {
+            let Some(message) = session.wait_message(Duration::from_secs(10)) else {
+                continue;
+            };
+            match message {
+                Message::Status(status) => {
+                    if status.state == State::Failed {
+                        panic!("tetopath failed: {}", status.error);
+                    }
+                    if status.state == State::Done {
+                        done = true;
+                        break;
+                    }
+                }
+                Message::Linear(frame) => film = Some(frame),
+                Message::Aov(_) => {}
+            }
+        }
+        assert!(done, "the generation did not finish");
+        let film = film.expect("the result callback delivered a film");
+        assert_eq!((film.width, film.height), (width, height));
+        assert!(
+            film.rgb.iter().any(|value| *value > 0.0),
+            "the film is black"
+        );
+
+        let library_hash = format!("0x{:016x}", fnv1a_film(&film.rgb));
+        assert_eq!(
+            library_hash, cli_hash,
+            "the CLI and the library disagreed on the same .mrx"
+        );
+    }
+
+    /// Every AOV keeps tetopath's own channel number and mask bit, so a
+    /// requested pass and a returned pass agree without a lookup table.
+    #[test]
+    fn aov_channels_round_trip() {
+        for (index, channel) in AovChannel::ALL.iter().enumerate() {
+            assert_eq!(channel.raw(), index as i32 + 1);
+            assert_eq!(channel.bit(), 1 << index);
+            assert_eq!(AovChannel::from_raw(channel.raw()), Some(*channel));
+            assert_eq!(AovChannel::from_raw(0), None, "beauty is not a data pass");
+            assert!(
+                AovChannel::from_raw(AovChannel::ALL.len() as i32 + 1).is_none(),
+                "an unknown channel is refused"
+            );
+        }
+        assert_eq!(AovChannel::Normal.components(), 3);
+        assert_eq!(AovChannel::Motion.components(), 2);
+        assert_eq!(AovChannel::Depth.components(), 1);
+        assert_eq!(AovChannel::Normal.name(), "normal");
+        assert_eq!(AovChannel::VolumeDepth.name(), "volumeDepth");
+    }
+
+    /// An older library is named instead of loaded: the fields moved in
+    /// ABI v4, so a v3 library would read the callbacks at the wrong offsets.
+    #[test]
+    fn an_older_abi_is_refused_by_version() {
+        let error = check_abi_version(3, 4).expect_err("v3 is refused");
+        assert!(error.contains("speaks ABI 3"), "{error}");
+        assert!(error.contains("speaks 4"), "{error}");
+        check_abi_version(4, 4).expect("the matching version is accepted");
+    }
+
+    /// Q1: every requested data pass comes back after the film, at the
+    /// picture's size and with its channel's stride. Normal, depth, material
+    /// and albedo are universal, so the CPU oracle writes all four.
+    #[test]
+    fn requested_aovs_follow_the_film() {
+        use_installed_resources();
+        let dir = cube_scene_dir("aovs");
+        let session = LiveSession::new().expect("open a session");
+        session
+            .set_scene_json(CUBE_SCENE, Some(&dir))
+            .expect("set the scene");
+        let requested = [
+            AovChannel::Normal,
+            AovChannel::Depth,
+            AovChannel::Material,
+            AovChannel::Albedo,
+        ];
+        let mask = requested
+            .iter()
+            .fold(0, |mask, channel| mask | channel.bit());
+        let config = Config {
+            width: 32,
+            height: 32,
+            spp: 2,
+            backend: Backend::Cpu,
+            aov_mask: mask,
+            ..Config::default()
+        };
+        session.start(&config).expect("start");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut film: Option<Film> = None;
+        let mut aovs: Vec<Aov> = Vec::new();
+        let mut finished = false;
+        while std::time::Instant::now() < deadline {
+            let Some(message) = session.wait_message(Duration::from_secs(5)) else {
+                continue;
+            };
+            match message {
+                Message::Status(status) => {
+                    if status.state == State::Failed {
+                        panic!("tetopath failed: {}", status.error);
+                    }
+                    if status.state == State::Done {
+                        finished = true;
+                        break;
+                    }
+                }
+                Message::Linear(frame) => {
+                    if film.is_none() {
+                        film = Some(frame);
+                    }
+                }
+                Message::Aov(aov) => aovs.push(aov),
+            }
+        }
+        assert!(finished, "the generation did not finish");
+        let film = film.expect("the beauty film arrived");
+        assert_eq!((film.width, film.height), (32, 32));
+
+        assert_eq!(aovs.len(), requested.len(), "one callback per pass");
+        for channel in requested {
+            let aov = aovs
+                .iter()
+                .find(|aov| aov.channel == channel)
+                .unwrap_or_else(|| panic!("no {channel:?} pass arrived"));
+            assert_eq!((aov.width, aov.height), (32, 32));
+            assert_eq!(aov.components, channel.components());
+            assert_eq!(
+                aov.data.len(),
+                32 * 32 * channel.components(),
+                "{channel:?} has the wrong number of floats"
+            );
+            assert!(
+                aov.data.iter().all(|value| value.is_finite()),
+                "{channel:?} has a non-finite sample"
+            );
+        }
+        let depth = aovs
+            .iter()
+            .find(|aov| aov.channel == AovChannel::Depth)
+            .expect("depth arrived");
+        assert!(
+            depth.data.iter().any(|value| *value > 0.0),
+            "the cube is in front of the camera, so some depth is positive"
+        );
+        let normal = aovs
+            .iter()
+            .find(|aov| aov.channel == AovChannel::Normal)
+            .expect("normal arrived");
+        assert!(
+            normal.data.iter().any(|value| *value != 0.0),
+            "the cube writes shading normals"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Q1: dropping a session while a generation runs stops and joins the
+    /// worker before the callback state goes away, so no AOV or film callback
+    /// can arrive after `ot_destroy`. The test cannot observe the native
+    /// thread directly; it pins that teardown is clean under an active
+    /// render, which a use-after-free would break.
+    #[test]
+    fn dropping_a_running_session_delivers_no_later_callbacks() {
+        use_installed_resources();
+        let dir = cube_scene_dir("aov-drop");
+        let session = LiveSession::new().expect("open a session");
+        session
+            .set_scene_json(CUBE_SCENE, Some(&dir))
+            .expect("set the scene");
+        let config = Config {
+            width: 64,
+            height: 64,
+            spp: 4096,
+            backend: Backend::Metal,
+            aov_mask: AovChannel::Normal.bit() | AovChannel::Depth.bit(),
+            ..Config::default()
+        };
+        session.start(&config).expect("start");
+        std::thread::sleep(Duration::from_millis(20));
+        drop(session);
+        // A stale worker would now write into the freed Sender; give it time.
+        std::thread::sleep(Duration::from_millis(100));
         let _ = fs::remove_dir_all(&dir);
     }
 

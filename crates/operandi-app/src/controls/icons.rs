@@ -194,6 +194,9 @@ pub enum Icon {
     TreeMesh,
     TreeUvMap,
     TreeEffect,
+    /// Procedural SDF item, rendered by the icon studio (TET-SDF; the
+    /// scene is `tools/icon-studio/icons/tree-sdf.opscene`).
+    TreeSdf,
     // Single-tone list glyphs, tinted by the theme (N16).
     EyeMono,
     EyeMonoLight,
@@ -1349,6 +1352,7 @@ icon_files! {
     ExportObj => "export-obj",
     ExportUsdz => "export-usdz",
     CageDeformer => "cage-deformer",
+    TreeSdf => "tree-sdf",
 }
 
 fn rasterize(icon: Icon, pixels: u32) -> Result<ColorImage, String> {

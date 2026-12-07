@@ -1583,7 +1583,7 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
              " is not available (built-in programs: 0 Mandelbulb, 1 Menger "
              "sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, "
              "6 Bulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, "
-             "10 Bicomplex)");
+             "10 Bicomplex, 11 Kleinian)");
         return;
       }
       sdf.bounds_min = s.eval_vec3(it, "boundsMin", sdf.bounds_min);
@@ -1645,6 +1645,40 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       sdf.fold_scale = s.eval_float(it, "foldScale", sdf.fold_scale);
       sdf.min_radius = s.eval_float(it, "minRadius", sdf.min_radius);
       sdf.fixed_radius = s.eval_float(it, "fixedRadius", sdf.fixed_radius);
+      sdf.step_scale = s.eval_float(it, "stepScale", sdf.step_scale);
+      sdf.inversion_radius =
+          s.eval_float(it, "inversionRadius", sdf.inversion_radius);
+      sdf.similarity_scale =
+          s.eval_float(it, "similarityScale", sdf.similarity_scale);
+      sdf.box_limit = s.eval_float(it, "boxLimit", sdf.box_limit);
+      const long long variant = s.eval_int(it, "variant", sdf.variant);
+      if (variant < 0 || variant >= kSdfQuatVariantCount) {
+        fail("OslSdf '" + it.name + "'.variant: expected 0.." +
+             std::to_string(kSdfQuatVariantCount - 1));
+        return;
+      }
+      sdf.variant = int(variant);
+      // The Mandelbox's optional per-iteration rotation rides julia_c, which
+      // the program does not otherwise use: xyz is the axis, w the angle in
+      // radians. `boxRotation` carries the axis and `boxRotationAngle` the
+      // angle in degrees, so an unset pair stays inert.
+      if (sdf.program == kSdfMandelboxProgram) {
+        sdf.rotate = s.eval_bool(it, "boxRotationOn", false);
+        const Vec3 box_axis = s.eval_vec3(it, "boxRotation", {0, 0, 1});
+        const double box_angle =
+            s.eval_float(it, "boxRotationAngle", 0.0) * (M_PI / 180.0);
+        sdf.julia_c[0] = box_axis.x;
+        sdf.julia_c[1] = box_axis.y;
+        sdf.julia_c[2] = box_axis.z;
+        sdf.julia_c[3] = box_angle;
+      }
+      if (!(sdf.step_scale >= kSdfStepScaleMin &&
+            sdf.step_scale <= kSdfStepScaleMax)) {
+        fail("OslSdf '" + it.name +
+             "'.stepScale: expected 0.1..1 (a fraction of the distance "
+             "estimate)");
+        return;
+      }
       if (sdf.program == kSdfJuliaProgram ||
           sdf.program == kSdfQuaternionProgram) {
         if (!std::isfinite(sdf.julia_c[3])) {
@@ -1694,6 +1728,40 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         if (!(sdf.fixed_radius > sdf.min_radius)) {
           fail("OslSdf '" + it.name +
                "'.fixedRadius: expected greater than minRadius");
+          return;
+        }
+        if (!(sdf.box_limit > 0.0) || !std::isfinite(sdf.box_limit)) {
+          fail("OslSdf '" + it.name + "'.boxLimit: expected > 0");
+          return;
+        }
+        if (sdf.rotate) {
+          if (!std::isfinite(sdf.julia_c[0]) ||
+              !std::isfinite(sdf.julia_c[1]) ||
+              !std::isfinite(sdf.julia_c[2]) ||
+              !std::isfinite(sdf.julia_c[3])) {
+            fail("OslSdf '" + it.name +
+                 "'.boxRotation: expected finite numbers");
+            return;
+          }
+        }
+      }
+      if (sdf.program == kSdfKleinianProgram) {
+        if (!(sdf.inversion_radius > 0.0)) {
+          fail("OslSdf '" + it.name + "'.inversionRadius: expected > 0");
+          return;
+        }
+        if (!(sdf.similarity_scale > 0.0)) {
+          fail("OslSdf '" + it.name + "'.similarityScale: expected > 0");
+          return;
+        }
+        if (!(sdf.min_radius > 0.0)) {
+          fail("OslSdf '" + it.name + "'.minRadius: expected > 0");
+          return;
+        }
+        if (!std::isfinite(sdf.julia_c[0]) ||
+            !std::isfinite(sdf.julia_c[1]) ||
+            !std::isfinite(sdf.julia_c[2])) {
+          fail("OslSdf '" + it.name + "'.juliaC: expected finite numbers");
           return;
         }
       }

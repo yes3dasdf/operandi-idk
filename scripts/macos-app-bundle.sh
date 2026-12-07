@@ -17,7 +17,10 @@
 # renderer kit goes into Contents/Resources/kits/hydra. With PYTHON_INSTALL set (scripts/fetch-python.sh's
 # development/python/python), libpython goes into Contents/Frameworks and
 # the standard library into Contents/Resources/python (Python scripting;
-# embed.rs finds it there). Nothing here signs: each caller signs the way
+# embed.rs finds it there). With TETOPATH_INSTALL set (scripts/build-tetopath.sh's
+# development/tetopath/install), the live-preview engine's dylib goes into
+# Contents/Frameworks and its Metal kernels, shader manifest and licence into
+# Contents/Resources. Nothing here signs: each caller signs the way
 # it needs to (ad hoc for QA, Developer ID for releases).
 
 assemble_app() {
@@ -118,6 +121,27 @@ PLIST
         # Not in Frameworks: code signing allows only code there. The app
         # registers this folder itself (operandi-usd ffi::plugin_folder).
         cp -R "$USD_INSTALL/lib/usd" "$app/Contents/Resources/usd"
+    fi
+
+    # The Preview's live engine (scripts/build-tetopath.sh's
+    # development/tetopath/install). The dylib is code and goes in
+    # Frameworks; the Metal kernels and shader manifest are data, found at
+    # ../Resources next to the executable. tetopath is GPL-3.0-only, so its
+    # licence travels with the app (docs/DEPENDENCIES.md).
+    if [ -n "${TETOPATH_INSTALL:-}" ]; then
+        mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources"
+        cp "$TETOPATH_INSTALL"/lib/*.dylib "$app/Contents/Frameworks/"
+        cp "$TETOPATH_INSTALL"/share/tetopath/tetopath.metallib \
+           "$TETOPATH_INSTALL"/share/tetopath/shader_manifest.json \
+           "$app/Contents/Resources/"
+        mkdir -p "$app/Contents/Resources/licenses/tetopath"
+        cp vendor/tetopath/LICENSE "$app/Contents/Resources/licenses/tetopath/LICENSE"
+        # What the dylib links statically (OpenSubdiv, MaterialX), staged by
+        # scripts/build-tetopath.sh.
+        if [ -d "$TETOPATH_INSTALL/share/tetopath/licenses" ]; then
+            cp -R "$TETOPATH_INSTALL/share/tetopath/licenses/." \
+                  "$app/Contents/Resources/licenses/tetopath/"
+        fi
     fi
 
     # The bundled Hydra renderer kit (scripts/build-hydra-helper.sh's

@@ -205,3 +205,58 @@ fn multilayer_save_has_every_output_and_cryptomatte() {
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// Q2: the tetopath Preview's AOVs save as Render Outputs beside the saved
+/// picture, in the output's own file name and colour space. An output
+/// tetopath has no AOV for is left out (the capability panel names it).
+#[test]
+fn tetopath_aovs_save_as_render_outputs() {
+    use operandi_core::render_outputs::RenderOutput;
+    let folder = std::env::temp_dir().join(format!("operandi-ro-tetopath-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("folder");
+    let outputs = vec![
+        RenderOutput {
+            id: 1,
+            name: "Depth Output".into(),
+            effect: OutputEffect::Depth,
+            settings: OutputSettings::default(),
+            in_group: false,
+        },
+        RenderOutput {
+            id: 2,
+            name: "Diffuse Shading Output".into(),
+            effect: OutputEffect::DiffuseShadingTotal,
+            settings: OutputSettings::default(),
+            in_group: false,
+        },
+    ];
+    // One pixel at depth 0.5 m; the shading output has no pass, so it cannot
+    // be written.
+    let passes = vec![(Pass::Depth, vec![0.5, 0.5, 0.5, 1.0])];
+    let picture = folder.join("Preview.png");
+    let written = crate::preview::save_render_outputs(
+        &outputs,
+        &picture,
+        crate::preview::OutputPicture {
+            width: 1,
+            height: 1,
+            rgba: &[0.2, 0.4, 0.6, 1.0],
+            samples: 4,
+            passes: &passes,
+        },
+        Default::default(),
+    )
+    .expect("the AOV saves");
+    assert_eq!(written.len(), 1, "only the depth output is written");
+    let depth = crate::render_ui::light_group_path(&picture, "Depth Output");
+    assert_eq!(written[0], depth);
+    let pixel = image::open(&depth)
+        .unwrap_or_else(|e| panic!("{}: {e}", depth.display()))
+        .into_rgba8()
+        .get_pixel(0, 0)[0];
+    assert_eq!(pixel, 128, "a depth output writes linear numbers");
+    let shading = crate::render_ui::light_group_path(&picture, "Diffuse Shading Output");
+    assert!(!shading.is_file(), "no pass, no file");
+    let _ = std::fs::remove_dir_all(&folder);
+}

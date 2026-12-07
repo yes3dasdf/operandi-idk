@@ -62,11 +62,13 @@ pub enum AddItemKind {
     /// A procedural triplex Mandelbar (Tricorn) SDF surface (sdf.rs,
     /// program 8).
     Mandelbar,
+    /// A procedural Kleinian limit set SDF surface (sdf.rs, program 11).
+    Kleinian,
 }
 
 impl AddItemKind {
     /// Every kind, for scripts and tests.
-    pub const ALL: [AddItemKind; 30] = [
+    pub const ALL: [AddItemKind; 31] = [
         AddItemKind::Backdrop,
         AddItemKind::Bicomplex,
         AddItemKind::BulbJulia,
@@ -76,6 +78,7 @@ impl AddItemKind {
         AddItemKind::Environment,
         AddItemKind::GroupLocator,
         AddItemKind::Julia,
+        AddItemKind::Kleinian,
         AddItemKind::Locator,
         AddItemKind::Mandelbar,
         AddItemKind::Mandelbox,
@@ -123,6 +126,7 @@ impl AddItemKind {
             AddItemKind::BurningShip => crate::sdf::BURNING_SHIP_NAME,
             AddItemKind::Celtic => crate::sdf::CELTIC_NAME,
             AddItemKind::Mandelbar => crate::sdf::MANDELBAR_NAME,
+            AddItemKind::Kleinian => crate::sdf::KLEINIAN_NAME,
         }
     }
     /// Script key (provisional, IL-CMD), e.g. "mesh", "light.spot".
@@ -163,6 +167,7 @@ impl AddItemKind {
             AddItemKind::BurningShip => "sdf.burningShip",
             AddItemKind::Celtic => "sdf.celtic",
             AddItemKind::Mandelbar => "sdf.mandelbar",
+            AddItemKind::Kleinian => "sdf.kleinian",
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {

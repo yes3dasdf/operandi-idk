@@ -66,7 +66,9 @@ int main() {
   ok(report.native_items == 27, "summary nativeItems matches");
   ok(report.placeholder_items == 2, "summary placeholderItems matches");
   ok(report.native_links == 18, "summary nativeLinks matches");
-  ok(report.simplification_count == 5, "summary simplifications matches");
+  // The importer records a simplification for the native TexScratches field
+  // and for roundEdges' non-shading source mode, so the fixture has seven.
+  ok(report.simplification_count == 7, "summary simplifications matches");
 
   ok(report.nodes.size() == 66, "tree node count matches");
   ok(report.roots.size() == 57, "tree root count matches");
@@ -74,9 +76,9 @@ int main() {
   ok(report.by_role.at("texture") == 19, "texture role count matches");
   ok(report.by_scope.at("scene") == 64, "scene scope count matches");
   ok(report.by_scope.at("local") == 2, "local scope count matches");
-  ok(report.by_status.at("native") == 13, "native status count matches");
+  ok(report.by_status.at("native") == 14, "native status count matches");
   ok(report.by_status.at("folded") == 5, "folded status count matches");
-  ok(report.by_status.at("inert") == 8, "inert status count matches");
+  ok(report.by_status.at("inert") == 7, "inert status count matches");
   ok(report.by_status.at("unsupported") == 2, "unsupported status count matches");
   ok(report.by_status.at("unverified") == 0, "unverified status count matches");
 
@@ -138,7 +140,7 @@ int main() {
   ok(catalog.loaded, "catalog is marked loaded");
   ok(catalog.format == "tetopath-host-shader-map", "catalog format");
   ok(catalog.version == 1, "catalog version");
-  ok(catalog.entries.size() == 51, "catalog entry count");
+  ok(catalog.entries.size() == 53, "catalog entry count");
   ok(catalog.find("scene") != nullptr, "catalog finds scene");
   ok(catalog.find("scene")->status == "inert", "catalog scene status");
   ok(!catalog.find("scene")->notes.empty(), "catalog keeps reviewer notes");

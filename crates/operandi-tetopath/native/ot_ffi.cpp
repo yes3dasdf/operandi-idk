@@ -109,6 +109,7 @@ OT_API int ot_struct_size(int id) {
     case OT_STRUCT_CONFIG: return static_cast<int>(sizeof(OtConfig));
     case OT_STRUCT_STATUS: return static_cast<int>(sizeof(OtStatus));
     case OT_STRUCT_CALLBACKS: return static_cast<int>(sizeof(OtCallbacks));
+    case OT_STRUCT_AOV: return static_cast<int>(sizeof(OtAov));
     default: return 0;
   }
 }
@@ -142,6 +143,39 @@ OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
           if (session->cb.on_result && result.linear) {
             session->cb.on_result(session->cb.user, result.linear,
                                   result.width, result.height);
+          }
+          // v4: each requested data pass, after the beauty film. The
+          // AovBuffers vectors are borrowed for this callback only, like
+          // the film. `wants` gates on the requested mask; an empty plane
+          // means the backend wrote nothing for it.
+          const tetopath::AovBuffers* aovs = result.aovs;
+          if (!aovs || !session->cb.on_aov) return;
+          struct Plane {
+            int channel;
+            const std::vector<float>* data;
+            int components;
+          };
+          const Plane planes[] = {
+              {tetopath::kAovNormal, &aovs->normal, 3},
+              {tetopath::kAovDepth, &aovs->depth, 1},
+              {tetopath::kAovMaterial, &aovs->material, 1},
+              {tetopath::kAovAlbedo, &aovs->albedo, 3},
+              {tetopath::kAovNoise, &aovs->noise, 1},
+              {tetopath::kAovVolumeDepth, &aovs->volume_depth, 1},
+              {tetopath::kAovDensity, &aovs->density, 1},
+              {tetopath::kAovTemperature, &aovs->temperature, 1},
+              {tetopath::kAovFlame, &aovs->flame, 1},
+              {tetopath::kAovMotion, &aovs->motion, 2},
+          };
+          for (const Plane& plane : planes) {
+            if (!aovs->wants(plane.channel) || plane.data->empty()) continue;
+            OtAov out{};
+            out.channel = plane.channel;
+            out.width = aovs->width;
+            out.height = aovs->height;
+            out.components = plane.components;
+            out.data = plane.data->data();
+            session->cb.on_aov(session->cb.user, &out);
           }
         });
     return reinterpret_cast<OtHandle*>(session);

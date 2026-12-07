@@ -69,9 +69,12 @@ const TETOPATH_SUPPORTS: &[&str] = &[
     "Procedural displacement: one Checker or Noise height on Displacement, baked into the mesh at plan time",
     "UV-mapped Bump and Normal images, including clear-coat relief",
     "Sun, point, spot and area lights, in Cycles' physical units",
+    "Object light linking (a light's Item Group as Include/Exclude object names; the preview renders this packet on the CPU)",
+    "Denoising: auto, OIDN, bilateral and atrous, plus the opt-in MetalFX temporal filter; the status line names the filter that ran",
     "Environment layers: HDRI, Constant and 2 Color Gradient, with per-ray visibility",
     "Inline OSL surface and closure programs (Metal backend only)",
     "Progressive linear frames; pause, resume, finish and cancel",
+    "Depth, Shading/Geometric Normal and Diffuse Color Render Outputs, saved beside the Preview picture",
     "Kernel rows: ray depths, Maximum Radiance, path termination, adaptive minimum samples, ray-cone filtering (Metal) and a 1×/2×/4× internal film scale",
 ];
 
@@ -82,10 +85,10 @@ const TETOPATH_LIMITS: &[&str] = &[
     "A Specular Ior Level texture; tetopath's specular is F0, so the constant F0 is used",
     "Glass and transparency modes; the surface renders opaque",
     "Image displacement; tetopath loads plan images after dicing the mesh, so a Checker or Noise height is used instead and a reason is reported",
-    "AOVs, Render Output passes and material values",
-    "Denoising",
+    "Render Outputs other than Depth, Shading/Geometric Normal and Diffuse Color; material value outputs (this scene's reasons name them)",
     "Region rendering",
-    "Portal lights, IES profiles, light gobos, light groups and light linking",
+    "Light group render passes and per-group AOVs; a light's group name is kept for tetopath's Light Group items",
+    "Portal lights, IES profiles and light gobos",
     "Environment stacks with more than one image, light probes, and blended, inverted or tilted images",
     "Panoramic cameras",
     "OSL pattern programs: a pattern produces outputs, not a shading description",
@@ -131,8 +134,9 @@ impl Engine {
 
     /// Cycles is turned off as a Preview engine for now (the maintainer,
     /// 2026-12-04): tetopath is the only choice while it is the main
-    /// renderer. The variant and its render path stay so turning Cycles back
-    /// on is one line.
+    /// renderer. A build without tetopath falls back to Cycles anyway (see
+    /// [`Engine::offered`]), so the Preview still works there. The variant
+    /// and its render path stay so turning Cycles back on is one line.
     const CYCLES_PREVIEW: bool = false;
 
     fn label(self) -> &'static str {
@@ -142,15 +146,31 @@ impl Engine {
         }
     }
 
-    /// Whether the engine is offered in the Preview's engine picker.
+    /// The engine the Preview opens with: tetopath where the build has it,
+    /// the kept Cycles path otherwise (feature-off and release builds).
+    fn default_engine() -> Self {
+        if Self::Tetopath.available() {
+            Self::Tetopath
+        } else {
+            Self::Cycles
+        }
+    }
+
+    /// Whether the engine is offered in the Preview's engine picker. Cycles
+    /// comes back when tetopath is not in the build, so a feature-off build
+    /// keeps a working Preview. tetopath stays listed while unavailable so
+    /// the picker can grey it out and say "not in this build".
     fn offered(self) -> bool {
-        self != Engine::Cycles || Self::CYCLES_PREVIEW
+        match self {
+            Engine::Cycles => Self::CYCLES_PREVIEW || !Self::Tetopath.available(),
+            Engine::Tetopath => true,
+        }
     }
 
     /// Whether this build can render with the engine.
     fn available(self) -> bool {
         match self {
-            Engine::Cycles => true,
+            Engine::Cycles => operandi_cycles::available(),
             Engine::Tetopath => operandi_tetopath::LiveSession::available(),
         }
     }
@@ -189,6 +209,9 @@ struct Picture {
     rgba: Vec<f32>,
     /// Coarse pixels are drawn as big squares (nearest filtering).
     coarse: bool,
+    /// The Render Output AOVs tetopath returned with the final film (Q2);
+    /// empty for a coarse or in-progress picture and for the other engines.
+    passes: Vec<(operandi_cycles::Pass, Vec<f32>)>,
 }
 
 /// Lock: what the picture keeps while locked.
@@ -283,7 +306,7 @@ impl Default for PreviewState {
             saved_changed: None,
             options: Options::default(),
             effect: Effect::Shading,
-            engine: Engine::Tetopath,
+            engine: Engine::default_engine(),
             note: None,
             report: None,
             denoise: None,
@@ -592,8 +615,8 @@ impl Operandi {
     /// It never closes it.
     pub(crate) fn open_preview(&mut self) {
         self.preview.focus = self.preview.open;
-        // Preferences > Rendering > Start Paused off: a newly opened
-        // Preview starts rendering at once.
+        // Preferences > Rendering > Preview > Start Paused off: a newly
+        // opened Preview starts rendering at once.
         if !self.preview.open && !self.render_preferences.preview_start_paused {
             self.preview.autostart = true;
         }
@@ -741,10 +764,15 @@ impl Operandi {
     /// and the scene.
     pub(crate) fn preview_request(&self) -> Option<Request> {
         let p = &self.preview;
-        if p.engine == Engine::Tetopath && !self.preview_has_scene_camera() {
-            // Plan of record §5.1: tetopath looks through a scene camera or
-            // shows nothing. The viewport-camera fallback is a Cycles
-            // convenience, not a scene-camera render.
+        // Plan of record §5.1: tetopath looks through a scene camera or
+        // shows nothing. The viewport-camera fallback is a Cycles
+        // convenience, not a scene-camera render. A live kit renderer draws
+        // from the viewport camera itself (restart_preview hands it the
+        // request), so the tetopath gate doesn't apply to it.
+        if p.engine == Engine::Tetopath
+            && preview_kit::live_renderer(&self.editor.scene).is_none()
+            && !self.preview_has_scene_camera()
+        {
             return None;
         }
         let base = self.preview_base_view()?;
@@ -860,7 +888,9 @@ impl Operandi {
                 if engine == Engine::Tetopath {
                     // M1: progressive linear frames from the same packet
                     // Cycles renders. The Preview owns exposure and display.
-                    let settings = request.settings(&scene);
+                    // The scene's Render Outputs ride along so the packet can
+                    // ask for the AOVs tetopath can produce (Q2).
+                    let settings = request.tetopath_settings(&scene);
                     let backend = tetopath_backend();
                     let mut send_note = |report: &operandi_tetopath::packet::Report| {
                         // Always send, even when empty: a new render must
@@ -1060,6 +1090,7 @@ impl Operandi {
                     height: request.height,
                     rgba: area,
                     coarse: false,
+                    passes: Vec::new(),
                 });
                 p.texture_stale = true;
             }
@@ -1086,6 +1117,7 @@ impl Operandi {
                         height: image.height,
                         rgba: image.rgba,
                         coarse: true,
+                        passes: image.passes,
                     });
                     p.texture_stale = true;
                 }
@@ -1101,6 +1133,7 @@ impl Operandi {
                         height: image.height,
                         rgba: image.rgba,
                         coarse: false,
+                        passes: image.passes,
                     });
                     p.texture_stale = true;
                 }
@@ -1110,6 +1143,7 @@ impl Operandi {
                         height: image.height,
                         rgba: image.rgba,
                         coarse: false,
+                        passes: image.passes,
                     });
                     p.texture_stale = true;
                     p.finished = true;
@@ -1196,6 +1230,7 @@ impl Operandi {
                 height: picture.height,
                 rgba: picture.rgba,
                 coarse: false,
+                passes: Vec::new(),
             });
             p.texture_stale = true;
         }
@@ -1648,8 +1683,15 @@ impl Operandi {
                     } else {
                         format!("{} (not in this build)", choice.label())
                     };
-                    let why =
-                        crate::unavailable::unless(available, operandi_tetopath::NOT_INCLUDED);
+                    let why = crate::unavailable::unless(
+                        available,
+                        match choice {
+                            Engine::Cycles => {
+                                "This build of Operandi doesn't include the Cycles renderer."
+                            }
+                            Engine::Tetopath => operandi_tetopath::NOT_INCLUDED,
+                        },
+                    );
                     if ui
                         .gated(why, egui::Button::selectable(engine == choice, text))
                         .clicked()
@@ -2113,7 +2155,7 @@ impl Operandi {
             ctx,
             "preview-settings",
             "Preview Settings",
-            [330., 380.],
+            [330., 440.],
             None,
             |app, ui| {
                 // A kit renderer's own settings are the Render item's.
@@ -2173,6 +2215,27 @@ impl Operandi {
                     }
                     rows::check_d(
                         ui,
+                        "Dither",
+                        &mut s.dither,
+                        d.dither,
+                        "Break up banding in smooth gradients with an ordered pattern when the picture is shown or saved at 8 bits",
+                    );
+                    ui.gated_ui(
+                        crate::unavailable::unless(s.dither, "Turn on Dither first"),
+                        |ui| {
+                            rows::number_d(
+                                ui,
+                                "Dither Strength",
+                                &mut s.dither_strength,
+                                d.dither_strength,
+                                Unit::Scalar,
+                                0.0..=1.0,
+                                "How far the pattern moves a pixel: 0 = none, 1 = one 8-bit step",
+                            );
+                        },
+                    );
+                    rows::check_d(
+                        ui,
                         "Show Status Bar",
                         &mut s.show_status_bar,
                         d.show_status_bar,
@@ -2185,6 +2248,13 @@ impl Operandi {
         );
         open = open && still_open;
         if self.preview.saved != before {
+            // Dither changes the displayed picture only: redraw it from the
+            // frame already in hand instead of rendering again.
+            if self.preview.saved.dither != before.dither
+                || self.preview.saved.dither_strength != before.dither_strength
+            {
+                self.preview.texture_stale = true;
+            }
             self.preview.mark_saved();
         }
         if !open {
@@ -2359,9 +2429,11 @@ impl Operandi {
                 [p.width as usize, p.height as usize],
                 &preview::display_pixels(
                     &p.rgba,
+                    p.width as usize,
                     self.preview.effect,
                     self.preview.lut,
                     self.preview.saved.exposure_ev,
+                    self.preview.saved.display_dither(),
                 ),
             );
             let options = if p.coarse {
@@ -2574,22 +2646,78 @@ impl Operandi {
             self.status = "The Preview has no picture to save yet".into();
             return;
         };
+        let (width, height, rgba, passes) = (p.width, p.height, p.rgba.clone(), p.passes.clone());
         let pixels = preview::display_pixels(
-            &p.rgba,
+            &rgba,
+            width as usize,
             self.preview.effect,
             self.preview.lut,
             self.preview.saved.exposure_ev,
+            self.preview.saved.display_dither(),
         );
         let result = crate::file_io_preferences::save_rgba(
             &path,
             &pixels,
-            p.width,
-            p.height,
+            width,
+            height,
             self.file_io_preferences.image(),
         );
-        self.status = match result {
-            Ok(()) => format!("Saved the Preview picture as {}", path.display()),
-            Err(e) => format!("Couldn't save the Preview picture: {e}"),
+        // Q2: the Render Outputs tetopath produced save beside the picture,
+        // as F9's outputs do. A picture from before the render finished has
+        // no AOVs yet; say so rather than write nothing silently.
+        let outputs = if result.is_ok() {
+            let outputs = self.editor.scene.shading_tree().render_outputs();
+            let samples = self
+                .preview
+                .request
+                .as_ref()
+                .map_or(1, |request| request.samples.max(1));
+            preview::save_render_outputs(
+                &outputs,
+                &path,
+                preview::OutputPicture {
+                    width,
+                    height,
+                    rgba: &rgba,
+                    samples,
+                    passes: &passes,
+                },
+                self.file_io_preferences.image(),
+            )
+        } else {
+            Ok(Vec::new())
+        };
+        let wants_outputs = self
+            .editor
+            .scene
+            .shading_tree()
+            .render_outputs()
+            .iter()
+            .any(|output| {
+                operandi_tetopath::output_supported(output.effect, output.in_group)
+                    && !matches!(
+                        output.effect,
+                        operandi_core::shader_tree::OutputEffect::FinalColor
+                            | operandi_core::shader_tree::OutputEffect::Alpha
+                    )
+            });
+        self.status = match (result, outputs) {
+            (Err(e), _) => format!("Couldn't save the Preview picture: {e}"),
+            (Ok(()), Err(e)) => format!(
+                "Saved the Preview picture as {}; a Render Output failed: {e}",
+                path.display()
+            ),
+            (Ok(()), Ok(files)) if !files.is_empty() => format!(
+                "Saved the Preview picture as {} and {} Render Output{}",
+                path.display(),
+                files.len(),
+                if files.len() == 1 { "" } else { "s" }
+            ),
+            (Ok(()), Ok(_)) if wants_outputs && passes.is_empty() => format!(
+                "Saved the Preview picture as {} (Render Outputs are written when the Preview finishes)",
+                path.display()
+            ),
+            (Ok(()), Ok(_)) => format!("Saved the Preview picture as {}", path.display()),
         };
     }
 
@@ -2959,15 +3087,37 @@ mod tests {
         assert_eq!(a.preview.status(), Status::Rendering);
     }
 
-    /// The Preview offers tetopath only for now; the test helper above pins
-    /// Cycles because it drives the kept Cycles renderer.
+    /// Where the build has tetopath, the Preview offers it only for now; the
+    /// test helper above pins Cycles because it drives the kept Cycles
+    /// renderer.
     #[test]
     fn tetopath_is_the_default_and_only_offered_preview_engine() {
+        if !Engine::Tetopath.available() {
+            return; // feature-off build: the fallback test below covers it
+        }
         let offered: Vec<Engine> = Engine::ALL.into_iter().filter(|e| e.offered()).collect();
         assert_eq!(offered, [Engine::Tetopath]);
         assert_eq!(PreviewState::default().engine, Engine::Tetopath);
         assert!(Engine::Tetopath.offered());
         assert!(!Engine::Cycles.offered());
+    }
+
+    /// P3: a build without tetopath falls back to Cycles, so the Preview
+    /// still renders in feature-off and release builds instead of opening on
+    /// an engine that isn't there.
+    #[test]
+    fn cycles_is_the_preview_fallback_when_tetopath_is_not_in_the_build() {
+        if Engine::Tetopath.available() {
+            return; // tetopath build: the test above covers it
+        }
+        let offered: Vec<Engine> = Engine::ALL.into_iter().filter(|e| e.offered()).collect();
+        assert_eq!(offered, [Engine::Cycles, Engine::Tetopath]);
+        assert_eq!(PreviewState::default().engine, Engine::Cycles);
+        assert!(Engine::Cycles.offered());
+        assert!(
+            Engine::Tetopath.offered(),
+            "still listed as not in this build"
+        );
     }
 
     /// A tetopath report carries every reason (not just the summary) to the

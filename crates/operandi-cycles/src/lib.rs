@@ -102,13 +102,17 @@ impl RenderMesh {
 /// Mandelbulb, 1 the Menger sponge, 2 the quaternion Julia set, 3 the
 /// Mandelbox, 4 the quaternion Mandelbrot, 5 the Sierpinski tetrahedron,
 /// 6 the Mandelbulb Julia, 7 the Burning Ship, 8 the Mandelbar, 9 the
-/// Celtic, 10 the bicomplex Mandelbrot). It has no mesh and no transform
+/// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set). It has
+/// no mesh and no transform
 /// of its own: `center`, `scale` and the bounds already describe its world
 /// placement. Engines that cannot raymarch it (Cycles) ignore the list and
 /// report it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderSdf {
     pub program: u32,
+    /// LP-30..32: the receiver light set of the item this field came from;
+    /// tetopath maps a light's links to object names with it.
+    pub light_set: u32,
     pub power: f64,
     pub iterations: u32,
     pub center: [f64; 3],
@@ -118,6 +122,9 @@ pub struct RenderSdf {
     pub epsilon: f64,
     pub max_steps: u32,
     pub max_distance: f64,
+    /// March step as a fraction of the distance estimate, 0.1..=1. Lower is
+    /// safer where the estimate is not an exact bound; 0.9 is the default.
+    pub step_scale: f64,
     pub bailout: f64,
     /// Julia constant (x, y, z, w): all four for program 2, only `w` for
     /// program 4 (the Mandelbrot's slice), x/y/z for program 6 (the triplex
@@ -129,6 +136,21 @@ pub struct RenderSdf {
     pub min_radius: f64,
     /// Mandelbox sphere-fold outer radius (program 3), > `min_radius`.
     pub fixed_radius: f64,
+    /// Mandelbox box-fold limit (program 3), > 0; 1 is the classic box.
+    pub box_limit: f64,
+    /// Quaternion step variant (programs 2 and 4): 0 standard, 1 conjugate,
+    /// 2 abs, 3 Celtic.
+    pub variant: u32,
+    /// Mandelbox per-iteration rotation (program 3).
+    pub rotate: bool,
+    /// Mandelbox rotation axis (program 3); any nonzero direction.
+    pub rotation_axis: [f64; 3],
+    /// Mandelbox rotation per iteration in degrees (program 3).
+    pub rotation_angle: f64,
+    /// Kleinian sphere-inversion radius (program 11), > 0.
+    pub inversion_radius: f64,
+    /// Kleinian similarity scale (program 11), > 0.
+    pub similarity_scale: f64,
     /// The item's name, for reports and scene item names.
     pub name: String,
     /// The material tag the surface renders with; empty is the scene's
@@ -150,9 +172,9 @@ impl RenderSdf {
     /// at load, but a caller can hand `Settings` anything. Rows a program
     /// does not use are not checked (the packet keeps their defaults).
     pub fn validate(&self) -> std::result::Result<(), String> {
-        if !matches!(self.program, 0..=10) {
+        if !matches!(self.program, 0..=11) {
             return Err(format!(
-                "program {} is not a built-in SDF program (0 Mandelbulb, 1 Menger sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, 6 Mandelbulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, 10 Bicomplex)",
+                "program {} is not a built-in SDF program (0 Mandelbulb, 1 Menger sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, 6 Mandelbulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, 10 Bicomplex, 11 Kleinian)",
                 self.program
             ));
         }
@@ -181,6 +203,9 @@ impl RenderSdf {
                     return Err("power must be a whole number 2..8 for the Julia program".into());
                 }
                 positive(self.bailout, "bailout")?;
+                if self.variant > 3 {
+                    return Err("variant must be 0..3".into());
+                }
                 for (axis, value) in ["x", "y", "z", "w"].iter().zip(self.julia_c) {
                     finite(value, &format!("juliaC {axis}"))?;
                 }
@@ -195,6 +220,14 @@ impl RenderSdf {
                 if self.fixed_radius <= self.min_radius {
                     return Err("fixedRadius must be greater than minRadius".into());
                 }
+                positive(self.box_limit, "boxLimit")?;
+                for (axis, value) in ["x", "y", "z"].iter().zip(self.rotation_axis) {
+                    finite(value, &format!("rotationAxis {axis}"))?;
+                }
+                finite(self.rotation_angle, "rotationAngle")?;
+                if self.rotate && glam::DVec3::from(self.rotation_axis).length() < 1e-9 {
+                    return Err("rotationAxis must be nonzero when rotate is on".into());
+                }
             }
             4 => {
                 positive(self.power, "power")?;
@@ -204,6 +237,9 @@ impl RenderSdf {
                     );
                 }
                 positive(self.bailout, "bailout")?;
+                if self.variant > 3 {
+                    return Err("variant must be 0..3".into());
+                }
                 finite(self.julia_c[3], "sliceW")?;
             }
             6 => {
@@ -221,6 +257,14 @@ impl RenderSdf {
                 positive(self.bailout, "bailout")?;
                 finite(self.julia_c[3], "sliceW")?;
             }
+            11 => {
+                positive(self.inversion_radius, "inversionRadius")?;
+                positive(self.similarity_scale, "similarityScale")?;
+                positive(self.min_radius, "minRadius")?;
+                for (axis, value) in ["x", "y", "z"].iter().zip(&self.julia_c[..3]) {
+                    finite(*value, &format!("offset {axis}"))?;
+                }
+            }
             _ => {}
         }
         if !(1..=64).contains(&self.iterations) {
@@ -231,6 +275,9 @@ impl RenderSdf {
             return Err("maxSteps must be 1..4096".into());
         }
         positive(self.max_distance, "maxDistance")?;
+        if !(0.1..=1.0).contains(&self.step_scale) {
+            return Err("stepScale must be 0.1..1".into());
+        }
         positive(self.scale, "scale")?;
         for (axis, (lo, hi)) in self.bounds_min.iter().zip(&self.bounds_max).enumerate() {
             if !lo.is_finite() || !hi.is_finite() {
@@ -1394,6 +1441,15 @@ pub struct SceneLight {
     pub visible_to_camera: bool,
     pub affects_diffuse: bool,
     pub affects_specular: bool,
+    /// tetopath only: soft-shadow rays per hit (1..16), jitter (0..1) and
+    /// normal offset (metres). Cycles ray-traces from the light's size.
+    pub shadow_samples: u32,
+    pub shadow_softness: f64,
+    pub shadow_bias: f64,
+    /// tetopath only: an area light emits from both faces.
+    pub two_sided: bool,
+    /// The light's part in the rig (tetopath's `role`).
+    pub role: operandi_core::camera_light::LightRole,
     /// LP-20 / LP-21: the light's shape is seen in reflections /
     /// through refraction. Cycles can't tell the two apart: either one
     /// lets every bounced ray hit the light (multiple importance sampling
@@ -2930,6 +2986,11 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
                         visible_to_camera: false,
                         affects_diffuse: true,
                         affects_specular: true,
+                        shadow_samples: 1,
+                        shadow_softness: 0.0,
+                        shadow_bias: 0.0,
+                        two_sided: false,
+                        role: operandi_core::camera_light::LightRole::Other,
                         visible_to_reflection: false,
                         visible_to_refraction: false,
                         ies: None,
@@ -2963,6 +3024,10 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
                     0.0
                 };
             }
+            // Emission exposure (2^EV), the same scale tetopath's light
+            // `exposure` channel applies; Cycles receives the exposed
+            // strength so the two engines agree.
+            scale *= 2.0f64.powf(light.exposure);
             // LM-01 / LM-04.
             scale *= material_factor(light);
             let affects_diffuse = light.affect_diffuse > 0.0;
@@ -2979,41 +3044,7 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
             if scale <= 0.0 || !(lights_surfaces || caustics > 0.0) {
                 return None;
             }
-            let shape = match light.kind {
-                LightKind::Directional => LightShape::Sun {
-                    angle: light.spread_angle as f32,
-                },
-                LightKind::Point => LightShape::Point {
-                    radius: light.radius as f32,
-                },
-                LightKind::Spot => LightShape::Spot {
-                    radius: light.radius as f32,
-                    size: light.cone_angle as f32,
-                    blend: light.spot_blend() as f32,
-                },
-                LightKind::Area => LightShape::Area {
-                    size: size.map(|v| v as f32),
-                    ellipse: light.shape == AreaShape::Elliptical,
-                },
-                // LP-PH-03/04: the glowing part's size softens it; a cone
-                // under 180° limits it like a spot (Cycles spots stop at
-                // 180°), wider is a point light.
-                LightKind::Photometric => {
-                    let radius = (0.5 * light.width.max(light.height)) as f32;
-                    if light.cone_angle < std::f64::consts::PI - 1e-6 {
-                        LightShape::Spot {
-                            radius,
-                            size: light.cone_angle as f32,
-                            blend: light.spot_blend() as f32,
-                        }
-                    } else {
-                        LightShape::Point { radius }
-                    }
-                }
-                LightKind::Portal | LightKind::Cylinder | LightKind::Mesh | LightKind::Dome => {
-                    unreachable!("handled above")
-                }
-            };
+            let shape = light_shape(light, size);
             Some((
                 item.id,
                 SceneLight {
@@ -3027,6 +3058,11 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
                     visible_to_camera: light.visible_to_camera,
                     affects_diffuse,
                     affects_specular,
+                    shadow_samples: light.shadow_samples,
+                    shadow_softness: light.shadow_softness,
+                    shadow_bias: light.shadow_bias,
+                    two_sided: light.two_sided,
+                    role: light.role,
                     visible_to_reflection: light.stored.visible_to_reflection,
                     visible_to_refraction: light.stored.visible_to_refraction,
                     ies: ies.map(|(text, _)| text),
@@ -3099,6 +3135,46 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
         .collect()
 }
 
+/// The Cycles shape of a light, from its kind, size and cone knobs. Area
+/// size is the stretched Width/Height in metres.
+fn light_shape(light: &LightSettings, size: [f64; 2]) -> LightShape {
+    match light.kind {
+        LightKind::Directional => LightShape::Sun {
+            angle: light.spread_angle as f32,
+        },
+        LightKind::Point => LightShape::Point {
+            radius: light.radius as f32,
+        },
+        LightKind::Spot => LightShape::Spot {
+            radius: light.radius as f32,
+            size: light.cone_angle as f32,
+            blend: light.spot_blend() as f32,
+        },
+        LightKind::Area => LightShape::Area {
+            size: size.map(|v| v as f32),
+            ellipse: light.shape == AreaShape::Elliptical,
+        },
+        // LP-PH-03/04: the glowing part's size softens it; a cone under
+        // 180° limits it like a spot (Cycles spots stop at 180°), wider is
+        // a point light.
+        LightKind::Photometric => {
+            let radius = (0.5 * light.width.max(light.height)) as f32;
+            if light.cone_angle < std::f64::consts::PI - 1e-6 {
+                LightShape::Spot {
+                    radius,
+                    size: light.cone_angle as f32,
+                    blend: light.spot_blend() as f32,
+                }
+            } else {
+                LightShape::Point { radius }
+            }
+        }
+        LightKind::Portal | LightKind::Cylinder | LightKind::Mesh | LightKind::Dome => {
+            unreachable!("handled above")
+        }
+    }
+}
+
 /// Mesh-light prototypes that render as a light, so their mesh doesn't
 /// also render as itself (LP-MS-01).
 pub fn mesh_light_prototypes(scene: &Scene) -> std::collections::BTreeSet<u64> {
@@ -3116,8 +3192,10 @@ pub fn mesh_light_prototypes(scene: &Scene) -> std::collections::BTreeSet<u64> {
 
 /// The emission-only surface a cylinder or mesh light renders with.
 fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
-    let strength =
-        emission_strength(light.intensity) * material_factor(light) * (1.0 - light.dissolve);
+    let strength = emission_strength(light.intensity)
+        * material_factor(light)
+        * (1.0 - light.dissolve)
+        * 2.0f64.powf(light.exposure);
     let diffuse = light.affect_diffuse > 0.0;
     let glossy = light.affect_specular > 0.0;
     if strength <= 0.0 || !(diffuse || glossy) {
@@ -3463,6 +3541,12 @@ fn tagged_surface(
 pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
     let mut out = Vec::new();
     let tree = scene.shading_tree();
+    // LP-30..32: SDF items are receivers like meshes; the packet needs the
+    // set to translate a linked light's include/exclude list to names. Only
+    // build the sets when a field actually exists (this function runs for
+    // every preview, even a scene with no SDFs).
+    let mut links = None;
+    let plain = ShaderLightRule::default();
     // The same surface setup a mesh uses, so a tag shades a fractal exactly
     // as it shades a polygon.
     let clay = Principled::clay_surfaces();
@@ -3525,6 +3609,9 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
         let surface = tagged_surface(&query, &sdf.material, None, &[], false);
         out.push(RenderSdf {
             program: sdf.program.number(),
+            light_set: links
+                .get_or_insert_with(|| link_sets(scene))
+                .set_for(item.id, &plain),
             power: sdf.power,
             iterations: sdf.iterations,
             center: center.to_array(),
@@ -3534,11 +3621,19 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
             epsilon: sdf.epsilon,
             max_steps: sdf.max_steps,
             max_distance: sdf.max_distance,
+            step_scale: sdf.step_scale,
             bailout: sdf.bailout,
             julia_c: sdf.julia_c,
             fold_scale: sdf.fold_scale,
             min_radius: sdf.min_radius,
             fixed_radius: sdf.fixed_radius,
+            box_limit: sdf.box_limit,
+            variant: sdf.variant.tetopath_number(),
+            rotate: sdf.rotate,
+            rotation_axis: sdf.rotation_axis,
+            rotation_angle: sdf.rotation_angle,
+            inversion_radius: sdf.inversion_radius,
+            similarity_scale: sdf.similarity_scale,
             name: item.name.clone(),
             material: sdf.material.clone(),
             shader: surface.shader,
@@ -9182,6 +9277,11 @@ mod tests {
                 visible_to_camera: false,
                 affects_diffuse: true,
                 affects_specular: true,
+                shadow_samples: 1,
+                shadow_softness: 0.0,
+                shadow_bias: 0.0,
+                two_sided: false,
+                role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: false,
                 visible_to_refraction: false,
                 ies: None,
@@ -9336,6 +9436,7 @@ mod tests {
         assert_eq!(sdf.power, 8.0);
         assert_eq!(sdf.iterations, 10);
         assert_eq!(sdf.max_steps, 128);
+        assert_eq!(sdf.step_scale, 0.9);
         assert_eq!(sdf.center, [3.0, 0.0, 0.0]);
         assert_eq!(sdf.scale, 2.0, "base scale 1 times the item scale 2");
         assert_eq!(sdf.bounds_min, [0.0, -3.0, -3.0]);
@@ -9379,6 +9480,28 @@ mod tests {
     }
 
     #[test]
+    fn scene_sdfs_carries_the_receiver_light_set() {
+        use operandi_core::camera_light::{LightKind, LightLinking, LinkMode};
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        let group = scene.new_group(Some("Fractal"), &[id]).unwrap();
+        let mut light = LightSettings::new(LightKind::Point);
+        light.linking = Some(LightLinking {
+            control: true,
+            group: Some(group),
+            mode: LinkMode::Include,
+        });
+        scene.add_light(light, Default::default()).unwrap();
+        let sets = link_sets(&scene);
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.light_set, sets.receiver[&id]);
+        // The light's mask names the SDF's set, which is what the packet
+        // turns back into an include list.
+        let lamp = scene_lights(&scene)[0].light_membership.unwrap();
+        assert_ne!(lamp & (1u64 << sdf.light_set), 0);
+    }
+
+    #[test]
     fn scene_sdfs_carries_the_menger_program_number() {
         let mut scene = Scene::default();
         scene.add_menger_sponge(None).unwrap();
@@ -9386,6 +9509,19 @@ mod tests {
         assert_eq!(sdf.program, 1);
         assert_eq!(sdf.iterations, 5);
         assert_eq!(sdf.placement_problem, None);
+        sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_kleinian_rows() {
+        let mut scene = Scene::default();
+        scene.add_kleinian(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 11);
+        assert_eq!(sdf.inversion_radius, 1.0);
+        assert_eq!(sdf.similarity_scale, 2.0);
+        assert_eq!(sdf.julia_c, [0.5, 0.5, 0.5, 0.0]);
+        assert_eq!(sdf.min_radius, 0.01);
         sdf.validate().unwrap();
     }
 
@@ -9419,6 +9555,7 @@ mod tests {
     fn render_sdf_validation_names_the_out_of_range_row() {
         let sdf = RenderSdf {
             program: 0,
+            light_set: 0,
             power: 8.0,
             iterations: 10,
             center: [0.0; 3],
@@ -9428,11 +9565,19 @@ mod tests {
             epsilon: 0.001,
             max_steps: 128,
             max_distance: 100.0,
+            step_scale: 0.9,
             bailout: 2.0,
             julia_c: [-0.2, 0.6, 0.2, 0.2],
             fold_scale: -1.5,
             min_radius: 0.5,
             fixed_radius: 1.0,
+            box_limit: 1.0,
+            variant: 0,
+            rotate: false,
+            rotation_axis: [0.0, 0.0, 1.0],
+            rotation_angle: 0.0,
+            inversion_radius: 1.0,
+            similarity_scale: 2.0,
             name: "Bulb".into(),
             material: String::new(),
             shader: None,
@@ -9443,17 +9588,32 @@ mod tests {
         bad.iterations = 65;
         assert_eq!(bad.validate().unwrap_err(), "iterations must be 1..64");
         let mut bad = sdf.clone();
+        bad.step_scale = 0.05;
+        assert_eq!(bad.validate().unwrap_err(), "stepScale must be 0.1..1");
+        let mut bad = sdf.clone();
         bad.bounds_max = [-2.0, 1.5, 1.5];
         assert!(bad.validate().unwrap_err().contains("boundsMin"));
         let mut bad = sdf.clone();
         bad.program = 4;
         bad.power = 2.5;
         assert!(bad.validate().unwrap_err().contains("Quaternion"));
+        let mut bad = sdf.clone();
+        bad.program = 11;
+        bad.inversion_radius = 0.0;
+        assert!(bad.validate().unwrap_err().contains("inversionRadius"));
+        let mut bad = sdf.clone();
+        bad.program = 11;
+        bad.similarity_scale = 0.0;
+        assert!(bad.validate().unwrap_err().contains("similarityScale"));
+        let mut bad = sdf.clone();
+        bad.program = 11;
+        bad.min_radius = 0.0;
+        assert!(bad.validate().unwrap_err().contains("minRadius"));
         let mut good = sdf.clone();
         good.program = 10;
         assert!(good.validate().is_ok());
         let mut bad = sdf.clone();
-        bad.program = 11;
+        bad.program = 12;
         assert!(
             bad.validate()
                 .unwrap_err()

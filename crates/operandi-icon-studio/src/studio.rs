@@ -1452,10 +1452,13 @@ pub enum Sample {
     ExportUsdz,
     /// Cage Deformer: a clay ball pulled by the new wire cage round it, one corner selected and drawn out.
     CageDeformer,
+    /// SDF item: a level-1 Menger sponge, the fractal surface that only the
+    /// render engine draws.
+    Sdf,
 }
 
 impl Sample {
-    pub const ALL: [Sample; 583] = [
+    pub const ALL: [Sample; 584] = [
         Sample::Cube,
         Sample::SelectedFace,
         Sample::Sphere,
@@ -2039,10 +2042,14 @@ impl Sample {
         Sample::ExportObj,
         Sample::ExportUsdz,
         Sample::CageDeformer,
+        Sample::Sdf,
     ];
 
     /// File stem and icon slug.
     pub fn slug(self) -> &'static str {
+        if let Some(slug) = self.curve_slug() {
+            return slug;
+        }
         match self {
             Sample::Cube => "prim-cube",
             Sample::SelectedFace => "select-polygon",
@@ -2059,10 +2066,6 @@ impl Sample {
             Sample::Bevel => "poly-bevel",
             Sample::Extrude => "poly-extrude",
             Sample::Spike => "poly-spike",
-            Sample::Curve => "curve",
-            Sample::BezierCurve => "curve-bezier",
-            Sample::BSpline => "curve-bspline",
-            Sample::Pen => "pen",
             Sample::Tube => "prim-tube",
             Sample::Arc => "prim-arc",
             Sample::Bridge => "poly-bridge",
@@ -2105,16 +2108,6 @@ impl Sample {
             Sample::GroundAlign => "ground-align",
             Sample::Mirror => "dup-mirror",
             Sample::Boolean => "poly-boolean",
-            Sample::SketchExtrude => "curve-sketch-extrude",
-            Sample::CurveExtrude => "curve-extrude",
-            Sample::BezierExtrude => "curve-bezier-extrude",
-            Sample::BsplineExtrude => "curve-bspline-extrude",
-            Sample::PenExtrude => "curve-pen-extrude",
-            Sample::CurveClone => "curve-clone",
-            Sample::BezierClone => "curve-bezier-clone",
-            Sample::BsplineClone => "curve-bspline-clone",
-            Sample::PenClone => "curve-pen-clone",
-            Sample::ScatterClone => "curve-scatter-clone",
             Sample::Chamfer => "poly-chamfer",
             Sample::EdgeSlide => "edge-slide",
             Sample::EdgeRelax => "edge-relax",
@@ -2627,7 +2620,31 @@ impl Sample {
             Sample::ExportObj => "export-obj",
             Sample::ExportUsdz => "export-usdz",
             Sample::CageDeformer => "cage-deformer",
+            Sample::Sdf => "tree-sdf",
+            _ => unreachable!("curve_slug covers the rest"),
         }
+    }
+
+    /// Curve-family slugs, split out of [`Sample::slug`] so the big match
+    /// stays under its allowlisted size.
+    fn curve_slug(self) -> Option<&'static str> {
+        Some(match self {
+            Sample::Curve => "curve",
+            Sample::BezierCurve => "curve-bezier",
+            Sample::BSpline => "curve-bspline",
+            Sample::Pen => "pen",
+            Sample::SketchExtrude => "curve-sketch-extrude",
+            Sample::CurveExtrude => "curve-extrude",
+            Sample::BezierExtrude => "curve-bezier-extrude",
+            Sample::BsplineExtrude => "curve-bspline-extrude",
+            Sample::PenExtrude => "curve-pen-extrude",
+            Sample::CurveClone => "curve-clone",
+            Sample::BezierClone => "curve-bezier-clone",
+            Sample::BsplineClone => "curve-bspline-clone",
+            Sample::PenClone => "curve-pen-clone",
+            Sample::ScatterClone => "curve-scatter-clone",
+            _ => return None,
+        })
     }
 
     pub fn named(name: &str) -> Option<Sample> {
@@ -4624,6 +4641,56 @@ fn soft_patch_tagged(height: f64, tag: &'static str) -> Result<Mesh> {
         move |x, z| height * 1.4 * bell((x * x + z * z).sqrt(), 0.3),
         move |_, _| tag,
     )
+}
+
+/// The point-light icon: a glowing globe on an ink base.
+fn point_light_mesh() -> Result<Mesh> {
+    use operandi_core::radial::{RadialParameters, cylinder_geometry, globe_geometry};
+    let mut bulb = tagged(
+        globe_geometry(
+            DVec3::new(0., 0.12, 0.),
+            RadialParameters {
+                radius: DVec3::splat(0.38),
+                sides: 48,
+                segments: 24,
+            },
+        )?,
+        "Glow",
+    );
+    let base = tagged(
+        cylinder_geometry(
+            DVec3::new(0., -0.36, 0.),
+            RadialParameters {
+                radius: DVec3::new(0.17, 0.14, 0.17),
+                sides: 32,
+                segments: 1,
+            },
+        )?,
+        "Ink",
+    );
+    operandi_core::primitive::append_geometry(&mut bulb, base)?;
+    Ok(bulb)
+}
+
+/// The SDF icon: a level-1 Menger sponge, the 3×3×3 blocks whose row,
+/// column and depth are not both centred, so each face shows its hole.
+fn sdf_sponge_mesh() -> Result<Mesh> {
+    let mut cells = Vec::with_capacity(20);
+    for x in -1..=1i32 {
+        for y in -1..=1i32 {
+            for z in -1..=1i32 {
+                let holes = [x, y, z].iter().filter(|v| **v == 0).count();
+                if holes < 2 {
+                    cells.push(block(
+                        DVec3::new(f64::from(x), f64::from(y), f64::from(z)),
+                        1.0,
+                        CLAY,
+                    )?);
+                }
+            }
+        }
+    }
+    merge(cells)
 }
 
 fn sample_mesh(sample: Sample) -> Result<Mesh> {
@@ -11900,32 +11967,8 @@ fn sample_mesh(sample: Sample) -> Result<Mesh> {
             parts.push(ball(b, 0.13, CLAY)?);
             merge(parts)?
         }
-        Sample::PointLight => {
-            let mut bulb = tagged(
-                globe_geometry(
-                    DVec3::new(0., 0.12, 0.),
-                    RadialParameters {
-                        radius: DVec3::splat(0.38),
-                        sides: 48,
-                        segments: 24,
-                    },
-                )?,
-                "Glow",
-            );
-            let base = tagged(
-                cylinder_geometry(
-                    DVec3::new(0., -0.36, 0.),
-                    RadialParameters {
-                        radius: DVec3::new(0.17, 0.14, 0.17),
-                        sides: 32,
-                        segments: 1,
-                    },
-                )?,
-                "Ink",
-            );
-            operandi_core::primitive::append_geometry(&mut bulb, base)?;
-            bulb
-        }
+        Sample::PointLight => point_light_mesh()?,
+        Sample::Sdf => sdf_sponge_mesh()?,
     })
 }
 

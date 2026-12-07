@@ -1551,6 +1551,8 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
             "Render",
             "Falloff Type",
             "Shadow Type",
+            "Role",
+            "Two-Sided",
             "Shape",
             "Affect Diffuse",
             "Affect Specular",

@@ -27,21 +27,24 @@ reports these).
 | Sheen tint | `Input::SheenTint` | `sheenColor` | **Fixed 2026-12-03:** Cycles' Sheen Tint and tetopath's `sheenColor` are both a colour multiplied into the sheen lobe; written 1:1 (white default). |
 | Coat tint | `Input::CoatTint` | no channel | **Fixed 2026-12-03:** a non-white tint with a coat on is reported; tetopath's coat stays clear. |
 | Dispersion | `Input::DispersionScale`, `Input::DispersionAbbe` | `dispersionMode`, `dispersion`, `dispersionScale` | **Fixed 2026-12-03:** a non-zero scale writes Abbe mode with the same Abbe number and scale (Cycles' two Principled sockets are OpenPBR's, OPM-Q02). tetopath resolves them to a Cauchy pair at plan time. |
-| AOVs / Render Output passes | `Settings.passes`, `Settings.values` | `OtConfig.aov_mask` + AOV buffers | The ABI carries the mask but only returns beauty. Needs an AOV snapshot or callback (ABI v4; v3 added the denoise status). |
+| AOVs / Render Output passes | `Settings.passes`, `Settings.values` | `OtConfig.aov_mask` + `OtCallbacks.on_aov` | **Fixed 2026-12-05 (ABI v4, Q2):** one `OtAov` per requested pass after the beauty film, copied by the host into `Message::Aov`. The Preview fills `Settings.passes`/`values` from the scene's Render Outputs; Depth, Normal and Diffuse Color map to tetopath's depth/normal/albedo mask, and the rest (light passes, AO, UV, cryptomatte, material groups, values) are named in the packet report. The final image carries the planes as Cycles passes and Preview Save Image writes the supported outputs beside the picture. |
 | Denoise | `Settings.denoise`, `Settings.denoise_method` | `Denoise` post layer + `SupervisorStatus.denoise` | **Fixed 2026-12-05:** the packet emits one `Denoise` post layer with `auto`/`oidn`/`atrous`/`metalfx`; `auto`/`oidn` use OIDN when built and the bilateral floor otherwise. `OtStatus.denoise` (ABI v3) names what ran or the fallback, and the bridge asks tetopath for the post stack's linear film (`post_linear_film`), so the Preview draws the denoised result with its own tone map. Raw AOVs and file output stay un-denoised. |
-| Light groups | `Settings.light_groups` | `PlanLight.collection` + group AOVs | Blocked on AOV delivery. |
-| Light linking | `SceneLight.light_membership`, `RenderMesh.light_set` | `PlanLight.include`/`exclude` (object/collection names) | The sets-to-names mapping is not built. |
+| Light groups | `Settings.light_groups`, `SceneLight.lightgroup` | `PlanLight.collection` + group AOVs | **Partly fixed 2026-12-05 (Q4):** a light's LP-22 group name (`lpe_label`) reaches tetopath's `group` channel, which a Light Group item matches to scale or switch it. tetopath has no per-group AOV channel, so `Settings.light_groups` is still reported rather than silently dropped. |
+| Light linking | `SceneLight.light_membership`, `RenderMesh.light_set`, `RenderSdf.light_set` | `PlanLight.include`/`exclude` (object names) | **Fixed 2026-12-05 (Q5):** each light's receiver-set mask becomes the shorter of the include/exclude comma lists of packet object names (`meshN`, `sdfN`); a mask that lights nothing excludes every receiver. tetopath's Metal transport refuses linked lights, so a Metal preview renders the packet on the CPU and the report says so. Per-object Receive Shadows has no channel and is reported. |
 | Displacement | `RenderShader.displacement` | `PlanMaterial.displacement_*` | **Fixed 2026-12-04:** a Checker/Noise height writes `displacementAmount` (the Displacement Distance) and `displacementZero` 0, with each zone folded to its height so the plan-time bake reads the same offset. Image displacement, stacked layers and nodes are reported (tetopath loads plan images after mesh construction), and a zone outside −1..1 is reported because the bake has no clamp. |
 | Film scale | `RenderSettings.film_scale` | `Config.film_scale` | **Fixed 2026-12-04:** the Render item stores 1, 2 or 4 (the Kernel palette edits it) and the app sends it; the output stays the picture size and the CPU-oracle test pins a 2× render. Cycles renders at 1. |
 | Adaptive gate | `Settings.adaptive_threshold` (the Preview's Noise Threshold) | `adaptive`, `adaptiveStrength`, `adaptiveMinSamples` | **Fixed 2026-12-04:** decided that both thresholds are a relative standard error of the pixel mean, so the Preview's value is sent 1:1; 0 turns the gate off and keeps tetopath's own 0.33 strength. The Render item's `adaptive_min_samples` (new) is sent as `adaptiveMinSamples`. |
-| Lamps only | `Settings.lamps_only` | no direct channel | Would mean suppressing emissive-mesh contributions; not wired. |
+| Lamps only | `Settings.lamps_only` | `Material.emissionWeight` | **Fixed 2026-12-05 (Q6):** tetopath has no separate light-sampling switch, so the plan filter zeroes the emission weight of every emissive surface (it would otherwise light the scene through NEE, which lamps-only rules out) and the report says so. The unshadowed helper render itself is still Cycles-only. |
 
 Already handled, not gaps: `Settings.time_limit` (preview.rs stops at the
 deadline), `Settings.rays.max_bounces` (`maxDepth`), `Settings.samples`
 (`spp`), `Settings.threads` (Metal uses the GPU; no CPU thread knob),
 `Settings.dicing_rate` (Operandi subdivides CPU-side before `RenderMesh`),
 and `Settings.region` (tetopath's R5 region is a display update, not a
-render region).
+render region). P1 (2026-12-05) confirmed the mesh boundary: the packet
+writes the render-level triangles with `subdivisionLevel` 0, keeps
+per-corner UV/normal indices (seams), and sends normals to world space by
+the inverse transpose; `packet.rs` tests lock all three.
 
 ## B. tetopath has it; Operandi has no data/UI
 
@@ -51,8 +54,10 @@ render region).
   `CameraSettings` and wired (2026-12-04); Iris Blades/Rotation and Lens
   Distortion were already wired. Cycles ignores the lens-shape rows.
 - **Lights:** exposure (EV), shadow samples/softness/bias, two-sided area
-  emission, light role (Key/Fill/Rim/Practical), bounce cards. Operandi's
-  `LightSettings` has no fields for these.
+  emission and the Key/Fill/Rim/Practical/Other role are on
+  `LightSettings` and wired (2026-12-04). Bounce cards are still open
+  (`PlanLight.bounce_card`, no Operandi row), and tetopath's extra `Sun`
+  role has no Operandi counterpart.
 - **Material:** none open; round edges and coat darkening are wired
   (2026-12-03). There is no roundness control in Operandi, so tetopath
   always gets the full round.
@@ -92,5 +97,7 @@ These stay in the capability panel's "Not supported yet" list.
    build with `third_party/oidn`.
 5. **Displacement** — procedural done 2026-12-04; image displacement still
    needs a tetopath change (plan images load after mesh construction).
-6. **Light groups / linking** — after AOV delivery and the sets-to-names
-   mapping.
+6. **Light groups / linking** — done 2026-12-05: group names reach
+   `PlanLight.collection` (group AOVs stay unsupported and reported) and a
+   light's receiver-set mask becomes object-name include/exclude lists
+   (CPU-only; a Metal preview falls back and says so).

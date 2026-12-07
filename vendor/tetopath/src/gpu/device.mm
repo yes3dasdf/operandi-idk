@@ -91,11 +91,13 @@ struct GOslSdf {
   F4 bounds_max;
   F4 center_scale;  // xyz center, w scale
   F4 params;        // x power, y bailout, z epsilon, w max_distance
-  F4 params2;       // x fold scale, y min radius, z fixed radius, w reserved
-  F4 julia_c;       // xyzw quaternion Julia constant
+  F4 params2;       // x fold scale, y min radius, z fixed radius, w step scale
+  F4 julia_c;       // quaternion Julia constant / Kleinian offset xyz / Mandelbox axis-angle
   I4 meta;          // x iterations, y max_steps, z material, w program
+  F4 params3;       // x inversion radius, y similarity scale, z min radius, w box limit
+  I4 meta2;         // x quaternion variant, y Mandelbox rotation on, zw reserved
 };
-static_assert(sizeof(GOslSdf) == 112, "OslSdf layout drifted from kernels.metal");
+static_assert(sizeof(GOslSdf) == 144, "OslSdf layout drifted from kernels.metal");
 
 struct GTexture {
   F4 a;       // rgb color A, w kind
@@ -3940,10 +3942,13 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     g.params = F4{float(ps.power), float(ps.bailout), float(ps.epsilon),
                   float(ps.max_distance)};
     g.params2 = F4{float(ps.fold_scale), float(ps.min_radius),
-                   float(ps.fixed_radius), 0.0f};
+                   float(ps.fixed_radius), float(ps.step_scale)};
     g.julia_c = F4{float(ps.julia_c[0]), float(ps.julia_c[1]),
                    float(ps.julia_c[2]), float(ps.julia_c[3])};
     g.meta = I4{ps.iterations, ps.max_steps, ps.material, ps.program};
+    g.params3 = F4{float(ps.inversion_radius), float(ps.similarity_scale),
+                   float(ps.min_radius), float(ps.box_limit)};
+    g.meta2 = I4{ps.variant, ps.rotate ? 1 : 0, 0, 0};
     sdfs.push_back(g);
   }
 

@@ -28,7 +28,7 @@ pub(crate) fn item_catalog() -> crate::add_browser::Catalog {
         icon: crate::icons::Icon::from_slug(match kind {
             AddItemKind::Light(_) => "tree-light",
             AddItemKind::GroupLocator => "tree-group",
-            // Provisional until the icon studio renders SDF icons.
+            // TET-SDF: the icon studio's rendered SDF icon.
             AddItemKind::Mandelbulb
             | AddItemKind::MengerSponge
             | AddItemKind::Julia
@@ -39,7 +39,8 @@ pub(crate) fn item_catalog() -> crate::add_browser::Catalog {
             | AddItemKind::BulbJulia
             | AddItemKind::BurningShip
             | AddItemKind::Celtic
-            | AddItemKind::Mandelbar => "tree-mesh",
+            | AddItemKind::Mandelbar
+            | AddItemKind::Kleinian => "tree-sdf",
             // Placeholder icon: tree-group (Locator).
             AddItemKind::Locator => "tree-group",
             AddItemKind::Environment => "tree-environment",
@@ -124,6 +125,7 @@ pub(crate) const CATEGORIES: [(&str, &[Entry]); 6] = [
             ("Burning Ship", AddItemKind::BurningShip),
             ("Celtic", AddItemKind::Celtic),
             ("Julia", AddItemKind::Julia),
+            ("Kleinian", AddItemKind::Kleinian),
             ("Mandelbar", AddItemKind::Mandelbar),
             ("Mandelbox", AddItemKind::Mandelbox),
             ("Mandelbulb", AddItemKind::Mandelbulb),
@@ -613,6 +615,21 @@ mod tests {
         }
         // The catalog the Add browser shows holds the same entries.
         assert_eq!(item_catalog().entries.len(), made.len());
+    }
+
+    #[test]
+    fn sdf_catalog_entries_use_the_rendered_sdf_icon() {
+        let catalog = item_catalog();
+        for id in ["sdf.mandelbulb", "sdf.menger", "sdf.kleinian"] {
+            let entry = catalog
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap_or_else(|| panic!("{id} is in the catalog"));
+            assert_eq!(entry.icon, Some(crate::icons::Icon::TreeSdf), "{id}");
+        }
+        let mesh = catalog.entries.iter().find(|e| e.id == "mesh").unwrap();
+        assert_eq!(mesh.icon, Some(crate::icons::Icon::TreeMesh));
     }
 
     #[test]

@@ -4,6 +4,11 @@
 # `--features tetopath` on crates/operandi-tetopath.
 #
 #   scripts/build-tetopath.sh
+#   TETOPATH_CLI=1 scripts/build-tetopath.sh
+#
+# TETOPATH_CLI=1 also builds the tetopath CLI into install/bin, which the
+# golden-parity check needs (same .mrx through the CLI and the library). It
+# compiles the core a second time, so it stays off by default.
 #
 # The source comes from vendor/tetopath (the snapshot a fresh clone has) or
 # from a live tetopath checkout while it is developed. OPERANDI_TETOPATH_SRC
@@ -181,6 +186,20 @@ python3 tools/check_metallib_objdump.py \
   --entries src/gpu/entries.json
 cp build/shader_manifest.json "$INSTALL/share/tetopath/shader_manifest.json"
 
+# Licence texts for what the dylib links statically, so a shipped bundle can
+# carry them (docs/DEPENDENCIES.md, tetopath entry): OpenSubdiv from its
+# prefix, MaterialX from the fetched source. A native-subdiv build links no
+# OpenSubdiv and stages none.
+mkdir -p "$INSTALL/share/tetopath/licenses/opensubdiv" \
+         "$INSTALL/share/tetopath/licenses/materialx"
+if [ -n "${OSD_PREFIX:-}" ] && [ -f "$OSD_PREFIX/LICENSE.txt" ]; then
+  cp "$OSD_PREFIX/LICENSE.txt" "$INSTALL/share/tetopath/licenses/opensubdiv/"
+  [ -f "$OSD_PREFIX/NOTICE.txt" ] &&
+    cp "$OSD_PREFIX/NOTICE.txt" "$INSTALL/share/tetopath/licenses/opensubdiv/"
+fi
+[ -f "$MX_SOURCE/LICENSE" ] &&
+  cp "$MX_SOURCE/LICENSE" "$INSTALL/share/tetopath/licenses/materialx/"
+
 # ObjC++ seam compiled separately with ARC; the C++ core stays portable.
 xcrun clang++ $CXXFLAGS -fobjc-arc -Iinclude -c src/gpu/device.mm \
   -o build/obj/device.o
@@ -194,7 +213,21 @@ xcrun clang++ $CXXFLAGS -Iinclude -Isrc \
   $METAL_FRAMEWORKS $OSD_LIBS $MX_LIBS $OIDN_LIBS \
   -o "$INSTALL/lib/liboperandi_tetopath.dylib"
 
+# ── the CLI (P4 golden parity; opt-in) ─────────────────────────────────────
+# The CLI links the same core and supervisor the dylib does. It compiles them
+# again, which is why this is not part of the default build.
+if [ "${TETOPATH_CLI:-0}" = "1" ]; then
+  mkdir -p "$INSTALL/bin"
+  xcrun clang++ $CXXFLAGS -Iinclude -Isrc \
+    $CORE $SUPERVISOR src/cli/main.cpp build/obj/device.o \
+    $METAL_FRAMEWORKS $OSD_LIBS $MX_LIBS $OIDN_LIBS \
+    -o "$INSTALL/bin/tetopath"
+fi
+
 echo "installed:"
 echo "  $INSTALL/lib/liboperandi_tetopath.dylib"
 echo "  $INSTALL/share/tetopath/tetopath.metallib"
 echo "  $INSTALL/share/tetopath/shader_manifest.json"
+if [ "${TETOPATH_CLI:-0}" = "1" ]; then
+  echo "  $INSTALL/bin/tetopath"
+fi

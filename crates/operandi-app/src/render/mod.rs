@@ -27,6 +27,8 @@ pub(crate) mod background_ui_tests;
 pub(crate) mod bake_dialogs;
 #[cfg(test)]
 pub(crate) mod camera_props_tests;
+#[cfg(all(test, feature = "cycles", feature = "tetopath"))]
+pub(crate) mod engine_parity_tests;
 #[cfg(test)]
 pub(crate) mod environment_image_tests;
 #[cfg(test)]

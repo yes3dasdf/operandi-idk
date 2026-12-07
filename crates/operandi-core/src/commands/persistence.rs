@@ -19,7 +19,26 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = CAMERA_SHAPE_VERSION;
+const CURRENT_VERSION: u32 = LIGHT_EXTRAS_VERSION;
+/// Version 95: light extras (exposure, shadow samples/softness/bias,
+/// two-sided area emission and the rig role). tetopath reads them; Cycles
+/// ignores the tetopath-only ones, and a light at their defaults keeps its
+/// older number.
+const LIGHT_EXTRAS_VERSION: u32 = 95;
+fn has_v95_light_extras(scene: &Scene) -> bool {
+    scene
+        .items
+        .iter()
+        .filter_map(|i| i.light.as_ref())
+        .any(|l| {
+            l.exposure != 0.0
+                || l.shadow_samples != 1
+                || l.shadow_softness != 0.0
+                || l.shadow_bias != 0.0
+                || l.two_sided
+                || l.role != crate::camera_light::LightRole::Other
+        })
+}
 /// Version 94: the camera's render-only lens shape (aperture aspect,
 /// roundedness, edge, central obstruction, pixel aspect, perspective
 /// correction, optical vignette and Seidel aberrations). A v93 build would
@@ -914,7 +933,9 @@ fn native_version(
     preset: Option<&crate::preset::PresetHeader>,
     has_graphs: bool,
 ) -> u32 {
-    if has_v94_camera_shape(scene) {
+    if has_v95_light_extras(scene) {
+        LIGHT_EXTRAS_VERSION
+    } else if has_v94_camera_shape(scene) {
         CAMERA_SHAPE_VERSION
     } else if has_v93_tetopath_kernel(scene) {
         TETOPATH_KERNEL_VERSION
@@ -1463,6 +1484,9 @@ fn check_newer_features(doc: &Document) -> Result<()> {
     }
     if doc.version < RENDER_OUTPUTS_D_VERSION && has_v55_outputs(&doc.scene) {
         return Err("These Render Outputs require native version 55".into());
+    }
+    if doc.version < LIGHT_EXTRAS_VERSION && has_v95_light_extras(&doc.scene) {
+        return Err("Light exposure, shadows and role settings require native version 95".into());
     }
     if doc.version < CAMERA_SHAPE_VERSION && has_v94_camera_shape(&doc.scene) {
         return Err("Camera lens shape settings require native version 94".into());

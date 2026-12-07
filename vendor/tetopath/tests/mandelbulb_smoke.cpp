@@ -24,6 +24,7 @@ void ok(bool condition, const char* what) {
     std::exit(1);
   }
 }
+void ok(bool condition, const std::string& what);
 
 Channel flt(double v) {
   Channel c;
@@ -50,6 +51,13 @@ Channel vec(double x, double y, double z) {
   Channel c;
   c.type = Channel::kColor;
   c.v = {x, y, z};
+  return c;
+}
+
+Channel truth(bool v) {
+  Channel c;
+  c.type = Channel::kBool;
+  c.b = v;
   return c;
 }
 
@@ -106,6 +114,49 @@ Scene make_scene(double power = 8.0,
 bool build(const Scene& s, EnginePlan* p, std::string* err) {
   build_engine_plan(s, "", p, err);
   return p->error.empty() && err->empty();
+}
+
+// Each quaternion step variant (programs 2 and 4) must build, reach the plan,
+// and change the distance estimate; an out-of-range variant is refused.
+void check_quat_variants(const Scene& base, const char* name) {
+  const std::string label(name);
+  auto distance = [](int program, const PlanSdf& s, const Vec3& p) {
+    return program == kSdfQuaternionProgram
+               ? quaternion_mandelbrot_distance(s, p)
+               : quaternion_julia_distance(s, p);
+  };
+  EnginePlan plain_plan;
+  std::string plain_err;
+  ok(build(base, &plain_plan, &plain_err), label + ": builds a plan");
+  const PlanSdf& plain = plain_plan.sdfs[0];
+  ok(plain.variant == kSdfQuatStandard,
+     label + ": the standard step is the default");
+  // Outside both sets: a point inside the quaternion Mandelbrot set gives
+  // DE 0 for every variant, so nothing would distinguish them.
+  const Vec3 probe{1.0767, -0.0757, 0.4450};
+  const double standard = distance(plain.program, plain, probe);
+  ok(standard >= 0.0 && std::isfinite(standard),
+     label + ": the standard DE is finite");
+  for (int v = kSdfQuatConjugate; v < kSdfQuatVariantCount; ++v) {
+    Scene varied = base;
+    varied.find_first("OslSdf")->channel("variant") = integer(v);
+    EnginePlan plan;
+    std::string err;
+    ok(build(varied, &plan, &err), label + ": a variant builds a plan");
+    const PlanSdf& sdf = plan.sdfs[0];
+    ok(sdf.variant == v, label + ": the variant reaches the plan");
+    const double d = distance(sdf.program, sdf, probe);
+    ok(d >= 0.0 && std::isfinite(d), label + ": the variant DE is finite");
+    ok(std::fabs(d - standard) > 1e-12,
+       label + ": the variant changes the DE");
+  }
+  Scene bad = base;
+  bad.find_first("OslSdf")->channel("variant") = integer(kSdfQuatVariantCount);
+  EnginePlan bad_plan;
+  std::string bad_err;
+  build_engine_plan(bad, "", &bad_plan, &bad_err);
+  ok(bad_plan.error.find("variant") != std::string::npos,
+     label + ": an out-of-range variant fails loudly");
 }
 
 double pixel_sum(const std::vector<float>& img, int w, int h, int x, int y) {
@@ -189,10 +240,11 @@ int main() {
   ok(sdf.program == kSdfMandelbulbProgram, "built-in Mandelbulb program");
   ok(sdf.material >= 0, "SDF resolves a material slot");
   ok(sdf.epsilon == 1e-3 && sdf.max_steps == 256, "march contract fields");
+  ok(sdf.step_scale == 0.9, "march step scale defaults to 0.9");
 
   {
     Scene bad = make_scene();
-    bad.find_first("OslSdf")->channel("program") = integer(11);
+    bad.find_first("OslSdf")->channel("program") = integer(12);
     EnginePlan p;
     std::string e;
     build_engine_plan(bad, "", &p, &e);
@@ -207,6 +259,24 @@ int main() {
     build_engine_plan(bad, "", &p, &e);
     ok(p.error.find("boundsMin") != std::string::npos,
        "inverted SDF bounds fail loudly");
+  }
+  {
+    Scene scaled = make_scene();
+    scaled.find_first("OslSdf")->channel("stepScale") = flt(0.5);
+    EnginePlan p;
+    std::string e;
+    ok(build(scaled, &p, &e), "a custom step scale builds a plan");
+    ok(p.sdfs.size() == 1 && p.sdfs[0].step_scale == 0.5,
+       "step scale reaches the plan");
+  }
+  for (double bad_step : {0.05, 1.5}) {
+    Scene bad = make_scene();
+    bad.find_first("OslSdf")->channel("stepScale") = flt(bad_step);
+    EnginePlan p;
+    std::string e;
+    build_engine_plan(bad, "", &p, &e);
+    ok(p.error.find("stepScale") != std::string::npos,
+       "out-of-range step scale fails loudly");
   }
 
   // ── shared CPU math ────────────────────────────────────────────────────
@@ -233,6 +303,14 @@ int main() {
     double t2 = 0.0;
     ok(sdf_march(sdf, ray, 1e-3, 1e30, &t2) && t2 == t,
        "same frame and sample are deterministic");
+
+    PlanSdf cautious = sdf;
+    cautious.step_scale = 0.5;
+    double t_slow = 0.0;
+    ok(sdf_march(cautious, ray, 1e-3, 1e30, &t_slow),
+       "a lower step scale still hits the surface");
+    ok(std::fabs(t_slow - t) < 0.01,
+       "a lower step scale lands on the same surface");
 
     PlanSdf animated = sdf;
     animated.power = 4.0;
@@ -312,6 +390,7 @@ int main() {
     ok(std::fabs(julia.julia_c[0] + 0.2) < 1e-12 &&
            std::fabs(julia.julia_c[3] - 0.2) < 1e-12,
        "the Julia constant reaches the plan");
+    check_quat_variants(julia_scene, "Julia");
 
     const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
     double t = 0.0;
@@ -342,6 +421,10 @@ int main() {
     bs->channel("foldScale") = flt(-1.5);
     bs->channel("minRadius") = flt(0.5);
     bs->channel("fixedRadius") = flt(1.0);
+    bs->channel("boxLimit") = flt(0.8);
+    bs->channel("boxRotation") = vec(0.0, 0.0, 1.0);
+    bs->channel("boxRotationAngle") = flt(30.0);
+    bs->channel("boxRotationOn") = truth(true);
     bs->channel("boundsMin") = vec(-3.0, -3.0, -3.0);
     bs->channel("boundsMax") = vec(3.0, 3.0, 3.0);
     EnginePlan box_plan;
@@ -352,6 +435,17 @@ int main() {
     ok(box.fold_scale == -1.5 && box.min_radius == 0.5 &&
            box.fixed_radius == 1.0,
        "the Mandelbox folds reach the plan");
+    ok(box.box_limit == 0.8, "the Mandelbox box limit reaches the plan");
+    ok(box.rotate, "the Mandelbox rotation reaches the plan");
+    ok(std::fabs(box.julia_c[3] - M_PI / 6.0) < 1e-12,
+       "the Mandelbox rotation angle is radians in the plan");
+    PlanSdf plain = box;
+    plain.box_limit = 1.0;
+    plain.rotate = false;
+    const Vec3 box_probe{0.2, 0.1, 0.15};
+    ok(std::fabs(mandelbox_distance(box, box_probe) -
+                 mandelbox_distance(plain, box_probe)) > 1e-12,
+       "the Mandelbox box limit and rotation change the DE");
 
     const Ray ray{{0.0, 0.0, 6.0}, {0.0, 0.0, -1.0}};
     double t = 0.0;
@@ -373,6 +467,14 @@ int main() {
     build_engine_plan(bad, "", &p2, &e2);
     ok(p2.error.find("fixedRadius") != std::string::npos,
        "an inverted Mandelbox sphere fold fails loudly");
+
+    Scene flat = box_scene;
+    flat.find_first("OslSdf")->channel("boxLimit") = flt(0.0);
+    EnginePlan p3;
+    std::string e3;
+    build_engine_plan(flat, "", &p3, &e3);
+    ok(p3.error.find("boxLimit") != std::string::npos,
+       "a non-positive Mandelbox box limit fails loudly");
   }
 
   // ── quaternion Mandelbrot program ──────────────────────────────────────
@@ -388,6 +490,7 @@ int main() {
     ok(quat.program == kSdfQuaternionProgram,
        "built-in Quaternion program");
     ok(quat.julia_c[3] == 0.0, "the Quaternion slice reaches the plan");
+    check_quat_variants(quat_scene, "Quaternion");
 
     const Ray ray{{0.2, 0.1, 4.0}, {0.0, 0.0, -1.0}};
     double t = 0.0;
@@ -458,6 +561,45 @@ int main() {
   check_escape_program(kSdfMandelbarProgram, "Mandelbar", 2.0, 12, 2.0, 0.0);
   check_escape_program(kSdfCelticProgram, "Celtic", 2.0, 12, 2.0, 0.0);
   check_escape_program(kSdfBicomplexProgram, "Bicomplex", 2.0, 12, 2.0, 0.1);
+
+  // ── the Kleinian limit set (program 11) ────────────────────────────────
+  {
+    Scene klein = make_scene(8.0, kSdfKleinianProgram, 12);
+    auto* item = klein.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-1.5, -1.5, -1.5);
+    item->channel("boundsMax") = vec(1.5, 1.5, 1.5);
+    item->channel("juliaC") = vec(0.5, 0.5, 0.5);
+    item->channel("minRadius") = flt(0.01);
+    EnginePlan p;
+    std::string e;
+    ok(build(klein, &p, &e), "Kleinian: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Kleinian: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfKleinianProgram, "Kleinian: program reaches the plan");
+    ok(s.inversion_radius == 1.0 && s.similarity_scale == 2.0,
+       "Kleinian: inversion and similarity defaults reach the plan");
+    ok(s.min_radius == 0.01, "Kleinian: clamp radius reaches the plan");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t),
+       "Kleinian: center ray hits the shape");
+    ok(t > 0.2 && t < 4.0, "Kleinian: hit is in front of the camera");
+    const Vec3 pt = ray.o + ray.d * t;
+    const Vec3 n = sdf_normal(s, pt);
+    ok(std::fabs(n.len() - 1.0) < 1e-6, "Kleinian: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Kleinian: normal faces the camera ray");
+    check_image(klein, "CPU Kleinian transport renders");
+    // The rows are validated as a set.
+    for (const char* channel : {"inversionRadius", "similarityScale"}) {
+      Scene bad = klein;
+      bad.find_first("OslSdf")->channel(channel) = flt(0.0);
+      EnginePlan bp;
+      std::string be;
+      build_engine_plan(bad, "", &bp, &be);
+      ok(bp.error.find(channel) != std::string::npos,
+         "Kleinian: an out-of-range row fails loudly");
+    }
+  }
 
   // ── transport image ────────────────────────────────────────────────────
   {

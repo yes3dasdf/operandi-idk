@@ -73,9 +73,11 @@ The files are named `Operandi-<version>-macOS.dmg`,
 `Operandi-<version>-Linux-x86_64.AppImage`, and a copy stays in
 `~/Developer/Operandi-Builds/release-<version>/upload`.
 
-All three include Cycles rendering and 3D painting. USD import/export is in
-the Mac version only for now (it isn't built for Windows or Linux yet).
-`OPERANDI_PAINTING=0` leaves painting out of a build.
+All three include Cycles rendering and 3D painting. The Mac version also
+includes the Preview's tetopath engine (the live path tracer), with its Metal
+kernels. USD import/export is in the Mac version only for now (it isn't built
+for Windows or Linux yet). `OPERANDI_PAINTING=0` leaves painting out of a
+build.
 
 ### One-time setup
 
@@ -175,13 +177,14 @@ If you have uncommitted changes the script still runs, but the name gets a
 
 ## What the script does, step by step
 
-1. **Builds** Operandi in release mode with the Cycles renderer, set up as a
-   packaged app (settings go in your user folders, the MCP bridge is off
-   unless someone turns it on). It builds Cycles first if needed (about an
-   hour the very first time on a machine).
-2. **Makes the app**, `Operandi.app`, with its icons, the Cycles libraries and
-   the licence texts. This part is shared with the QA builds
-   (`scripts/macos-app-bundle.sh`).
+1. **Builds** Operandi in release mode with the Cycles renderer and the
+   Preview's tetopath engine, set up as a packaged app (settings go in your
+   user folders, the MCP bridge is off unless someone turns it on). It builds
+   Cycles first if needed (about an hour the very first time on a machine)
+   and tetopath when its library or staged licence notices are missing.
+2. **Makes the app**, `Operandi.app`, with its icons, the Cycles and tetopath
+   libraries, tetopath's Metal kernels and the licence texts. This part is
+   shared with the QA builds (`scripts/macos-app-bundle.sh`).
 3. **Signs** every library inside the app, then the app itself, with your
    certificate. It also turns on Apple's "hardened runtime" (a set of safety
    restrictions Apple requires for notarization) and adds a secure time stamp.

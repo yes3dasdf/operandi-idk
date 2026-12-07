@@ -105,6 +105,14 @@ pub const CYLINDER_RADIUS: f64 = 0.2;
 pub const CYLINDER_LENGTH: f64 = 1.0;
 /// Dissolve, fraction (0 %).
 pub const LIGHT_DISSOLVE: f64 = 0.0;
+/// Emission exposure in stops; 0 leaves the Intensity alone.
+pub const LIGHT_EXPOSURE: f64 = 0.0;
+/// Soft-shadow rays per hit (tetopath's 1..16 range, default 1).
+pub const LIGHT_SHADOW_SAMPLES: u32 = 1;
+/// Shadow-ray jitter: 0 hard, 1 fully soft.
+pub const LIGHT_SHADOW_SOFTNESS: f64 = 0.0;
+/// Normal offset before the shadow ray, metres.
+pub const LIGHT_SHADOW_BIAS: f64 = 0.0;
 /// Spread Angle, radians (0°).
 pub const LIGHT_SPREAD_ANGLE: f64 = 0.0;
 /// Visible to Camera default.

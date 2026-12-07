@@ -4099,6 +4099,9 @@ use viewport::meshop_handles_tests;
 use viewport::pick_glyphs_tests;
 #[cfg(test)]
 #[allow(unused_imports)]
+use viewport::pick_sdf_tests;
+#[cfg(test)]
+#[allow(unused_imports)]
 use viewport::work_plane_tests;
 /// One "does this scene need saving?" rule for the open scene and the
 /// parked ones alike (Astra P8-002: a parked tab's numeric preview was

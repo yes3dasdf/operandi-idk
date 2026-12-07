@@ -10,7 +10,7 @@
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::material::{DEFAULT_MATERIAL, is_default_name};
-use operandi_core::sdf::{SdfEdit, SdfItem, SdfProgram, SdfRow};
+use operandi_core::sdf::{SdfEdit, SdfItem, SdfProgram, SdfRow, SdfVariant};
 
 /// The Properties tab name for an SDF item (Mandelbulb, Menger Sponge, ...).
 pub(crate) fn tab_name(sdf: &SdfItem) -> &'static str {
@@ -84,6 +84,29 @@ impl Operandi {
                             "Escape radius of the distance estimator",
                         );
                     }
+                    if current.program.uses(SdfRow::Variant) {
+                        ui.horizontal(|ui| {
+                            crate::option_row::label(ui, "Variant");
+                            crate::option_row::fill(ui, |ui| {
+                                ComboBox::from_id_salt(("sdf-variant", item.id))
+                                    .selected_text(next.variant.label())
+                                    .show_ui(ui, |ui| {
+                                        for variant in SdfVariant::ALL {
+                                            ui.selectable_value(
+                                                &mut next.variant,
+                                                variant,
+                                                variant.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "Step variant: Standard, Conjugate (Tricorn), Abs \
+                             (Burning Ship) or Celtic",
+                        );
+                    }
                     if current.program.uses(SdfRow::JuliaC) {
                         for (label, index) in [
                             ("Julia C X", 0),
@@ -151,6 +174,52 @@ impl Operandi {
                             "Mandelbox sphere-fold outer radius; greater than Min Radius",
                         );
                     }
+                    if current.program.uses(SdfRow::BoxLimit) {
+                        number(
+                            ui,
+                            "Box Limit",
+                            &mut next.box_limit,
+                            0.05..=10.0,
+                            0.01,
+                            "",
+                            "Box-fold limit; 1 is the classic box, smaller folds tighter",
+                        );
+                    }
+                    if current.program.uses(SdfRow::Rotate) {
+                        toggle(
+                            ui,
+                            "Rotate",
+                            &mut next.rotate,
+                            "Rotate the shape once per iteration",
+                        );
+                    }
+                    if current.program.uses(SdfRow::RotationAxis) {
+                        for (label, index) in [("Rotation X", 0), ("Rotation Y", 1), ("Rotation Z", 2)] {
+                            number(
+                                ui,
+                                label,
+                                &mut next.rotation_axis[index],
+                                -1.0..=1.0,
+                                0.01,
+                                "",
+                                "Rotation axis; any nonzero direction",
+                            );
+                        }
+                    }
+                    if current.program.uses(SdfRow::RotationAngle) {
+                        number(
+                            ui,
+                            "Rotation Angle",
+                            &mut next.rotation_angle,
+                            -360.0..=360.0,
+                            1.0,
+                            "°",
+                            "Rotation per iteration, in degrees",
+                        );
+                    }
+                    if current.program.uses(SdfRow::InversionRadius) {
+                        kleinian_rows(ui, &mut next);
+                    }
                     number(
                         ui,
                         "Epsilon",
@@ -176,6 +245,15 @@ impl Operandi {
                         1.0,
                         " m",
                         "Longest march before the ray gives up",
+                    );
+                    number(
+                        ui,
+                        "Step Scale",
+                        &mut next.step_scale,
+                        0.1..=1.0,
+                        0.01,
+                        "",
+                        "March step as a fraction of the distance estimate; lower is safer and slower",
                     );
                     number(
                         ui,
@@ -355,11 +433,20 @@ fn changed_edits(
     if to.bailout != from.bailout {
         edits.push(SdfEdit::Bailout(to.bailout));
     }
+    if to.variant != from.variant {
+        edits.push(SdfEdit::Variant(to.variant));
+    }
     if to.julia_c != from.julia_c {
         if to.program.uses(SdfRow::JuliaC) {
             edits.push(SdfEdit::JuliaC(to.julia_c));
         } else if to.program.uses(SdfRow::SliceW) && to.julia_c[3] != from.julia_c[3] {
             edits.push(SdfEdit::SliceW(to.julia_c[3]));
+        } else if to.program.uses(SdfRow::Offset) && to.julia_c[0..3] != from.julia_c[0..3] {
+            edits.push(SdfEdit::Offset([
+                to.julia_c[0],
+                to.julia_c[1],
+                to.julia_c[2],
+            ]));
         }
     }
     if to.fold_scale != from.fold_scale {
@@ -371,6 +458,24 @@ fn changed_edits(
     if to.fixed_radius != from.fixed_radius {
         edits.push(SdfEdit::FixedRadius(to.fixed_radius));
     }
+    if to.box_limit != from.box_limit {
+        edits.push(SdfEdit::BoxLimit(to.box_limit));
+    }
+    if to.rotate != from.rotate {
+        edits.push(SdfEdit::Rotate(to.rotate));
+    }
+    if to.rotation_axis != from.rotation_axis {
+        edits.push(SdfEdit::RotationAxis(to.rotation_axis));
+    }
+    if to.rotation_angle != from.rotation_angle {
+        edits.push(SdfEdit::RotationAngle(to.rotation_angle));
+    }
+    if to.inversion_radius != from.inversion_radius {
+        edits.push(SdfEdit::InversionRadius(to.inversion_radius));
+    }
+    if to.similarity_scale != from.similarity_scale {
+        edits.push(SdfEdit::SimilarityScale(to.similarity_scale));
+    }
     if to.epsilon != from.epsilon {
         edits.push(SdfEdit::Epsilon(to.epsilon));
     }
@@ -379,6 +484,9 @@ fn changed_edits(
     }
     if to.max_distance != from.max_distance {
         edits.push(SdfEdit::MaxDistance(to.max_distance));
+    }
+    if to.step_scale != from.step_scale {
+        edits.push(SdfEdit::StepScale(to.step_scale));
     }
     if to.scale != from.scale {
         edits.push(SdfEdit::Scale(to.scale));
@@ -393,6 +501,47 @@ fn changed_edits(
         edits.push(SdfEdit::Material(to.material.clone()));
     }
     edits
+}
+
+fn kleinian_rows(ui: &mut Ui, next: &mut SdfItem) {
+    number(
+        ui,
+        "Inversion Radius",
+        &mut next.inversion_radius,
+        0.001..=10.0,
+        0.01,
+        "",
+        "Radius of the sphere the limit set inverts in",
+    );
+    number(
+        ui,
+        "Similarity Scale",
+        &mut next.similarity_scale,
+        0.001..=10.0,
+        0.01,
+        "",
+        "Scale of the similarity step; 2 is the classic Kleinian value",
+    );
+    for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)] {
+        number(
+            ui,
+            label,
+            &mut next.julia_c[index],
+            -2.0..=2.0,
+            0.005,
+            "",
+            "Translation offset of the similarity step",
+        );
+    }
+    number(
+        ui,
+        "Min Radius",
+        &mut next.min_radius,
+        0.001..=10.0,
+        0.001,
+        "",
+        "Inversion clamp radius; keeps the distance derivative finite",
+    );
 }
 
 fn number(
@@ -439,6 +588,13 @@ fn count(
     });
 }
 
+fn toggle(ui: &mut Ui, label: &str, value: &mut bool, hint: &str) {
+    ui.horizontal(|ui| {
+        crate::option_row::label(ui, label);
+        ui.checkbox(value, "").on_hover_text(hint);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +607,7 @@ mod tests {
         to.power = 8.8;
         to.iterations = 12;
         to.max_steps = 256;
+        to.step_scale = 0.5;
         to.bounds_max = [2.0, 2.0, 2.0];
         let edits = changed_edits(&from, &to);
         assert_eq!(
@@ -459,6 +616,7 @@ mod tests {
                 SdfEdit::Power(8.8),
                 SdfEdit::Iterations(12),
                 SdfEdit::MaxSteps(256),
+                SdfEdit::StepScale(0.5),
                 SdfEdit::BoundsMax([2.0, 2.0, 2.0]),
             ]
         );
@@ -480,19 +638,54 @@ mod tests {
         let from = SdfItem::for_program(SdfProgram::Julia);
         let mut to = from.clone();
         to.power = 3.0;
+        to.variant = SdfVariant::Celtic;
         to.julia_c = [0.1, 0.2, 0.3, 0.4];
         assert_eq!(
             changed_edits(&from, &to),
-            [SdfEdit::Power(3.0), SdfEdit::JuliaC([0.1, 0.2, 0.3, 0.4])]
+            [
+                SdfEdit::Power(3.0),
+                SdfEdit::Variant(SdfVariant::Celtic),
+                SdfEdit::JuliaC([0.1, 0.2, 0.3, 0.4]),
+            ]
         );
 
         let from = SdfItem::for_program(SdfProgram::Mandelbox);
         let mut to = from.clone();
         to.fold_scale = -2.0;
         to.min_radius = 0.3;
+        to.box_limit = 0.8;
+        to.rotate = true;
+        to.rotation_axis = [1.0, 0.0, 0.0];
+        to.rotation_angle = 45.0;
         assert_eq!(
             changed_edits(&from, &to),
-            [SdfEdit::FoldScale(-2.0), SdfEdit::MinRadius(0.3)]
+            [
+                SdfEdit::FoldScale(-2.0),
+                SdfEdit::MinRadius(0.3),
+                SdfEdit::BoxLimit(0.8),
+                SdfEdit::Rotate(true),
+                SdfEdit::RotationAxis([1.0, 0.0, 0.0]),
+                SdfEdit::RotationAngle(45.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_edits_names_the_kleinian_rows() {
+        let from = SdfItem::for_program(SdfProgram::Kleinian);
+        let mut to = from.clone();
+        to.inversion_radius = 1.2;
+        to.similarity_scale = 2.5;
+        to.julia_c = [0.2, 0.3, 0.4, 0.0];
+        to.min_radius = 0.02;
+        assert_eq!(
+            changed_edits(&from, &to),
+            [
+                SdfEdit::Offset([0.2, 0.3, 0.4]),
+                SdfEdit::MinRadius(0.02),
+                SdfEdit::InversionRadius(1.2),
+                SdfEdit::SimilarityScale(2.5),
+            ]
         );
     }
 }

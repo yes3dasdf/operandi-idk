@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "contract_version": 20,
+  "contract_version": 21,
   "entries": [
     {
       "name": "render_sample",
@@ -16,7 +16,7 @@
         "Frame": 496,
         "Sphere": 32,
         "Plane": 16,
-        "OslSdf": 112,
+        "OslSdf": 144,
         "TriGeom": 48,
         "TriShade": 128,
         "Node": 32,

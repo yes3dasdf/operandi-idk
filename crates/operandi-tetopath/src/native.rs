@@ -6,12 +6,13 @@
 use std::ffi::{c_char, c_int, c_void};
 
 /// Version of the C interface (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: c_int = 3;
+pub const OT_ABI_VERSION: c_int = 4;
 
 /// Struct ids for ot_struct_size.
 pub const STRUCT_CONFIG: c_int = 0;
 pub const STRUCT_STATUS: c_int = 1;
 pub const STRUCT_CALLBACKS: c_int = 2;
+pub const STRUCT_AOV: c_int = 3;
 
 /// Render backends (OT_BACKEND_* in ot.h).
 pub const OT_BACKEND_METAL: c_int = 0;
@@ -50,11 +51,24 @@ pub struct OtStatus {
 pub type StatusFn = unsafe extern "C" fn(*mut c_void, *const OtStatus);
 pub type ResultFn = unsafe extern "C" fn(*mut c_void, *const f32, c_int, c_int);
 
+/// One requested data pass (OT_STRUCT_AOV in ot.h). `data` is borrowed for
+/// the callback only.
+#[repr(C)]
+pub struct OtAov {
+    pub channel: c_int,
+    pub width: c_int,
+    pub height: c_int,
+    pub components: c_int,
+    pub data: *const f32,
+}
+pub type AovFn = unsafe extern "C" fn(*mut c_void, *const OtAov);
+
 #[repr(C)]
 pub struct OtCallbacks {
     pub user: *mut c_void,
     pub on_status: Option<StatusFn>,
     pub on_result: Option<ResultFn>,
+    pub on_aov: Option<AovFn>,
 }
 
 #[link(name = "operandi_tetopath")]

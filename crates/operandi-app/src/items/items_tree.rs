@@ -1326,6 +1326,9 @@ fn item_type_icon(item: &operandi_core::Item) -> icons::Icon {
     } else if operandi_core::muscle::is_muscle(item) {
         // MU-01: a muscle is a mesh, but it reads as a muscle in the list.
         icons::Icon::Muscle
+    } else if item.is_sdf() {
+        // TET-SDF: the icon studio's rendered SDF icon.
+        icons::Icon::TreeSdf
     } else {
         icons::Icon::Cube
     }
@@ -1754,6 +1757,16 @@ mod tests {
             influence_icon(None),
             RowIcon::Icon(icons::Icon::SkeletonTool)
         ));
+    }
+
+    #[test]
+    fn sdf_rows_use_the_rendered_sdf_icon() {
+        let mut scene = operandi_core::Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        assert_eq!(
+            item_type_icon(scene.item(id).unwrap()),
+            icons::Icon::TreeSdf
+        );
     }
 
     #[test]

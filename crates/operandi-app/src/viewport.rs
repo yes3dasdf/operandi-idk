@@ -16,6 +16,7 @@ pub(crate) mod out_of_view;
 pub(crate) mod pen_merge;
 mod pick;
 mod pick_glyphs;
+mod pick_sdf;
 pub(super) mod plane_handles;
 mod pointer_input;
 mod pointer_press;
@@ -60,6 +61,8 @@ pub(crate) mod meshop_handles;
 pub(crate) mod meshop_handles_tests;
 #[cfg(test)]
 pub(crate) mod pick_glyphs_tests;
+#[cfg(test)]
+pub(crate) mod pick_sdf_tests;
 pub(crate) mod right_press_center;
 pub(crate) mod ring_depth;
 pub(crate) mod tweak_view;

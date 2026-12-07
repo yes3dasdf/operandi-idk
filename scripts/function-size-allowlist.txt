@@ -74,7 +74,6 @@
 174 crates/operandi-app/src/presets/preset_browser_ui.rs preset_browser_tree
 168 crates/operandi-app/src/presets/preset_browser_ui.rs thumbnail_grid
 204 crates/operandi-app/src/presets/preset_ui.rs preset_canonical
-231 crates/operandi-app/src/render/camera_light_ui.rs light_rows
 163 crates/operandi-app/src/render/camera_props_ui.rs camera_effects_tab
 183 crates/operandi-app/src/render/camera_props_ui.rs camera_overlay_tab
 157 crates/operandi-app/src/render/environment_ui.rs environment_layer_rows
@@ -257,11 +256,11 @@
 204 crates/operandi-core/src/uv/uv_relax.rs relax_mesh
 379 crates/operandi-cycles/src/lib.rs emit
 156 crates/operandi-cycles/src/lib.rs light_volumes
-198 crates/operandi-cycles/src/lib.rs scene_lights
+178 crates/operandi-cycles/src/lib.rs scene_lights
 206 crates/operandi-cycles/src/outputs.rs output_pictures_in
 177 crates/operandi-icon-studio/src/studio.rs dup_layout
-7217 crates/operandi-icon-studio/src/studio.rs sample_mesh
-587 crates/operandi-icon-studio/src/studio.rs slug
+7193 crates/operandi-icon-studio/src/studio.rs sample_mesh
+578 crates/operandi-icon-studio/src/studio.rs slug
 179 crates/operandi-mcp/src/bridge.rs call
 375 crates/operandi-mcp/src/bridge.rs tool_definitions
 209 crates/operandi-mcp/src/bridge.rs tool_run_with

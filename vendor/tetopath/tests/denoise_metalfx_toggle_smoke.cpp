@@ -134,6 +134,41 @@ Stats stats_of(const std::vector<float>& rgb) {
   return s;
 }
 
+// Variance of the residual after a 3x3 box blur: the part of the picture that
+// is high frequency, where Monte Carlo noise lives. The cube scene's total
+// variance is mostly real structure (the floor gradient and the cube's
+// edges), so a temporal denoiser can barely move it.
+Stats highpass_stats(const std::vector<float>& rgb, int w, int h) {
+  Stats s;
+  if (w <= 0 || h <= 0 || rgb.size() != size_t(w) * size_t(h) * 3) return s;
+  double sum = 0.0, sum2 = 0.0;
+  size_t n = 0;
+  auto at = [&](int x, int y) { return size_t(y) * size_t(w) * 3 + size_t(x) * 3; };
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      for (int c = 0; c < 3; ++c) {
+        double acc = 0.0;
+        int count = 0;
+        for (int dy = -1; dy <= 1; ++dy) {
+          const int yy = std::min(h - 1, std::max(0, y + dy));
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int xx = std::min(w - 1, std::max(0, x + dx));
+            acc += rgb[at(xx, yy) + size_t(c)];
+            ++count;
+          }
+        }
+        const double residual = double(rgb[at(x, y) + size_t(c)]) - acc / count;
+        sum += residual;
+        sum2 += residual * residual;
+        ++n;
+      }
+    }
+  }
+  s.mean = sum / double(n);
+  s.variance = std::max(0.0, sum2 / double(n) - s.mean * s.mean);
+  return s;
+}
+
 struct Check {
   int count = 0;
   void ok(bool condition, const char* what) {
@@ -210,10 +245,17 @@ int main() {
 
   const Stats raw = stats_of(baseline.linear);
   const Stats filtered = stats_of(denoised.linear);
+  const Stats raw_hp = highpass_stats(baseline.linear, baseline.lw, baseline.lh);
+  const Stats filtered_hp =
+      highpass_stats(denoised.linear, denoised.lw, denoised.lh);
   std::printf("  mean %.6f -> %.6f, variance %.3e -> %.3e\n", raw.mean,
               filtered.mean, raw.variance, filtered.variance);
-  check.ok(filtered.variance < raw.variance * 0.9,
-           "denoise lowers the film variance");
+  std::printf("  highpass variance %.3e -> %.3e\n", raw_hp.variance,
+              filtered_hp.variance);
+  // Total variance is mostly structure here, so check the high-frequency
+  // residual the denoiser is meant to remove.
+  check.ok(filtered_hp.variance < raw_hp.variance * 0.7,
+           "denoise lowers the film's high-frequency variance");
   check.ok(std::fabs(filtered.mean - raw.mean) <
                std::max(0.02, 0.05 * raw.mean),
            "denoise keeps the mean");

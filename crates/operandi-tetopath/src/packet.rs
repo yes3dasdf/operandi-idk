@@ -20,8 +20,8 @@ use operandi_core::material::specular_reflectance;
 use operandi_core::osl::{OslParameter, OslShader};
 use operandi_core::shader_eval::{Input, Mix};
 use operandi_cycles::{
-    EnvironmentLayer, EnvironmentTextureSource, LightShape, RenderMesh, RenderShader, SceneLight,
-    Settings, ShaderOp,
+    EnvironmentLayer, EnvironmentTextureSource, LightShape, Pass, RenderMesh, RenderShader,
+    SceneLight, Settings, ShaderOp,
 };
 use serde_json::{Map, Value, json};
 
@@ -36,6 +36,13 @@ pub struct ScenePacket {
     pub base_dir: PathBuf,
     /// Id of the Camera item tetopath should look through.
     pub camera_id: u64,
+    /// Bits of [`crate::AovChannel::bit`] the Render Outputs ask for (Q2);
+    /// 0 when no output needs a data pass.
+    pub aov_mask: u32,
+    /// True when a light's links became tetopath `include`/`exclude` names.
+    /// tetopath's Metal transport refuses linked lights, so the preview
+    /// renders this packet on the CPU.
+    pub uses_light_linking: bool,
     /// Features the packet could not represent.
     pub report: Report,
 }
@@ -118,6 +125,80 @@ fn vec3(v: glam::DVec3) -> Value {
 
 fn f64s(v: [f32; 3]) -> [f64; 3] {
     [v[0] as f64, v[1] as f64, v[2] as f64]
+}
+
+/// The AOV mask the Render Outputs' passes ask for (Q2), and the names of
+/// the passes tetopath cannot produce. Depth, Normal and Diffuse Color map to
+/// tetopath's depth, normal and albedo channels; everything else is left out
+/// and reported, never silently black.
+fn aov_mask(settings: &Settings, report: &mut Report) -> u32 {
+    let mut mask = 0;
+    let mut unsupported: Vec<&'static str> = Vec::new();
+    for &pass in &settings.passes {
+        match crate::aov_channel(pass) {
+            Some(channel) => mask |= channel.bit(),
+            None => {
+                let name = pass_label(pass);
+                if !unsupported.contains(&name) {
+                    unsupported.push(name);
+                }
+            }
+        }
+    }
+    if !unsupported.is_empty() {
+        report.note(format!(
+            "Render Output passes tetopath cannot produce are left out: {}",
+            unsupported.join(", ")
+        ));
+    }
+    if !settings.values.is_empty() {
+        report.note(
+            "Render Output material values are not produced on the tetopath path".to_string(),
+        );
+    }
+    mask
+}
+
+/// A pass's name for the report, in the Render Outputs' own words where the
+/// pass is one of the common ones.
+fn pass_label(pass: Pass) -> &'static str {
+    use Pass::*;
+    match pass {
+        Depth => "Depth",
+        Normal => "Normal",
+        DiffuseDirect => "Diffuse Direct",
+        DiffuseIndirect => "Diffuse Indirect",
+        DiffuseColor => "Diffuse Color",
+        GlossyDirect => "Glossy Direct",
+        GlossyIndirect => "Glossy Indirect",
+        GlossyColor => "Glossy Color",
+        TransmissionDirect => "Transmission Direct",
+        TransmissionIndirect => "Transmission Indirect",
+        TransmissionColor => "Transmission Color",
+        Emission => "Emission",
+        Ao => "Ambient Occlusion",
+        Incidence => "Shading Incidence",
+        ObjectCoordinates => "Object Coordinates",
+        Uv => "UV",
+        Segment => "Segment",
+        VolumeDirect => "Volume Direct",
+        VolumeIndirect => "Volume Indirect",
+        Background => "Background",
+        SampleCount => "Sample Count",
+        UnshadowedDirect => "Unshadowed Direct",
+        other => {
+            if other.crypto_kind().is_some() {
+                "Cryptomatte"
+            } else if matches!(
+                other,
+                Group0 | Group1 | Group2 | Group3 | Group4 | Group5 | Group6 | Group7
+            ) {
+                "Material Group coverage"
+            } else {
+                "another pass"
+            }
+        }
+    }
 }
 
 /// Builds the tetopath scene for `settings` and `meshes`, writing the mesh
@@ -275,6 +356,9 @@ pub fn build_packet(
     // tag; tetopath then dedupes the compiled program, and the link is
     // the same for each material item.
     let mut osl_items: std::collections::BTreeMap<String, u64> = Default::default();
+    // Every packet object a linked light can reach, by its `.mrx` name and
+    // receiver light set (LP-30..32).
+    let mut link_receivers: Vec<LinkReceiver> = Vec::new();
 
     for (index, mesh) in meshes.iter().enumerate() {
         if mesh.triangles.is_empty() || mesh.positions.is_empty() {
@@ -305,6 +389,10 @@ pub fn build_packet(
             },
         }));
         next_id += 1;
+        link_receivers.push(LinkReceiver {
+            name: mesh_name.clone(),
+            set: mesh.light_set,
+        });
 
         push_material(
             &mut items,
@@ -378,6 +466,7 @@ pub fn build_packet(
                 "epsilon": channel("float", json!(sdf.epsilon)),
                 "maxSteps": channel("int", json!(sdf.max_steps)),
                 "maxDistance": channel("float", json!(sdf.max_distance)),
+                "stepScale": channel("float", json!(sdf.step_scale)),
                 "power": channel("float", json!(sdf.power)),
                 "iterations": channel("int", json!(sdf.iterations)),
                 "center": color(sdf.center),
@@ -385,18 +474,33 @@ pub fn build_packet(
                 "bailout": channel("float", json!(sdf.bailout)),
                 "juliaC": color([sdf.julia_c[0], sdf.julia_c[1], sdf.julia_c[2]]),
                 "juliaW": channel("float", json!(sdf.julia_c[3])),
+                "variant": channel("int", json!(sdf.variant)),
                 "foldScale": channel("float", json!(sdf.fold_scale)),
                 "minRadius": channel("float", json!(sdf.min_radius)),
                 "fixedRadius": channel("float", json!(sdf.fixed_radius)),
+                "boxLimit": channel("float", json!(sdf.box_limit)),
+                "boxRotationOn": channel("bool", json!(sdf.rotate)),
+                "boxRotation": color(sdf.rotation_axis),
+                "boxRotationAngle": channel("float", json!(sdf.rotation_angle)),
+                "inversionRadius": channel("float", json!(sdf.inversion_radius)),
+                "similarityScale": channel("float", json!(sdf.similarity_scale)),
                 "material": channel("string", json!(material_name)),
             },
         }));
         next_id += 1;
+        link_receivers.push(LinkReceiver {
+            name: sdf_name,
+            set: sdf.light_set,
+        });
     }
 
+    let mut uses_light_linking = false;
     if let Some(lights) = &settings.lights {
         for (index, light) in lights.iter().enumerate() {
-            if let Some(item) = light_item(next_id, index, light, &mut report) {
+            if let Some((item, linked)) =
+                light_item(next_id, index, light, &mut report, &link_receivers)
+            {
+                uses_light_linking |= linked;
                 items.push(item);
                 next_id += 1;
             }
@@ -510,14 +614,13 @@ pub fn build_packet(
             settings.denoise_method
         ));
     }
-    if !settings.passes.is_empty() || !settings.values.is_empty() {
+    let aov_mask = aov_mask(settings, &mut report);
+    if !settings.light_groups.is_empty() {
         report.note(
-            "Render Output passes and material values are not produced on the tetopath path yet (M3)"
+            "light group render passes are not produced on the tetopath path; a light's \
+             group name still reaches its `group` channel"
                 .to_string(),
         );
-    }
-    if !settings.light_groups.is_empty() {
-        report.note("light groups are not produced on the tetopath path yet (M3)".to_string());
     }
 
     let json = json!({
@@ -532,6 +635,8 @@ pub fn build_packet(
         json,
         base_dir: dir.to_path_buf(),
         camera_id: CAMERA_ID,
+        aov_mask,
+        uses_light_linking,
         report,
     })
 }
@@ -877,7 +982,18 @@ fn material_channels(
     let ior = constant(Input::Ior, [1.5; 3])[0];
     let transmission = constant(Input::TransmissionWeight, [0.0; 3])[0];
     let emission = constant(Input::EmissionColor, [0.0; 3]);
-    let emission_strength = constant(Input::EmissionStrength, [1.0; 3])[0];
+    // Q6: lamps only. tetopath has no separate light-sampling control, so
+    // the conservative plan filter switches an emissive surface off; leaving
+    // it on would light the scene through NEE, which is what lamps-only
+    // rules out (the helper render keeps only direct light). Reported, not
+    // silently changed.
+    let mut emission_strength = constant(Input::EmissionStrength, [1.0; 3])[0];
+    if settings.lamps_only && emission_strength > 0.0 {
+        report.note(format!(
+            "material {owner}: Lamps Only switches this emissive surface off; tetopath has no separate light-sampling control"
+        ));
+        emission_strength = 0.0;
+    }
     let opacity = constant(Input::Alpha, [1.0; 3])[0];
     let coat = constant(Input::CoatWeight, [0.0; 3])[0];
     let coat_roughness = constant(Input::CoatRoughness, [0.1; 3])[0];
@@ -2019,22 +2135,80 @@ fn sun_item(id: u64, direction: glam::DVec3, strength: f32) -> Value {
     })
 }
 
-fn light_item(id: u64, index: usize, light: &SceneLight, report: &mut Report) -> Option<Value> {
+/// One packet object a linked light can reach: the name its `.mrx` item has
+/// and the receiver light set it belongs to (LP-30..32).
+struct LinkReceiver {
+    name: String,
+    set: u32,
+}
+
+/// Translates a light's receiver-set mask into tetopath's comma lists of
+/// object names. The list with fewer names is written (include or exclude),
+/// so a mask that lights nothing excludes every object and one that lights
+/// everything writes no list. `None` links (or an empty receiver list) leave
+/// the light global.
+fn light_links(
+    light: &SceneLight,
+    receivers: &[LinkReceiver],
+    report: &mut Report,
+) -> (String, String) {
+    let Some(mask) = light.light_membership else {
+        return (String::new(), String::new());
+    };
+    let mut lit = Vec::new();
+    let mut unlit = Vec::new();
+    for receiver in receivers {
+        let picked = receiver.set < u64::BITS && mask & (1u64 << receiver.set) != 0;
+        if picked {
+            lit.push(receiver.name.as_str());
+        } else {
+            unlit.push(receiver.name.as_str());
+        }
+    }
+    if unlit.is_empty() {
+        return (String::new(), String::new());
+    }
+    report
+        .note("light linking is CPU-only in tetopath; this preview renders on the CPU".to_string());
+    if lit.is_empty() {
+        // An empty include list means every object, so exclude all instead.
+        return (String::new(), unlit.join(", "));
+    }
+    if lit.len() <= unlit.len() {
+        (lit.join(", "), String::new())
+    } else {
+        (String::new(), unlit.join(", "))
+    }
+}
+
+fn light_item(
+    id: u64,
+    index: usize,
+    light: &SceneLight,
+    report: &mut Report,
+    receivers: &[LinkReceiver],
+) -> Option<(Value, bool)> {
     if light.ies.is_some() {
         report.note("IES light profiles are not supported".to_string());
     }
     if !light.layers.is_empty() || light.gobo_tan_half > 0.0 {
         report.note("light gobo layers are not supported".to_string());
     }
-    if light.lightgroup.is_some() {
-        report.note("light groups are not supported".to_string());
-    }
-    if light.light_membership.is_some() || light.shadow_membership.is_some() {
-        report.note("light linking is not supported".to_string());
+    if light.shadow_membership == Some(0) && light.light_membership.is_some() {
+        // Cycles' shader-level Receive Shadows off makes a light variant
+        // shadow only no receiver; tetopath shadows follow the same
+        // include/exclude lists the variant writes.
+        report.note(
+            "per-object Receive Shadows off is not represented; a linked light still casts \
+             shadows on the objects it lights"
+                .to_string(),
+        );
     }
     if light.caustics_only {
         report.note("caustics-only lights are not supported".to_string());
     }
+    let (include, exclude) = light_links(light, receivers, report);
+    let linked = !include.is_empty() || !exclude.is_empty();
     let (rgb, peak) = split_strength(light.strength);
     // tetopath's `intensity` is the quantity its sampler uses: radiant
     // intensity (W/sr) for a point or spot, radiance (W/sr/m²) for an area
@@ -2128,16 +2302,48 @@ fn light_item(id: u64, index: usize, light: &SceneLight, report: &mut Report) ->
     );
     channels.insert("color".into(), color(rgb));
     channels.insert("intensity".into(), channel("float", json!(intensity)));
+    // Shadow quality and rig role: tetopath-only rows. Cycles derives soft
+    // shadows from the light's size and has no bias or sample count.
+    channels.insert(
+        "shadowSamples".into(),
+        channel("int", json!(light.shadow_samples)),
+    );
+    channels.insert(
+        "shadowSoftness".into(),
+        channel("float", json!(light.shadow_softness)),
+    );
+    channels.insert(
+        "shadowBias".into(),
+        channel("float", json!(light.shadow_bias)),
+    );
+    if matches!(light.shape, LightShape::Area { .. }) {
+        channels.insert("twoSided".into(), channel("bool", json!(light.two_sided)));
+    }
+    channels.insert("role".into(), channel("string", json!(light.role.label())));
+    if let Some(group) = &light.lightgroup {
+        // LP-22: tetopath's Light Group items match this name to scale or
+        // switch a group of lights. Per-group AOVs are not produced.
+        channels.insert("group".into(), channel("string", json!(group)));
+    }
+    if !include.is_empty() {
+        channels.insert("include".into(), channel("string", json!(include)));
+    }
+    if !exclude.is_empty() {
+        channels.insert("exclude".into(), channel("string", json!(exclude)));
+    }
     channels.insert("enabled".into(), channel("bool", json!(true)));
     // Suns (and the other shapes' soft sources) read it; point lights ignore
     // an unused direction.
     channels.insert("direction".into(), vec3(light.direction));
-    Some(json!({
-        "id": id,
-        "name": format!("light{index}"),
-        "type": type_name,
-        "channels": channels,
-    }))
+    Some((
+        json!({
+            "id": id,
+            "name": format!("light{index}"),
+            "type": type_name,
+            "channels": channels,
+        }),
+        linked,
+    ))
 }
 
 /// One SkyLight per environment layer, newest first, so tetopath's
@@ -2463,6 +2669,11 @@ mod tests {
             affects_specular: true,
             visible_to_reflection: true,
             visible_to_refraction: true,
+            shadow_samples: 1,
+            shadow_softness: 0.0,
+            shadow_bias: 0.0,
+            two_sided: false,
+            role: operandi_core::camera_light::LightRole::Other,
             ies: None,
             lightgroup: None,
             layers: Vec::new(),
@@ -2490,6 +2701,113 @@ mod tests {
         assert!(obj.starts_with("v "));
         assert!(obj.contains("\nf 1 3 2\n"), "faces in OBJ order:\n{obj}");
         assert!(obj.contains("s off"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// P1: the shading normal goes to world space by the inverse transpose
+    /// of the item's transform, so a non-uniform scale does not tilt it. The
+    /// point itself is placed by the same transform.
+    #[test]
+    fn normals_and_points_follow_a_non_uniform_transform() {
+        let dir = temp_dir("normal-transform");
+        let mut mesh = cube();
+        // Scale x by 2. The local [1, 1, 0] normal becomes [1, 2, 0] / √5.
+        mesh.transform = Some([2., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]);
+        mesh.normals = vec![[1., 1., 0.]; 36];
+        build_packet(&[mesh], &settings(), &dir).expect("build");
+        let obj = fs::read_to_string(dir.join("mesh0.obj")).expect("obj");
+        // The cube's first point (-0.5, -0.5, -0.5) is placed in world space.
+        assert!(obj.starts_with("v -1 -0.5 -0.5\n"), "{obj}");
+        let first = obj.lines().find(|l| l.starts_with("vn ")).expect("vn");
+        let got: Vec<f32> = first[3..]
+            .split_whitespace()
+            .map(|s| s.parse().expect("a number"))
+            .collect();
+        let len = 5f32.sqrt();
+        assert!((got[0] - 1.0 / len).abs() < 1e-5, "{got:?}");
+        assert!((got[1] - 2.0 / len).abs() < 1e-5, "{got:?}");
+        assert!(got[2].abs() < 1e-6, "{got:?}");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// P1: a UV seam is not welded. The two triangles sharing vertices carry
+    /// their own `vt` per corner, so each side samples its own part of a map.
+    #[test]
+    fn a_uv_seam_keeps_one_uv_per_triangle_corner() {
+        let dir = temp_dir("uv-seam");
+        let mesh = RenderMesh {
+            positions: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            uvs: vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.5, 0.5],
+                [0.5, 1.0],
+                [0.0, 1.0],
+            ],
+            ..RenderMesh::default()
+        };
+        build_packet(&[mesh], &settings(), &dir).expect("build");
+        let obj = fs::read_to_string(dir.join("mesh0.obj")).expect("obj");
+        assert_eq!(obj.lines().filter(|l| l.starts_with("vt ")).count(), 6);
+        // The shared edge's vertices (1 and 3) take different `vt` indices
+        // in each face; nothing was welded.
+        assert!(obj.contains("f 1/1 2/2 3/3"), "{obj}");
+        assert!(obj.contains("f 1/4 3/5 4/6"), "{obj}");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// P1: Operandi evaluates subdivision before building `RenderMesh`, so
+    /// tetopath receives the render-level surface as final triangles. The
+    /// packet asks for no further subdivision (`subdivisionLevel` 0) and
+    /// writes exactly the triangles it was given (no double dicing).
+    #[test]
+    fn a_subdivided_surface_is_sent_final_and_not_diced_again() {
+        use operandi_core::scene::Scene;
+        use operandi_core::subdivision::{Toggle, toggle};
+
+        let dir = temp_dir("subdiv-final");
+        let mut scene = Scene::default();
+        scene.new_mesh().expect("mesh");
+        let item = scene.items.last_mut().expect("item");
+        item.mesh = operandi_core::cube_geometry(glam::DVec3::ZERO, glam::DVec3::ONE)
+            .expect("cube")
+            .into();
+        let faces: Vec<u32> = (0..item.mesh.faces.len() as u32).collect();
+        item.mesh = toggle(&item.mesh, &faces, Toggle::CatmullClark)
+            .expect("toggle")
+            .into();
+        let meshes = operandi_cycles::scene_meshes_at(&scene, true).expect("meshes");
+        let triangles: usize = meshes.iter().map(|m| m.triangles.len()).sum();
+        assert!(
+            triangles > 12,
+            "the render-level surface is not subdivided: {triangles} triangles"
+        );
+
+        let packet = build_packet(&meshes, &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        for mesh in scene["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|i| i["type"] == "MeshRef")
+        {
+            assert_eq!(mesh["channels"]["subdivisionLevel"]["v"], 0);
+        }
+        let written: usize = fs::read_dir(&dir)
+            .expect("folder")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "obj"))
+            .map(|e| {
+                fs::read_to_string(e.path())
+                    .expect("obj")
+                    .lines()
+                    .filter(|l| l.starts_with("f "))
+                    .count()
+            })
+            .sum();
+        assert_eq!(written, triangles, "the packet diced the surface again");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -2594,6 +2912,41 @@ mod tests {
         assert_eq!(kernel["channels"]["adaptiveMinSamples"]["v"], 16);
         assert_eq!(kernel["channels"]["pathTerminationPower"]["v"], 0.0);
         assert_eq!(kernel["channels"]["rayConeFiltering"]["v"], false);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Q2: the Render Outputs' passes become tetopath's AOV mask; passes it
+    /// has no channel for are reported by name, and material values are
+    /// reported once.
+    #[test]
+    fn render_output_passes_become_the_aov_mask_and_report_the_rest() {
+        let dir = temp_dir("aov-mask");
+        let mut request = settings();
+        request.passes = vec![
+            Pass::Depth,
+            Pass::Normal,
+            Pass::DiffuseColor,
+            Pass::DiffuseDirect,
+            Pass::GlossyIndirect,
+        ];
+        request.values = vec![operandi_cycles::MaterialValue::Roughness];
+        let packet = build_packet(&[cube()], &request, &dir).expect("build");
+        let expected = crate::AovChannel::Depth.bit()
+            | crate::AovChannel::Normal.bit()
+            | crate::AovChannel::Albedo.bit();
+        assert_eq!(packet.aov_mask, expected);
+        let notes = packet.report.unsupported.join(" | ");
+        assert!(notes.contains("Diffuse Direct"), "{notes}");
+        assert!(notes.contains("Glossy Indirect"), "{notes}");
+        assert!(notes.contains("material values"), "{notes}");
+
+        let packet = build_packet(&[cube()], &settings(), &dir).expect("build");
+        assert_eq!(packet.aov_mask, 0, "no outputs, no data passes");
+        assert!(
+            packet.report.unsupported.is_empty(),
+            "{:?}",
+            packet.report.unsupported
+        );
         fs::remove_dir_all(dir).ok();
     }
 
@@ -4265,16 +4618,88 @@ mod tests {
         let dir = temp_dir("lightgroups");
         let mut settings = settings();
         settings.light_groups = vec!["key".into()];
+        let mut lamp = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
+        lamp.lightgroup = Some("key".into());
+        settings.lights = Some(vec![lamp]);
         let packet = build_packet(&[cube()], &settings, &dir).expect("build");
         assert!(
             packet
                 .report
                 .unsupported
                 .iter()
-                .any(|s| s.contains("light groups")),
+                .any(|s| s.contains("light group render passes")),
             "{:?}",
             packet.report
         );
+        // The group name still reaches the light, where a tetopath Light
+        // Group item can match it.
+        let scene = scene_json(&packet);
+        let point = item_of(&scene, "PointLight");
+        assert_eq!(point["channels"]["group"]["v"], "key");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Q5: a linked light's receiver-set mask becomes tetopath's comma list
+    /// of object names. List the smaller side, and exclude every object when
+    /// the mask lights none (an empty include would mean everything).
+    #[test]
+    fn light_linking_becomes_include_and_exclude_names() {
+        let dir = temp_dir("light-linking");
+        let mut left = cube();
+        left.light_set = 0;
+        let mut right = cube();
+        right.light_set = 1;
+
+        let mut only_left = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
+        only_left.light_membership = Some(1 << 0);
+        let mut left_settings = settings();
+        left_settings.lights = Some(vec![only_left]);
+        let packet =
+            build_packet(&[left.clone(), right.clone()], &left_settings, &dir).expect("build");
+        assert!(packet.uses_light_linking);
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("CPU-only")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let point = item_of(&scene, "PointLight");
+        assert_eq!(point["channels"]["include"]["v"], "mesh0");
+        assert!(point["channels"].get("exclude").is_none());
+
+        let mut nothing = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
+        nothing.light_membership = Some(0);
+        let mut nothing_settings = settings();
+        nothing_settings.lights = Some(vec![nothing]);
+        let packet = build_packet(&[left, right], &nothing_settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let point = item_of(&scene, "PointLight");
+        assert_eq!(point["channels"]["exclude"]["v"], "mesh0, mesh1");
+        assert!(point["channels"].get("include").is_none());
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// An SDF is a receiver too: its set is what lets a linked light name it
+    /// instead of silently lighting it with everything else.
+    #[test]
+    fn an_sdf_can_be_named_by_a_linked_light() {
+        let dir = temp_dir("sdf-linking");
+        let mut lamp = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
+        lamp.light_membership = Some(1 << 1);
+        let mut settings = settings();
+        settings.lights = Some(vec![lamp]);
+        let mut field = bulb();
+        field.light_set = 1;
+        settings.sdfs = vec![field];
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let point = item_of(&scene, "PointLight");
+        assert_eq!(point["channels"]["include"]["v"], "sdf0");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -4371,6 +4796,53 @@ mod tests {
                 .unsupported
                 .iter()
                 .any(|s| s.contains("cannot load")),
+            "{:?}",
+            packet.report
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Q6: with Lamps Only, an emissive surface must not light the scene.
+    /// tetopath has no separate light-sampling switch, so the packet zeroes
+    /// its emission weight (and reports it) rather than leaving it to NEE.
+    #[test]
+    fn lamps_only_switches_emissive_surfaces_off() {
+        let dir = temp_dir("lamps-only");
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        shader.ops.push(shader_op(
+            operandi_cycles::ShaderOp::CONST,
+            [1.0, 0.5, 0.25],
+        ));
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [5.0, 5.0, 5.0]));
+        shader.inputs[Input::EmissionColor as usize] = 0;
+        shader.inputs[Input::EmissionStrength as usize] = 1;
+        mesh.shader = Some(shader);
+
+        // The ordinary render keeps the emitter.
+        let mut lit = settings();
+        let scene = scene_json(&build_packet(&[mesh.clone()], &lit, &dir).expect("build"));
+        assert_eq!(
+            item_of(&scene, "Material")["channels"]["emissionWeight"]["v"],
+            json!(5.0)
+        );
+
+        // Lamps Only switches it off and says why.
+        lit.lamps_only = true;
+        let packet = build_packet(&[mesh], &lit, &dir).expect("build");
+        let scene = scene_json(&packet);
+        assert_eq!(
+            item_of(&scene, "Material")["channels"]["emissionWeight"]["v"],
+            json!(0.0)
+        );
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("Lamps Only")),
             "{:?}",
             packet.report
         );
@@ -4552,6 +5024,11 @@ mod tests {
                 visible_to_camera: true,
                 affects_diffuse: true,
                 affects_specular: true,
+                shadow_samples: 1,
+                shadow_softness: 0.0,
+                shadow_bias: 0.0,
+                two_sided: false,
+                role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: true,
                 visible_to_refraction: true,
                 ies: None,
@@ -4576,6 +5053,11 @@ mod tests {
                 visible_to_camera: true,
                 affects_diffuse: true,
                 affects_specular: true,
+                shadow_samples: 1,
+                shadow_softness: 0.0,
+                shadow_bias: 0.0,
+                two_sided: false,
+                role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: true,
                 visible_to_refraction: true,
                 ies: None,
@@ -4686,6 +5168,47 @@ mod tests {
         assert!((got - radiance).abs() < 1e-6, "intensity {got}");
         assert_eq!(area["channels"]["sizeX"]["v"], 1.0);
         assert_eq!(area["channels"]["sizeY"]["v"], 0.5);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// W5: the light extras reach their tetopath channels: shadow samples,
+    /// softness, bias, the rig role, and two-sided emission on an area
+    /// light only.
+    #[test]
+    fn light_extras_reach_their_channels() {
+        let mut area = light(
+            LightShape::Area {
+                size: [1.0, 1.0],
+                ellipse: false,
+            },
+            [1.0; 3],
+        );
+        area.shadow_samples = 8;
+        area.shadow_softness = 0.5;
+        area.shadow_bias = 0.01;
+        area.two_sided = true;
+        area.role = operandi_core::camera_light::LightRole::Key;
+        let mut point = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
+        point.shadow_samples = 3;
+        point.role = operandi_core::camera_light::LightRole::Fill;
+        let mut settings = settings();
+        settings.lights = Some(vec![area, point]);
+        let dir = temp_dir("light-extras");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let area = item_of(&scene, "AreaLight");
+        assert_eq!(area["channels"]["shadowSamples"]["v"], 8);
+        assert_eq!(area["channels"]["shadowSoftness"]["v"], 0.5);
+        assert_eq!(area["channels"]["shadowBias"]["v"], 0.01);
+        assert_eq!(area["channels"]["twoSided"]["v"], true);
+        assert_eq!(area["channels"]["role"]["v"], "Key");
+        let point = item_of(&scene, "PointLight");
+        assert_eq!(point["channels"]["shadowSamples"]["v"], 3);
+        assert_eq!(point["channels"]["role"]["v"], "Fill");
+        assert!(
+            point["channels"].get("twoSided").is_none(),
+            "two-sided is an area-light row"
+        );
         fs::remove_dir_all(dir).ok();
     }
 
@@ -4946,6 +5469,7 @@ mod tests {
     fn bulb() -> operandi_cycles::RenderSdf {
         operandi_cycles::RenderSdf {
             program: 0,
+            light_set: 0,
             power: 8.0,
             iterations: 10,
             center: [1.0, 0.0, 0.0],
@@ -4955,11 +5479,19 @@ mod tests {
             epsilon: 0.001,
             max_steps: 128,
             max_distance: 100.0,
+            step_scale: 0.9,
             bailout: 2.0,
             julia_c: [-0.2, 0.6, 0.2, 0.2],
             fold_scale: -1.5,
             min_radius: 0.5,
             fixed_radius: 1.0,
+            box_limit: 1.0,
+            variant: 0,
+            rotate: false,
+            rotation_axis: [0.0, 0.0, 1.0],
+            rotation_angle: 0.0,
+            inversion_radius: 1.0,
+            similarity_scale: 2.0,
             name: "Bulb".into(),
             material: String::new(),
             shader: None,
@@ -4984,6 +5516,7 @@ mod tests {
         assert_eq!(sdf["channels"]["power"]["v"], json!(8.0));
         assert_eq!(sdf["channels"]["iterations"]["v"], json!(10));
         assert_eq!(sdf["channels"]["maxSteps"]["v"], json!(128));
+        assert_eq!(sdf["channels"]["stepScale"]["v"], json!(0.9));
         assert_eq!(sdf["channels"]["center"]["v"], json!([1.0, 0.0, 0.0]));
         assert_eq!(sdf["channels"]["boundsMin"]["v"], json!([-0.5, -1.5, -1.5]));
         assert_eq!(sdf["channels"]["boundsMax"]["v"], json!([2.5, 1.5, 1.5]));
@@ -5162,12 +5695,38 @@ mod tests {
     }
 
     #[test]
+    fn a_kleinian_reaches_the_packet_with_its_rows() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 11,
+            iterations: 12,
+            bounds_min: [-1.5; 3],
+            bounds_max: [1.5; 3],
+            julia_c: [0.5, 0.5, 0.5, 0.0],
+            min_radius: 0.01,
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-11");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(11));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(12));
+        assert_eq!(sdf["channels"]["inversionRadius"]["v"], json!(1.0));
+        assert_eq!(sdf["channels"]["similarityScale"]["v"], json!(2.0));
+        assert_eq!(sdf["channels"]["minRadius"]["v"], json!(0.01));
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([0.5, 0.5, 0.5]));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_julia_and_a_mandelbox_reach_the_packet_with_their_rows() {
         let mut julia_settings = settings();
         julia_settings.sdfs = vec![operandi_cycles::RenderSdf {
             program: 2,
             power: 2.0,
             julia_c: [-0.2, 0.6, 0.2, 0.2],
+            variant: 3,
             ..bulb()
         }];
         let dir = temp_dir("sdf-julia");
@@ -5178,6 +5737,7 @@ mod tests {
         assert_eq!(sdf["channels"]["power"]["v"], json!(2.0));
         assert_eq!(sdf["channels"]["juliaC"]["v"], json!([-0.2, 0.6, 0.2]));
         assert_eq!(sdf["channels"]["juliaW"]["v"], json!(0.2));
+        assert_eq!(sdf["channels"]["variant"]["v"], json!(3));
 
         let mut box_settings = settings();
         box_settings.sdfs = vec![operandi_cycles::RenderSdf {
@@ -5185,6 +5745,11 @@ mod tests {
             fold_scale: -1.5,
             min_radius: 0.5,
             fixed_radius: 1.0,
+            step_scale: 0.5,
+            box_limit: 0.8,
+            rotate: true,
+            rotation_axis: [1.0, 0.0, 0.0],
+            rotation_angle: 45.0,
             ..bulb()
         }];
         let dir = temp_dir("sdf-mandelbox");
@@ -5195,6 +5760,11 @@ mod tests {
         assert_eq!(sdf["channels"]["foldScale"]["v"], json!(-1.5));
         assert_eq!(sdf["channels"]["minRadius"]["v"], json!(0.5));
         assert_eq!(sdf["channels"]["fixedRadius"]["v"], json!(1.0));
+        assert_eq!(sdf["channels"]["stepScale"]["v"], json!(0.5));
+        assert_eq!(sdf["channels"]["boxLimit"]["v"], json!(0.8));
+        assert_eq!(sdf["channels"]["boxRotationOn"]["v"], json!(true));
+        assert_eq!(sdf["channels"]["boxRotation"]["v"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(sdf["channels"]["boxRotationAngle"]["v"], json!(45.0));
         fs::remove_dir_all(dir).ok();
     }
 

@@ -133,7 +133,7 @@ delayed). The names are generic mathematical names, not pack names.
 programs 6 (Mandelbulb Julia, fixed `julia_c` at power 8), 7 (Burning Ship),
 8 (Mandelbar) and 9 (Celtic), each reusing `power`, `bailout` and
 `iterations`; the bicomplex square is program 10. The quaternion `variant`
-row on programs 2 and 4 remains open.
+row on programs 2 and 4 landed 2026-12-06 as described here.
 
 ### 1.2 Mandelbox variants (extension, not a new program)
 
@@ -166,13 +166,19 @@ for i in 0..n:
 return length(z) / max(dr, eps) * scale
 ```
 
-`L` fits `params2.w` today if `step_scale` is not put there; after the layout
-bump it belongs in `params3`. The rotation fits `julia_c`, which the Mandelbox
-does not otherwise use.
+`L` now needs the 144-byte bump: `params2.w` carries `step_scale`, so `L`
+belongs in `params3`. The rotation fits `julia_c`, which the Mandelbox does
+not otherwise use.
 
 **Look.** `L < 1` gives a more crystalline, less bulbous box; a slow rotation
 turns the Mandelbox into a twisted, almost organic lattice. `fold_scale` is
 already a row, so the −1.5/2/3/4 variants need no code.
+
+**Landed (2026-12-06).** As above: `params3.w` is the box limit, `meta2.y`
+turns the rotation on, and `julia_c.xyz`/`.w` hold the axis and the angle in
+radians (the plan channel `boxRotationAngle` is in degrees and the reader
+converts). The rotation is off by default so every earlier scene keeps its
+shape.
 
 ### 1.3 Bicomplex Mandelbrot and Julia
 
@@ -289,6 +295,16 @@ changes are visually large.
 `|p|` exceeds the bounds. The exact group depends on the offset and the
 inversion radius; the shape is a family, not one canonical object. Document
 the chosen convention.
+
+**Landed (2026-12-05).** Program 11, exactly the loop above. `params3.x` is the
+inversion radius (the DE uses its square), `params3.y` the similarity scale,
+`params3.z` the clamp radius (`min_radius`), and `julia_c.xyz` the offset;
+`meta2` stays reserved. The item defaults are `R = 1`, `S = 2`, offset
+`(0.5, 0.5, 0.5)`, `n = 12`, `min_radius = 0.01`, bounds `[-1.5, 1.5]`. The
+offset differs from the `(1, 0, 0)` above because it fills the default box with
+the symmetric limit-set pattern; `(1, 0, 0)` leaves the limit set as a thin
+axis set near the origin, and a 0.9 step skips it. The 144-byte `OslSdf` bump
+was taken here.
 
 ### 2.2 Apollonian gasket
 
@@ -591,9 +607,11 @@ int4   meta;          // x iterations, y max_steps, z material, w program
 
 Options, in order of preference:
 
-1. **Use the free slots first.** `params2.w` is reserved and no program uses
-   it: use it for a global `step_scale` (default 0.9, range 0.1–1.0). This is a
-   safety feature for every estimated DE and needs no layout bump.
+1. **Use the free slots first.** `params2.w` is now the per-item `step_scale`
+   (default 0.9, range 0.1–1.0; landed 2026-12-05). It is a safety feature for
+   every estimated DE and needed no layout bump: the CPU and Metal marches
+   clamp it, the plan reads `stepScale`, and Operandi exposes it as a row and
+   channel.
    `julia_c` is unused by the Mandelbulb, Menger and Mandelbox programs; it can
    carry a 4-vector offset or rotation for a first new family.
 2. **One deliberate bump for the next families.** Add `float4 params3` and
@@ -647,21 +665,29 @@ bump unless the field semantics make the old value wrong.
 
 **Wave 1 — no new family**
 
-1. `step_scale` in `params2.w`, clamped and mirrored in Metal. This makes every
-   estimated DE safer before new families arrive.
+1. `step_scale` in `params2.w`, clamped and mirrored in Metal. **Done
+   2026-12-05:** tetopath `PlanSdf.step_scale`, the CPU/Metal marches, plan
+   validation, the Operandi row/channel/`RenderSdf`/packet and tests. This
+   makes every estimated DE safer before new families arrive.
 2. The 144-byte `OslSdf` bump (`params3`, `meta2`), so a program can carry a
    variant/kind and a few extra numbers without overloading `params2.w`.
+   **Done 2026-12-05**, when Kleinian took `params3.x/.y` and `meta2`.
 3. Quaternion `variant` row (Standard, Conjugate, Burning Ship, Celtic) on
-   programs 2 and 4. *Partly met differently (2026-12-04): the triplex
-   variants are programs 6–9 with their own DEs, and the bicomplex square is
-   program 10; the quaternion variant row is still open.*
+   programs 2 and 4. **Done 2026-12-06:** `meta2.x` carries Standard,
+   Conjugate, Abs and Celtic; the non-standard steps cap the march at 0.75.
+   The triplex variants stay their own programs 6–9 and the bicomplex square
+   stays program 10.
 4. Mandelbox `box_limit` and an optional per-iteration rotation (using
-   `julia_c`), if the visual range is worth two rows.
+   `julia_c`). **Done 2026-12-06:** `params3.w` is the box limit and
+   `julia_c.xyz`/`.w` the rotation axis/angle, with `meta2.y` as the explicit
+   on switch so an unset axis stays inert.
 
 **Wave 2 — the first new families**
 
 4. Kleinian (next free program number, 11). Conformal, one inversion, high
-   visual payoff.
+   visual payoff. **Done 2026-12-05:** program 11 with the 144-byte
+   `OslSdf` (`params3`/`meta2`), CPU and Metal DEs, the Operandi
+   item/rows/channels/`RenderSdf`/packet and tests.
 5. Apollonian (12), reusing the Kleinian loop with the tetrahedral fold and a
    different offset.
 6. Sierpinski tetrahedron — **done** as program 5 (2026-12-03): the
@@ -714,7 +740,9 @@ Copy this for each program and fill the blanks:
 
 - **Step factor.** Should `step_scale` be a per-item row or a global render
   setting? Per-item is safer for mixed scenes; global is simpler. The
-  catalogue recommends per-item with a default of 0.9.
+  catalogue recommends per-item with a default of 0.9. **Decided per-item
+  (2026-12-05):** a Step Scale row and the `stepScale` channel on every SDF
+  item, carried in `params2.w`.
 - **Program vs variant.** Do users want “Tricorn” as an Add Item entry, or is
   a Variant row on Julia/Quaternion enough? The variant is cheaper; entries
   are more discoverable. Start with variants.

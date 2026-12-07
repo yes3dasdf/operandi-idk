@@ -10,6 +10,20 @@ use eframe::egui::*;
 pub const SHOW_AFFILIATION_NOTE: bool = true;
 pub const AFFILIATION_NOTE: &str = "Not affiliated with or endorsed by Foundry.";
 pub const LICENCE_NOTE: &str = "Free software under the GNU GPL v3 or later.";
+/// A build that links tetopath is a combined GPL-3.0-only distribution: the
+/// GPL-3.0-only renderer cannot grant "or later" for the whole binary
+/// (docs/DEPENDENCIES.md, tetopath entry; maintainer's decision 2026-12-02).
+pub const LICENCE_NOTE_TETOPATH: &str =
+    "Free software under the GNU GPL v3 (this build includes the GPL-3.0-only tetopath renderer).";
+
+/// The fine-print licence line for this build.
+pub fn licence_note() -> &'static str {
+    if cfg!(feature = "tetopath") {
+        LICENCE_NOTE_TETOPATH
+    } else {
+        LICENCE_NOTE
+    }
+}
 /// Credits for ideas other people's tools gave us, one line each (Twist
 /// Bevel spec section 10; names and links wait on TB-Q10).
 pub const IDEA_CREDITS: &[&str] = &[
@@ -62,7 +76,7 @@ impl Operandi {
                     // Fine print: small and muted, not a headline.
                     let fine =
                         |text: &str| RichText::new(text).small().color(crate::theme::weak_text());
-                    ui.label(fine(LICENCE_NOTE));
+                    ui.label(fine(licence_note()));
                     if SHOW_AFFILIATION_NOTE {
                         ui.label(fine(AFFILIATION_NOTE));
                     }
@@ -99,6 +113,20 @@ mod tests {
         let line = version_line();
         assert!(line.contains(env!("CARGO_PKG_VERSION")));
         assert!(line.contains(crate::bug_report::COMMIT));
+    }
+
+    /// P3 packaging: a build that links tetopath is a combined GPL-3.0-only
+    /// distribution, so it must not offer "or later" (docs/DEPENDENCIES.md).
+    #[test]
+    fn the_licence_line_matches_whether_tetopath_is_in_the_build() {
+        if cfg!(feature = "tetopath") {
+            assert_eq!(licence_note(), LICENCE_NOTE_TETOPATH);
+            assert!(licence_note().contains("GPL-3.0-only"));
+            assert!(!licence_note().contains("or later"));
+        } else {
+            assert_eq!(licence_note(), LICENCE_NOTE);
+            assert!(licence_note().contains("or later"));
+        }
     }
 
     #[test]

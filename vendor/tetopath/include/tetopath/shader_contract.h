@@ -68,7 +68,7 @@ namespace tetopath::shader {
 // `display_film` entry (film + exposure/display/dither -> packed RGB8);
 // version 4 added the function-constant table and hardware-texture argument
 // buffer, with the film frame struct renamed `FilmFrame`.
-inline constexpr uint32_t kContractVersion = 20;
+inline constexpr uint32_t kContractVersion = 21;
 inline constexpr uint32_t kContractSchema = 2;
 
 inline constexpr const char* kTransportEntry = "render_sample";
@@ -325,7 +325,7 @@ inline constexpr uint32_t kTextureBytes = 160;
 // OV3 light record (CDF upper bound, area, triangle id, kind).
 inline constexpr uint32_t kLightBytes = 144;
 // M0 procedural SDF record (mirrors tetopath::PlanSdf / kernels.metal OslSdf).
-inline constexpr uint32_t kSdfBytes = 112;
+inline constexpr uint32_t kSdfBytes = 144;
 
 struct BindingSpec {
   uint32_t set;

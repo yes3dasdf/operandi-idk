@@ -38,6 +38,13 @@ row_applies!(has_slice_w, SliceW);
 row_applies!(has_fold_scale, FoldScale);
 row_applies!(has_min_radius, MinRadius);
 row_applies!(has_fixed_radius, FixedRadius);
+row_applies!(has_box_limit, BoxLimit);
+row_applies!(has_rotation_axis, RotationAxis);
+row_applies!(has_rotation_angle, RotationAngle);
+row_applies!(has_inversion_radius, InversionRadius);
+row_applies!(has_similarity_scale, SimilarityScale);
+row_applies!(has_offset, Offset);
+row_applies!(has_step_scale, StepScale);
 
 fn edit(target: Target, edit: SdfEdit) -> Result<Command> {
     match target {
@@ -120,6 +127,46 @@ macro_rules! julia_c_channel {
     };
 }
 
+macro_rules! offset_channel {
+    ($name:literal, $index:expr) => {
+        Channel {
+            name: $name,
+            ty: ChannelType::Float,
+            applies: has_offset,
+            get: |s, t| sdf(s, t).map(|s| ChannelValue::Float(s.julia_c[$index])),
+            set: |scene, t, v| {
+                let value = float(v)?;
+                let Some(current) = sdf(scene, t) else {
+                    return Err("Not an SDF item".into());
+                };
+                let mut offset = [current.julia_c[0], current.julia_c[1], current.julia_c[2]];
+                offset[$index] = value;
+                edit(t, SdfEdit::Offset(offset))
+            },
+        }
+    };
+}
+
+macro_rules! rotation_axis_channel {
+    ($name:literal, $index:expr) => {
+        Channel {
+            name: $name,
+            ty: ChannelType::Float,
+            applies: has_rotation_axis,
+            get: |s, t| sdf(s, t).map(|s| ChannelValue::Float(s.rotation_axis[$index])),
+            set: |scene, t, v| {
+                let value = float(v)?;
+                let Some(current) = sdf(scene, t) else {
+                    return Err("Not an SDF item".into());
+                };
+                let mut axis = current.rotation_axis;
+                axis[$index] = value;
+                edit(t, SdfEdit::RotationAxis(axis))
+            },
+        }
+    };
+}
+
 /// SDF item channels.
 pub static SDF: &[Channel] = &[
     sdf_channel!("power", Float, has_power, |s| s.power, |v| {
@@ -156,12 +203,45 @@ pub static SDF: &[Channel] = &[
         |s| s.fixed_radius,
         |v| SdfEdit::FixedRadius(v)
     ),
+    sdf_channel!("boxLimit", Float, has_box_limit, |s| s.box_limit, |v| {
+        SdfEdit::BoxLimit(v)
+    }),
+    rotation_axis_channel!("rotationX", 0),
+    rotation_axis_channel!("rotationY", 1),
+    rotation_axis_channel!("rotationZ", 2),
+    sdf_channel!(
+        "rotationAngle",
+        Float,
+        has_rotation_angle,
+        |s| s.rotation_angle,
+        |v| SdfEdit::RotationAngle(v)
+    ),
+    sdf_channel!(
+        "inversionRadius",
+        Float,
+        has_inversion_radius,
+        |s| s.inversion_radius,
+        |v| SdfEdit::InversionRadius(v)
+    ),
+    sdf_channel!(
+        "similarityScale",
+        Float,
+        has_similarity_scale,
+        |s| s.similarity_scale,
+        |v| SdfEdit::SimilarityScale(v)
+    ),
+    offset_channel!("offsetX", 0),
+    offset_channel!("offsetY", 1),
+    offset_channel!("offsetZ", 2),
     sdf_channel!("epsilon", Distance, is_sdf, |s| s.epsilon, |v| {
         SdfEdit::Epsilon(v)
     }),
     sdf_count_channel!("maxSteps", |s| s.max_steps, |v| SdfEdit::MaxSteps(v)),
     sdf_channel!("maxDistance", Distance, is_sdf, |s| s.max_distance, |v| {
         SdfEdit::MaxDistance(v)
+    }),
+    sdf_channel!("stepScale", Float, has_step_scale, |s| s.step_scale, |v| {
+        SdfEdit::StepScale(v)
     }),
     sdf_channel!("scale", Distance, is_sdf, |s| s.scale, |v| {
         SdfEdit::Scale(v)
@@ -189,6 +269,7 @@ mod tests {
         let target = Target::Item(bulb);
         assert_eq!(channels::get(&scene, target, "power").unwrap(), "8");
         assert_eq!(channels::get(&scene, target, "iterations").unwrap(), "10");
+        assert_eq!(channels::get(&scene, target, "stepScale").unwrap(), "0.9");
         assert_eq!(channels::get(&scene, target, "scale").unwrap(), "1");
         assert!(!is_sdf(&scene, Target::Item(mesh)));
         assert!(channels::get(&scene, Target::Item(mesh), "power").is_err());
@@ -267,7 +348,23 @@ mod tests {
         assert_eq!(channels::get(&scene, target, "foldScale").unwrap(), "-1.5");
         assert_eq!(channels::get(&scene, target, "minRadius").unwrap(), "0.5");
         assert_eq!(channels::get(&scene, target, "fixedRadius").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "boxLimit").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "rotationX").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "rotationY").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "rotationZ").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "rotationAngle").unwrap(), "0");
+        assert!(channels::command_for(&scene, target, "boxLimit", "0.8").is_ok());
+        assert!(channels::command_for(&scene, target, "rotationX", "1").is_ok());
+        assert!(channels::command_for(&scene, target, "rotationAngle", "45").is_ok());
+        // Variant is a discrete choice row, not a keyable channel.
+        assert!(channels::get(&scene, target, "variant").is_err());
         assert!(channels::get(&scene, target, "juliaCx").is_err());
+
+        let julia = scene.add_julia(None).unwrap();
+        let target = Target::Item(julia);
+        assert!(channels::get(&scene, target, "boxLimit").is_err());
+        assert!(channels::get(&scene, target, "rotationX").is_err());
+        assert!(channels::get(&scene, target, "rotationAngle").is_err());
     }
 
     #[test]
@@ -311,6 +408,58 @@ mod tests {
         scene.new_mesh().unwrap();
         let mesh = scene.items.last().unwrap().id;
         assert!(channels::get(&scene, Target::Item(mesh), "material").is_err());
+    }
+
+    #[test]
+    fn a_kleinian_exposes_its_inversion_similarity_and_offset() {
+        let mut scene = Scene::default();
+        let kleinian = scene.add_kleinian(None).unwrap();
+        let target = Target::Item(kleinian);
+        assert_eq!(
+            channels::get(&scene, target, "inversionRadius").unwrap(),
+            "1"
+        );
+        assert_eq!(
+            channels::get(&scene, target, "similarityScale").unwrap(),
+            "2"
+        );
+        assert_eq!(channels::get(&scene, target, "offsetX").unwrap(), "0.5");
+        assert_eq!(channels::get(&scene, target, "offsetY").unwrap(), "0.5");
+        assert_eq!(channels::get(&scene, target, "offsetZ").unwrap(), "0.5");
+        assert_eq!(channels::get(&scene, target, "minRadius").unwrap(), "0.01");
+        assert!(channels::command_for(&scene, target, "inversionRadius", "1.2").is_ok());
+        assert!(channels::command_for(&scene, target, "similarityScale", "2.5").is_ok());
+        assert!(channels::command_for(&scene, target, "offsetX", "0.2").is_ok());
+        // Rows the program does not use stay refused.
+        assert!(channels::get(&scene, target, "power").is_err());
+        assert!(channels::get(&scene, target, "bailout").is_err());
+        assert!(channels::get(&scene, target, "foldScale").is_err());
+        assert!(channels::get(&scene, target, "fixedRadius").is_err());
+        assert!(channels::get(&scene, target, "juliaCx").is_err());
+    }
+
+    #[test]
+    fn step_scale_is_a_channel_on_every_program() {
+        let mut scene = Scene::default();
+        for add in [
+            Scene::add_mandelbulb,
+            Scene::add_menger_sponge,
+            Scene::add_julia,
+            Scene::add_mandelbox,
+            Scene::add_quaternion,
+            Scene::add_sierpinski,
+            Scene::add_bulb_julia,
+            Scene::add_burning_ship,
+            Scene::add_mandelbar,
+            Scene::add_celtic,
+            Scene::add_bicomplex,
+            Scene::add_kleinian,
+        ] {
+            let id = add(&mut scene, None).unwrap();
+            let target = Target::Item(id);
+            assert_eq!(channels::get(&scene, target, "stepScale").unwrap(), "0.9");
+            assert!(channels::command_for(&scene, target, "stepScale", "0.5").is_ok());
+        }
     }
 
     #[test]

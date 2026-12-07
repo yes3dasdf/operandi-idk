@@ -117,9 +117,12 @@ sends them, the Preview's Noise Threshold becomes `adaptiveStrength` 1:1
 - **Display / view transform** — done: LUT popup gains **ACES**
   (Narkowicz's fit, the same curve as tetopath's `aces_tonemap`), beside sRGB
   and Linear. All three apply to Cycles and tetopath frames.
-- **Dither** — next: an app-side ordered dither at 8-bit quantization, with a
-  strength row. tetopath's channel can carry it later if we move display into
-  the renderer.
+- **Dither** — done 2026-12-05 (W7): an ordered 8×8 Bayer offset applied
+  just before the 8-bit quantize in `display_pixels`, so it covers the screen
+  texture and **Options > Save Image** in one place. `Saved.dither` (off) and
+  `Saved.dither_strength` (0 = none, 1 = one 8-bit step; default 1) back the
+  **Dither** and **Dither Strength** rows in Preview Settings. Still not sent
+  to an engine: both return linear film, and the app owns display.
 - **Denoise** — both arms land in the picture (2026-12-05). The Preview's
   Denoise checkbox emits one tetopath `Denoise` post layer: the engine's own
   filter (`auto`, OIDN when the build has it, the bilateral floor otherwise)

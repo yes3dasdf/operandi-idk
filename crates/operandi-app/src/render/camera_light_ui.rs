@@ -19,8 +19,8 @@ use crate::camera::View;
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::camera_light::{
-    AreaShape, Frame, LightEdit, LightFalloff, LightKind, LightRender, LightSettings, Projection,
-    ShadowType, item_frame, local_transform_for,
+    AreaShape, Frame, LightEdit, LightFalloff, LightKind, LightRender, LightRole, LightSettings,
+    Projection, ShadowType, item_frame, local_transform_for,
 };
 use operandi_core::camera_light_defaults as defaults;
 
@@ -2119,8 +2119,6 @@ impl Operandi {
     }
 
     fn light_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
-        let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
-        let deg = 180. / std::f64::consts::PI;
         // Switches the light's type, keeping what still applies (MCP-Q02).
         let kinds = LightKind::ALL.map(|k| (k, k.label()));
         self.light_choice(ui, id, "Type", l.kind, &kinds, LightEdit::Kind)
@@ -2131,45 +2129,123 @@ impl Operandi {
                 "Default: renders while the Items-list eye is on; Yes: always; No: never",
             );
         if l.kind.emits() {
-            self.locator_number(
-                ui,
-                id,
-                "dissolve",
-                "Dissolve",
-                l.dissolve,
-                0.0..=100.0,
-                " %",
-                100.,
-                |v| edit(LightEdit::Dissolve(v)),
-            );
-            self.locator_number(
-                ui,
-                id,
-                "intensity",
-                l.kind.intensity_label(),
-                l.intensity,
-                0.0..=1e8,
-                l.kind.intensity_unit(),
-                1.,
-                |v| edit(LightEdit::Intensity(v)),
-            );
-            self.light_color_row(ui, id, l, "Light Color");
-            if !matches!(l.kind, LightKind::Directional | LightKind::Dome) {
-                let falloff = LightFalloff::ALL.map(|v| (v, v.label()));
-                self.light_choice(
-                    ui,
-                    id,
-                    "Falloff Type",
-                    l.falloff,
-                    &falloff,
-                    LightEdit::Falloff,
-                )
-                .on_hover_text("Cycles renders every falloff as inverse square (provisional)");
-            }
-            let shadow = ShadowType::ALL.map(|v| (v, v.label()));
-            self.light_choice(ui, id, "Shadow Type", l.shadow, &shadow, LightEdit::Shadow);
+            self.light_emission_rows(ui, id, l);
         }
         ui.separator();
+        if !self.light_shape_rows(ui, id, l) {
+            return;
+        }
+        self.light_visibility_rows(ui, id, l);
+    }
+
+    /// Emission rows: Dissolve, Intensity, Exposure, colour, Falloff, the
+    /// shadow type and the tetopath-only shadow and role rows.
+    fn light_emission_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
+        let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
+        self.locator_number(
+            ui,
+            id,
+            "dissolve",
+            "Dissolve",
+            l.dissolve,
+            0.0..=100.0,
+            " %",
+            100.,
+            |v| edit(LightEdit::Dissolve(v)),
+        );
+        self.locator_number(
+            ui,
+            id,
+            "intensity",
+            l.kind.intensity_label(),
+            l.intensity,
+            0.0..=1e8,
+            l.kind.intensity_unit(),
+            1.,
+            |v| edit(LightEdit::Intensity(v)),
+        );
+        // Emission exposure (EV), the same 2^EV scale both engines apply.
+        self.locator_number(
+            ui,
+            id,
+            "exposure",
+            "Exposure",
+            l.exposure,
+            -20.0..=20.0,
+            " EV",
+            1.,
+            |v| edit(LightEdit::Exposure(v)),
+        );
+        self.light_color_row(ui, id, l, "Light Color");
+        if !matches!(l.kind, LightKind::Directional | LightKind::Dome) {
+            let falloff = LightFalloff::ALL.map(|v| (v, v.label()));
+            self.light_choice(
+                ui,
+                id,
+                "Falloff Type",
+                l.falloff,
+                &falloff,
+                LightEdit::Falloff,
+            )
+            .on_hover_text("Cycles renders every falloff as inverse square (provisional)");
+        }
+        let shadow = ShadowType::ALL.map(|v| (v, v.label()));
+        self.light_choice(ui, id, "Shadow Type", l.shadow, &shadow, LightEdit::Shadow);
+        if l.shadow == ShadowType::RayTraced {
+            self.light_shadow_rows(ui, id, l);
+        }
+        let roles = LightRole::ALL.map(|r| (r, r.label()));
+        self.light_choice(ui, id, "Role", l.role, &roles, LightEdit::Role)
+            .on_hover_text(
+                "Names this light's part in the rig (presets balance Key, Fill and Rim); \
+                 rendering does not depend on it",
+            );
+    }
+
+    /// tetopath's soft-shadow quality rows. Cycles derives soft shadows from
+    /// the light's size and has no bias or sample count.
+    fn light_shadow_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
+        let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
+        self.locator_number(
+            ui,
+            id,
+            "shadowSamples",
+            "Shadow Samples",
+            f64::from(l.shadow_samples),
+            1.0..=16.0,
+            "",
+            1.,
+            |v| edit(LightEdit::ShadowSamples(v.round().clamp(1.0, 16.0) as u32)),
+        );
+        self.locator_number(
+            ui,
+            id,
+            "shadowSoftness",
+            "Shadow Softness",
+            l.shadow_softness,
+            0.0..=1.0,
+            " %",
+            100.,
+            |v| edit(LightEdit::ShadowSoftness(v)),
+        );
+        self.locator_number(
+            ui,
+            id,
+            "shadowBias",
+            "Shadow Bias",
+            l.shadow_bias,
+            0.0..=1.0,
+            " m",
+            1.,
+            |v| edit(LightEdit::ShadowBias(v)),
+        );
+    }
+
+    /// The kind's own shape rows. False for a Portal, which has no rows
+    /// below Environment Only.
+    fn light_shape_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) -> bool {
+        let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
+        let deg = 180. / std::f64::consts::PI;
         match l.kind {
             LightKind::Directional => self.locator_number(
                 ui,
@@ -2269,6 +2345,19 @@ impl Operandi {
                     1.,
                     |v| edit(LightEdit::Height(v)),
                 );
+                if l.kind == LightKind::Area {
+                    let mut on = l.two_sided;
+                    self.probe_light_row(&edit(LightEdit::TwoSided(on)));
+                    if crate::option_row::check(ui, "Two-Sided", &mut on)
+                        .on_hover_text(
+                            "Emit from both faces of the area light (tetopath; Cycles \
+                             area lights are one-sided)",
+                        )
+                        .changed()
+                    {
+                        self.run_light(edit(LightEdit::TwoSided(on)));
+                    }
+                }
             }
         }
         if l.kind == LightKind::Portal {
@@ -2283,11 +2372,18 @@ impl Operandi {
             {
                 self.run_light(edit(LightEdit::EnvironmentOnly(on)));
             }
-            return;
+            return false;
         }
+        true
+    }
+
+    /// Importance, the Visible rows, the cone and the photometry file.
+    fn light_visibility_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
         if !l.kind.has_visible_rows() {
             return;
         }
+        let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
+        let deg = 180. / std::f64::consts::PI;
         // LP-23: Importance before the Visible rows.
         self.importance_and_lpe_rows(ui, id, l);
         for (label, value, make) in [

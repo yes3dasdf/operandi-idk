@@ -6,10 +6,15 @@ use operandi_layout::Pane;
 const SIZE: Vec2 = vec2(1440., 900.);
 
 fn click(a: &mut Operandi, ctx: &Context, at: Pos2) {
-    draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
-    draw(a, ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
-    draw(a, ctx, SIZE, vec![pointer(at, false, Modifiers::NONE)]);
-    draw(a, ctx, SIZE, vec![]);
+    click_in(a, ctx, SIZE, at);
+}
+
+/// `click` in a window of a given size.
+fn click_in(a: &mut Operandi, ctx: &Context, size: Vec2, at: Pos2) {
+    draw(a, ctx, size, vec![Event::PointerMoved(at)]);
+    draw(a, ctx, size, vec![pointer(at, true, Modifiers::NONE)]);
+    draw(a, ctx, size, vec![pointer(at, false, Modifiers::NONE)]);
+    draw(a, ctx, size, vec![]);
 }
 
 fn click_held(a: &mut Operandi, ctx: &Context, at: Pos2, held: Modifiers) {
@@ -384,15 +389,17 @@ fn ht18_weightmaps_and_distortion_grey_out_in_wireframe() {
 #[test]
 fn each_view_keeps_its_own_transparency_and_toggles() {
     // XR-3 / HT-10: per view, like the other viewport properties. Two
-    // views side by side: each is wide enough for the button (four in a
-    // row leave only the first near that width, and views that hold
-    // their minimum width, #445, take it under).
+    // views side by side in a window wide enough for the header's corner
+    // buttons and left menus: at the usual 1440 the branch's Render button
+    // leaves the group a few pixels short, so it drops out by design
+    // (N17: the group goes before the menus).
+    const WIDE: Vec2 = vec2(1520., 900.);
     let mut a = box_app();
     a.camera.view = View::Perspective;
     let ctx = Context::default();
     a.split_view();
     for _ in 0..3 {
-        draw(&mut a, &ctx, SIZE, vec![]);
+        draw(&mut a, &ctx, WIDE, vec![]);
     }
     let other = *a
         .corner
@@ -401,7 +408,7 @@ fn each_view_keeps_its_own_transparency_and_toggles() {
         .find(|v| **v != a.active_view && a.corner.rects.contains_key(&(**v, Corner::Transparency)))
         .expect("a second view with the button");
     let at = transparency_rect(&a, other).center();
-    click(&mut a, &ctx, at);
+    click_in(&mut a, &ctx, WIDE, at);
     let mode = |a: &Operandi, v: u32| {
         if v == a.active_view {
             a.display.settings.active.transparency.mode

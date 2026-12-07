@@ -1,6 +1,7 @@
 # tetopath procedural scenes: the mandelbulb SDF, and what Operandi represents
 
-**Status:** Exploring, 2026-12-02.
+**Status:** Exploring, 2026-12-02; partly superseded 2026-12-05 (Route A
+is built; see the notes below).
 **Related:** [tetopath-live-renderer.md](tetopath-live-renderer.md),
 [tetopath-mcp-plugin-dev.md](tetopath-mcp-plugin-dev.md).
 
@@ -10,18 +11,24 @@ program (`program: 0`, `kSdfMandelbulbProgram` in
 [osl_sdf.h](../../development/tetopath/src/include/tetopath/osl_sdf.h)),
 bounded, centred, scaled, with its own `Material`. The CPU reference and
 the Metal kernel mirror the same formula, and tetopath gates both with
-`tests/mandelbulb_smoke.cpp`. There is no Julia program today — the
-Mandelbulb is the only built-in; a Julia variant would be a tetopath-side
-addition first.
+`tests/mandelbulb_smoke.cpp`. Since then tetopath has grown programs 1–10
+(Menger sponge, quaternion Julia and Mandelbrot, Mandelbox, Sierpinski
+tetrahedron, Mandelbulb Julia, Burning Ship, Mandelbar, Celtic and
+bicomplex), all through the same CPU and Metal entry point.
 
 ## What this scene can and cannot be in the port
 
-**It cannot come from Operandi.** The live-renderer plan feeds tetopath
-`RenderMesh` + `Settings` (§4 of the live-renderer note). An SDF surface is
-not a mesh; `RenderMesh` has no way to carry it, and Operandi has no SDF or
-volume scene item. Its only volumetric feature today is a light's visible
-beam (`VolumeBeam`, LP-40), which is a Cycles volume scatter on a light, not
-a scene item.
+**It could not come from Operandi before 2026-12-03.** The live-renderer
+plan fed tetopath `RenderMesh` + `Settings` (§4 of the live-renderer note).
+An SDF surface is not a mesh; `RenderMesh` had no way to carry it, and
+Operandi had no SDF or volume scene item. Its only volumetric feature then
+was a light's visible beam (`VolumeBeam`, LP-40), which is a Cycles volume
+scatter on a light, not a scene item.
+
+**It can now.** Route A (maintainer decision 2026-12-03) added a
+first-class `SdfItem` in core and a `RenderSdf` list on `Settings`; the
+packet emits one `OslSdf` per item, with a per-tag `Material` since Phase F.
+See [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md).
 
 **It can still be a port test without Operandi representation.** The
 adapter passes scenes to tetopath as `.mrx` JSON, so an `OslSdf` item rides
@@ -31,7 +38,10 @@ along unchanged. That makes the fixture useful at three levels:
    library (CPU backend, fixed spp) and compare with the same scene through
    tetopath's CLI — the live-renderer note's "same `.mrx` through the
    library and the CLI" test. This proves the FFI boundary does not perturb
-   the renderer.
+   the renderer. Built 2026-12-06 as
+   `tetopath_cli_and_library_render_the_same_film` (opt-in; needs
+   `TETOPATH_CLI=1 scripts/build-tetopath.sh`): the two FNV-1a film hashes
+   match.
 2. **Camera framing:** the fixture's camera (position, target, up, fov,
    fStop 0) is a second cycle-through target for the §5.2 mapping test,
    alongside the cube.
@@ -45,6 +55,10 @@ along unchanged. That makes the fixture useful at three levels:
 Mandelbulb SDF item carried in the neutral packet) in
 [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md). The options
 below are kept for the record; the third one is the route now being built.
+
+**Built 2026-12-05:** Phases A–C of that note have landed (item, packet,
+per-tag materials, breathing Preview), and S4 presentation has box picking
+with the icon still a placeholder. The paragraphs below are history.
 
 If the maintainer later wants fractal/SDF content as editable Operandi
 scene content, the candidates are, in order of cost:

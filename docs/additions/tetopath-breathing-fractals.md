@@ -9,8 +9,12 @@ programs 6–10 (Mandelbulb Julia, Burning Ship, Mandelbar, Celtic, Bicomplex);
 the tetopath smoke test covers 0–10. Phase F (SDF materials and tetopath
 shaders, Section 5) is landed. Phase G still plans the warp stack and the
 remaining public families (Kleinian, Apollonian, Section 5); none of those is
-implemented. The icon, box picking, Phase C (breathing in the Preview) and the
-GUI check remain. Nothing is claimed as working that is still unchecked below.
+implemented. The rendered icon and box picking are in place, and the SDF
+presentation check (item 18 of
+[TETOPATH_PREVIEW_GUI_QA.md](../TETOPATH_PREVIEW_GUI_QA.md)) is recorded
+there; the icon still needs the maintainer's visual approval. Phase C
+(breathing in the Preview, including its create/key/play/scrub checklist)
+remains. Nothing is claimed as working that is still unchecked below.
 
 **Related:** [tetopath-procedural-scenes.md](tetopath-procedural-scenes.md),
 [tetopath-live-renderer.md](tetopath-live-renderer.md),
@@ -48,6 +52,7 @@ the Metal mirror in `gpu/kernels.metal`. The plan record is `PlanSdf`
 | `epsilon` | float | 0.001 | > 0 |
 | `maxSteps` | int | 128 | 1..4096 |
 | `maxDistance` | float | 100 | > 0 |
+| `stepScale` | float | 0.9 | 0.1..1 (fraction of the distance estimate) |
 | `power` | float | 8 | > 0; Mandelbulb only |
 | `iterations` | int | 10 | 1..64; 5 for a Menger sponge in Operandi |
 | `center` | colour (vec3) | 0,0,0 | scene-space centre |
@@ -297,6 +302,7 @@ read in the highlights; the plane is optional grounding.
         "epsilon": {"type": "float", "v": 0.001},
         "maxSteps": {"type": "int", "v": 256},
         "maxDistance": {"type": "float", "v": 20.0},
+        "stepScale": {"type": "float", "v": 0.9},
         "power": {"type": "float", "v": 8.0},
         "iterations": {"type": "int", "v": 10},
         "center": {"type": "color", "v": [0.0, 0.0, 0.0]},
@@ -445,22 +451,27 @@ was written before these answers.
       an optional field on `Item`, serde-defaulted and skipped when absent;
       bump the native scene version. (No material tag yet; the packet uses the
       scene's clay Material.)
-- [ ] Item kind and icon: a new `Icon` variant from the icon studio
-      (rendered, contact-sheet review); no SVG. (The Items list uses a
-      provisional existing icon.)
+- [x] Item kind and icon: a new `Icon` variant from the icon studio
+      (rendered, contact-sheet review); no SVG. `Icon::TreeSdf` (slug
+      `tree-sdf`) is rendered from
+      `tools/icon-studio/icons/tree-sdf.opscene` and used by the Items list
+      and the Add Item catalog. *Done 2026-12-05; the artwork waits for the
+      maintainer's visual approval.*
 - [x] Commands: create/delete/set program parameters, undoable (`AddItem`
       `Mandelbulb` and `Command::EditSdf` in `editor.rs`, one registry line
       each); `operandi.sdf.*` names stay provisional.
 - [x] Channel table `sdf_channels.rs` for `power`, `iterations`, `bailout`,
-      `epsilon`, `maxSteps`, `maxDistance` and `scale`; registered in
+      `epsilon`, `maxSteps`, `maxDistance`, `stepScale` and `scale`; registered in
       `channels.rs::TABLES` and keyed through the animation system.
 - [x] Save/reopen and undo/redo coverage (`sdf_items.rs`). `EditSdf` is a
       UI-only command like `EditCamera`, so the registry contract test does
       not enumerate it; `AddItem` `Mandelbulb` is the registry path.
-- [ ] Viewport: draw the bound box and the item name; no raymarched preview
+- [x] Viewport: draw the bound box and the item name; no raymarched preview
       in the viewport (cost); picking uses the box. (The solid march box
       draws, and the generic item label covers the name when Show Label is
-      on; picking the box is not wired yet.)
+      on. In Item mode a click inside the box selects the item; a mesh in
+      front still wins, and hidden or Select No boxes are passed over. See
+      `viewport/pick_sdf.rs` and `pick_sdf_tests.rs`.)
 - [x] Properties rows with the same ranges and defaults as `PlanSdf`.
 - [x] Transform semantics: move/scale the item (uniform) and report a
       rotated or non-uniformly scaled SDF item; do not silently drop it.
@@ -522,8 +533,10 @@ escape radius. Add, undo/redo and save/reopen are covered in `sdf_items.rs`.
 
 ### Phase C — breathing in the Preview
 
-- [ ] `preview_ui` restarts on the posed SDF value (already true if
-      `renders_differently` is extended); verify playback advances it.
+- [x] `preview_ui` restarts on the posed SDF value: `set_current_time`
+      poses the document, `renders_differently` compares the SDF, and
+      `a_keyed_sdf_value_restarts_the_preview` locks it. Playback is the
+      same path, one posed frame at a time.
 - [ ] Optional C2: live preview follows the playhead (Section 4.5), with a
       playback sample cap and one in-flight generation.
 - [x] A focused test: a keyed `power` curve at frames 0/24/48 gives three
@@ -542,13 +555,16 @@ escape radius. Add, undo/redo and save/reopen are covered in `sdf_items.rs`.
 
 ### Phase D — Cycles honesty and docs
 
-- [ ] With Cycles as the engine, the capability panel says the SDF item is
+- [x] With Cycles as the engine, the capability panel says the SDF item is
       not rendered (and why); the picture is not silently missing it.
+      `cycles_capabilities_name_the_sdf_item_it_cannot_draw`.
 - [ ] If the maintainer chooses conversion: a `Create Fractal Mesh` command
       (Route B) with a resolution control, progress, undo, and a note that it
       is a tessellation, not SDF support.
-- [ ] Update `tetopath-procedural-scenes.md` (the "deferred" section), the
-      live-renderer status and `TRACKER.md`.
+- [x] Update `tetopath-procedural-scenes.md` (the "deferred" section), the
+      live-renderer status and `TRACKER.md`. (2026-12-05: Route A marked
+      built, the SDF slice's clay-only limits superseded by Phase F, the
+      tracker's pending list corrected.)
 
 ### Phase E — optional Route B (polygonise)
 

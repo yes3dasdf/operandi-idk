@@ -94,8 +94,19 @@ impl Operandi {
         {
             return Some((id, Component::Item));
         }
+        let sdf = (mode == Mode::Item)
+            .then(|| self.pick_sdf_box(p, r))
+            .flatten();
         if matches!(mode, Mode::Polygon | Mode::Item) {
             let hit = surface.pick_in(&self.camera, p, r, crate::picking::limit(&self.pick_only()));
+            // TET-SDF: the march box is a volume, so its entry point has to
+            // be nearer than the surface to win; a mesh in front still does.
+            if mode == Mode::Item
+                && let Some((sdf, depth)) = sdf
+                && hit.is_none_or(|(_, _, surface_depth)| depth < surface_depth)
+            {
+                return Some((sdf, Component::Item));
+            }
             // CP-A01: Select No can't be picked as an item in 3D views
             // (still selectable in the Items list).
             if mode == Mode::Item

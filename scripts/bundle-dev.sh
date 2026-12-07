@@ -110,16 +110,7 @@ TETOPATH_INSTALL=""
 [ -n "$TETOPATH_FEATURE" ] && TETOPATH_INSTALL=development/tetopath/install
 USD_INSTALL=""
 [ "${OPERANDI_USD:-0}" = 1 ] && USD_INSTALL=development/usd/install
-PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" HYDRA_KIT="${HYDRA_KIT:-}" PYTHON_INSTALL="$PYTHON_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE" $CYCLES_INSTALL
-if [ -n "$TETOPATH_INSTALL" ]; then
-    # The dylib is code (Frameworks); the kernels and manifest are data and
-    # tetopath finds them at ../Resources relative to the executable.
-    mkdir -p "$STAGED_BUNDLE/Contents/Frameworks" "$STAGED_BUNDLE/Contents/Resources"
-    cp "$TETOPATH_INSTALL"/lib/*.dylib "$STAGED_BUNDLE/Contents/Frameworks/"
-    cp "$TETOPATH_INSTALL"/share/tetopath/tetopath.metallib \
-       "$TETOPATH_INSTALL"/share/tetopath/shader_manifest.json \
-       "$STAGED_BUNDLE/Contents/Resources/"
-fi
+PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" HYDRA_KIT="${HYDRA_KIT:-}" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE" $CYCLES_INSTALL
 PLIST="$STAGED_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSEnvironment dict' "$PLIST"
 # The window title names the build (commit and time) so QA can tell

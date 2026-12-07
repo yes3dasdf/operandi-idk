@@ -67,10 +67,10 @@ else
 fi
 
 # Releases carry Cycles, 3D painting (in the first release, Jason
-# 2026-11-19), USD (macOS only for now) and Python scripting (always on,
-# Jason 2026-11-30), like the dev build `OPERANDI_CYCLES=1
-# scripts/bundle-dev.sh`. Every feature is named, so the default features
-# don't decide.
+# 2026-11-19), the Preview's tetopath engine, USD (macOS only for now) and
+# Python scripting (always on, Jason 2026-11-30), like the dev build
+# `OPERANDI_CYCLES=1 scripts/bundle-dev.sh`. Every feature is named, so the
+# default features don't decide.
 FEATURES=cycles
 set -- --no-default-features
 if [ "${OPERANDI_PAINTING:-1}" = 1 ]; then
@@ -92,6 +92,17 @@ if [ "${OPERANDI_USD:-1}" = 1 ]; then
     USD_INSTALL=development/usd/install
 fi
 
+# The Preview's live engine (docs/additions/tetopath-live-renderer.md §8:
+# codesign and notarise the dylib with the app, keep the rpath relative to
+# the bundle). It is the Preview's only engine, so a release carries it.
+FEATURES="$FEATURES,tetopath"
+# Build it when the dylib or its staged dependency notices are missing, so a
+# release always carries tetopath's licences (the install is otherwise reused).
+[ -f development/tetopath/install/lib/liboperandi_tetopath.dylib ] &&
+[ -d development/tetopath/install/share/tetopath/licenses ] ||
+    scripts/build-tetopath.sh
+TETOPATH_INSTALL=development/tetopath/install
+
 echo "== Operandi $VERSION ($COMMIT), features $FEATURES"
 # OPERANDI_MILESTONE1_PACKAGE=1: settings live in the user's own folders,
 # not in paths from this machine, and the MCP bridge is off by default
@@ -103,7 +114,7 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/dmg/Operandi.app"
 mkdir -p "$STAGE/dmg"
 . scripts/macos-app-bundle.sh
-USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" assemble_app "$APP" Operandi "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$STAGE" "$CYCLES_INSTALL"
+USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$APP" Operandi "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$STAGE" "$CYCLES_INSTALL"
 # Packaged builds title their window from OPERANDI_DEV_TITLE.
 /usr/libexec/PlistBuddy -c 'Add :LSEnvironment dict' "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :LSEnvironment:OPERANDI_DEV_TITLE string Operandi" "$APP/Contents/Info.plist"

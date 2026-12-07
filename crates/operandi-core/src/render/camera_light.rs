@@ -273,6 +273,15 @@ fn default_focus_distance() -> f64 {
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
+fn default_shadow_samples() -> u32 {
+    defaults::LIGHT_SHADOW_SAMPLES
+}
+fn is_default_shadow_samples(v: &u32) -> bool {
+    *v == defaults::LIGHT_SHADOW_SAMPLES
+}
+fn is_other_role(role: &LightRole) -> bool {
+    *role == LightRole::Other
+}
 fn one() -> f64 {
     1.0
 }
@@ -591,6 +600,38 @@ impl ShadowType {
     }
 }
 
+/// The light's part in a rig. tetopath keeps the same vocabulary on its
+/// light `role` channel; the preset tools use it to balance key, fill and
+/// rim lights. Rendering does not depend on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightRole {
+    Key,
+    Fill,
+    Rim,
+    Practical,
+    #[default]
+    Other,
+}
+
+impl LightRole {
+    pub const ALL: [LightRole; 5] = [
+        LightRole::Key,
+        LightRole::Fill,
+        LightRole::Rim,
+        LightRole::Practical,
+        LightRole::Other,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            LightRole::Key => "Key",
+            LightRole::Fill => "Fill",
+            LightRole::Rim => "Rim",
+            LightRole::Practical => "Practical",
+            LightRole::Other => "Other",
+        }
+    }
+}
+
 /// A light's own channels. Percentages are fractions; angles radians.
 /// Colour and Affect Diffuse/Specular belong to the light's material in a
 /// shader tree; until Operandi has one they live here (CL-1).
@@ -608,6 +649,34 @@ pub struct LightSettings {
     pub color: [f64; 3],
     pub affect_diffuse: f64,
     pub affect_specular: f64,
+    /// Emission exposure in stops (EV), applied as 2^EV on top of the
+    /// Intensity. tetopath's light `exposure` channel; both engines apply
+    /// it to the light's strength, so the two render alike.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exposure: f64,
+    /// Soft-shadow rays per hit (1..16). tetopath's `shadowSamples`;
+    /// Cycles ray-traces soft shadows from the light's size instead.
+    #[serde(
+        default = "default_shadow_samples",
+        skip_serializing_if = "is_default_shadow_samples"
+    )]
+    pub shadow_samples: u32,
+    /// Shadow-ray jitter, 0 (hard) .. 1 (fully soft). tetopath's
+    /// `shadowSoftness`; Cycles has no equivalent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shadow_softness: f64,
+    /// Normal offset before the shadow ray, metres. tetopath's
+    /// `shadowBias`; Cycles has no equivalent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shadow_bias: f64,
+    /// Area light: emit from both faces. tetopath's `twoSided`;
+    /// Cycles area lights are one-sided.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub two_sided: bool,
+    /// The light's part in the rig (Key/Fill/Rim/Practical/Other),
+    /// tetopath's `role`. Metadata for rig tools and presets.
+    #[serde(default, skip_serializing_if = "is_other_role")]
+    pub role: LightRole,
     /// Point and Spot: the emitting sphere's radius, metres.
     #[serde(default)]
     pub radius: f64,
@@ -945,6 +1014,12 @@ impl LightSettings {
             color: defaults::LIGHT_COLOR,
             affect_diffuse: defaults::LIGHT_AFFECT_DIFFUSE,
             affect_specular: defaults::LIGHT_AFFECT_SPECULAR,
+            exposure: defaults::LIGHT_EXPOSURE,
+            shadow_samples: defaults::LIGHT_SHADOW_SAMPLES,
+            shadow_softness: defaults::LIGHT_SHADOW_SOFTNESS,
+            shadow_bias: defaults::LIGHT_SHADOW_BIAS,
+            two_sided: false,
+            role: LightRole::Other,
             radius: match kind {
                 LightKind::Cylinder => defaults::CYLINDER_RADIUS,
                 _ => defaults::LIGHT_RADIUS,
@@ -1137,6 +1212,11 @@ impl LightSettings {
                 .all(|c| c.is_finite() && (0.0..1e6).contains(c))
             || !(self.affect_diffuse.is_finite() && (0.0..1e3).contains(&self.affect_diffuse))
             || !(self.affect_specular.is_finite() && (0.0..1e3).contains(&self.affect_specular))
+            // tetopath's light exposure range (EV).
+            || !(self.exposure.is_finite() && (-20.0..=20.0).contains(&self.exposure))
+            || !(1..=16).contains(&self.shadow_samples)
+            || !fraction(self.shadow_softness)
+            || !(self.shadow_bias.is_finite() && (0.0..=1.0).contains(&self.shadow_bias))
             || !(self.radius.is_finite() && (0.0..1e6).contains(&self.radius))
             // Up to 360°: a full cone is like a point light (LP-SP-02).
             || !(self.cone_angle.is_finite()
@@ -1411,6 +1491,16 @@ pub enum LightEdit {
     Render(LightRender),
     Dissolve(f64),
     Intensity(f64),
+    /// Emission exposure in stops (EV).
+    Exposure(f64),
+    /// tetopath's shadow samples / softness / bias.
+    ShadowSamples(u32),
+    ShadowSoftness(f64),
+    ShadowBias(f64),
+    /// Area light: emit from both faces.
+    TwoSided(bool),
+    /// The light's part in the rig.
+    Role(LightRole),
     Shadow(ShadowType),
     VisibleToCamera(bool),
     SpreadAngle(f64),
@@ -1479,6 +1569,12 @@ impl LightEdit {
             LightEdit::Render(_) => "Render",
             LightEdit::Dissolve(_) => "Dissolve",
             LightEdit::Intensity(_) => "Light Intensity",
+            LightEdit::Exposure(_) => "Light Exposure",
+            LightEdit::ShadowSamples(_) => "Shadow Samples",
+            LightEdit::ShadowSoftness(_) => "Shadow Softness",
+            LightEdit::ShadowBias(_) => "Shadow Bias",
+            LightEdit::TwoSided(_) => "Two-Sided",
+            LightEdit::Role(_) => "Light Role",
             LightEdit::Shadow(_) => "Shadow Type",
             LightEdit::VisibleToCamera(_) => "Visible to Camera",
             LightEdit::SpreadAngle(_) => "Spread Angle",
@@ -1678,6 +1774,12 @@ impl LightSettings {
             LightEdit::Render(r) => next.render = r,
             LightEdit::Dissolve(v) => next.dissolve = v,
             LightEdit::Intensity(v) => next.intensity = v,
+            LightEdit::Exposure(v) => next.exposure = v,
+            LightEdit::ShadowSamples(n) => next.shadow_samples = n,
+            LightEdit::ShadowSoftness(v) => next.shadow_softness = v,
+            LightEdit::ShadowBias(v) => next.shadow_bias = v,
+            LightEdit::TwoSided(on) => next.two_sided = on,
+            LightEdit::Role(role) => next.role = role,
             LightEdit::Shadow(s) => next.shadow = s,
             LightEdit::VisibleToCamera(on) => next.visible_to_camera = on,
             LightEdit::SpreadAngle(v) => next.spread_angle = v,

@@ -57,6 +57,7 @@ const ITEM_TYPES: ArgType = ArgType::Choice(&[
     "sdf.burningShip",
     "sdf.celtic",
     "sdf.julia",
+    "sdf.kleinian",
     "sdf.mandelbar",
     "sdf.mandelbox",
     "sdf.mandelbulb",

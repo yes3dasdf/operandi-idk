@@ -337,7 +337,7 @@ pub(crate) fn output_file(
 }
 
 /// 8-bit RGBA: sRGB-encoded, or the linear numbers as they are.
-fn rgba8(rgba: &[f32], srgb: bool) -> Vec<u8> {
+pub(crate) fn rgba8(rgba: &[f32], srgb: bool) -> Vec<u8> {
     if srgb {
         return operandi_cycles::srgb8(rgba);
     }

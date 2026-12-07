@@ -2723,6 +2723,39 @@ Scene make_mandelbulb_scene() {
   return s;
 }
 
+// S3: the Mandelbox's box limit and per-iteration rotation ride `params3.w`
+// and `julia_c`/`meta2`. The GPU DE must match the CPU one for both.
+Scene make_mandelbox_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(3);  // built-in Mandelbox
+  sdf->channel("foldScale") = cflt(-1.5);
+  sdf->channel("minRadius") = cflt(0.5);
+  sdf->channel("fixedRadius") = cflt(1.0);
+  sdf->channel("boxLimit") = cflt(0.8);
+  sdf->channel("boxRotationOn") = cbool(true);
+  sdf->channel("boxRotation") = ccolor({0.0, 0.0, 1.0});
+  sdf->channel("boxRotationAngle") = cflt(25.0);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// S3: the quaternion `variant` selects the base before the power. `meta2.x`
+// carries it; the CPU and GPU estimators must agree. The Mandelbrot form
+// (program 4) is non-empty for every variant, unlike the Julia form.
+Scene make_quaternion_variant_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(4);  // built-in quaternion Mandelbrot
+  sdf->channel("power") = cflt(2.0);
+  sdf->channel("juliaW") = cflt(0.2);
+  sdf->channel("variant") = cint(2);  // component-wise abs
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
 RenderOptions opts_direct(int spp, int w, int h, int mode) {
   RenderOptions o = opts(spp, w, h);
   o.direct_mode = mode;
@@ -3683,6 +3716,9 @@ int main() {
   // which the lit-pixel gate catches; the relaxed image bounds keep this case
   // about the binding/march/normal contract rather than float determinism.
   parity_case("mandelbulb", make_mandelbulb_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("mandelbox-rotated", make_mandelbox_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("quaternion-abs-variant", make_quaternion_variant_scene(), SPP,
+              W, H, 0.05, 0.20);
 
   // TV2 volume transport: CPU oracle vs Metal emission/absorption march.
   volume_parity_case(SPP, W, H);

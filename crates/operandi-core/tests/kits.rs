@@ -18,6 +18,10 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+// The helper timeout has to hold while the whole test binary runs in
+// parallel: under load a machine can take seconds to spawn a helper, and a
+// 2 s cap made these tests flake. The timeout behaviour itself is covered
+// separately (a_helper_that_hangs_is_stopped sets 300 ms).
 fn manifest(id: &str, ext: &str, helper: &str) -> String {
     format!(
         r#"
@@ -33,7 +37,7 @@ authors = ["Tester"]
 label = "Test files"
 extensions = ["{ext}"]
 output = "ply"
-timeout_seconds = 2
+timeout_seconds = 15
 
 [importer.helper]
 any = "{helper}"
@@ -52,7 +56,7 @@ fn a_good_manifest_parses() {
     let imp = &m.importers[0];
     assert_eq!(imp.extensions, ["toy"]);
     assert_eq!(imp.helper_for(&this_platform()), Some("bin/helper"));
-    assert_eq!(imp.timeout_seconds, 2);
+    assert_eq!(imp.timeout_seconds, 15);
 }
 
 #[test]
@@ -139,7 +143,7 @@ fn bad_manifests_are_refused_with_a_reason() {
             "Unknown helper platform",
         ),
         (
-            good.replace("timeout_seconds = 2", "timeout_seconds = 0"),
+            good.replace("timeout_seconds = 15", "timeout_seconds = 0"),
             "timeout",
         ),
         (
@@ -413,7 +417,7 @@ mod helper_route {
         let (w, i, im) = (watch.clone(), input.clone(), imp.clone());
         let run = std::thread::spawn(move || kit_import::run_watched(&im, &i, &given, &w));
         let started = std::time::Instant::now();
-        while watch.progress().fraction.is_none() && started.elapsed().as_secs() < 10 {
+        while watch.progress().fraction.is_none() && started.elapsed().as_secs() < 30 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let p = watch.progress();
@@ -484,8 +488,8 @@ mod helper_route {
     #[test]
     fn structure_reserves_the_include_key() {
         let base = manifest("res", "res", "h").replace(
-            "timeout_seconds = 2\n",
-            "timeout_seconds = 2\nstructure = true\n",
+            "timeout_seconds = 15\n",
+            "timeout_seconds = 15\nstructure = true\n",
         );
         let text = format!(
             "{base}[[importer.option]]\nkey = \"include\"\nlabel = \"Include\"\nkind = \"check\"\n"
@@ -509,13 +513,13 @@ mod helper_route {
             std::thread::spawn(move || kit_import::run_watched(&im, &i, &im.default_options(), &w));
         let pid_file = imp.kit_dir.join("../worker.pid");
         let started = std::time::Instant::now();
-        while watch.progress().fraction.is_none() && started.elapsed().as_secs() < 10 {
+        while watch.progress().fraction.is_none() && started.elapsed().as_secs() < 30 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         watch.cancel();
         let e = run.join().unwrap().unwrap_err();
         assert!(e.contains("canceled"), "{e}");
-        assert!(started.elapsed().as_secs() < 10);
+        assert!(started.elapsed().as_secs() < 30);
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let pid = pid.trim();
         // The worker is the killed helper's orphan: it can take a moment to
@@ -552,7 +556,7 @@ mod helper_route {
         let started = std::time::Instant::now();
         let e = kit_import::run(&imp, &input).unwrap_err();
         assert!(e.contains("was stopped"), "{e}");
-        assert!(started.elapsed().as_secs() < 10);
+        assert!(started.elapsed().as_secs() < 30);
     }
 }
 

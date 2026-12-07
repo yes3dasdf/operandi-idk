@@ -11,10 +11,21 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use operandi_cycles::{Image, RenderControl, RenderMesh, Settings};
+use operandi_cycles::{Image, Pass, RenderControl, RenderMesh, Settings};
 
-use crate::packet::{Report, build_packet};
-use crate::{Backend, Config, Film, LiveSession, Message, State, Status};
+use crate::packet::{Report, ScenePacket, build_packet};
+use crate::{Aov, AovChannel, Backend, Config, Film, LiveSession, Message, State, Status};
+
+/// tetopath's Metal transport refuses linked lights (its include/exclude
+/// lists are CPU-only), so a packet that writes them renders on the CPU
+/// instead of failing. The packet's report says so.
+fn effective_backend(requested: Backend, packet: &ScenePacket) -> Backend {
+    if requested == Backend::Metal && packet.uses_light_linking {
+        Backend::Cpu
+    } else {
+        requested
+    }
+}
 
 /// How often tetopath publishes a linear film to the preview. 12 ms is the
 /// cadence tetopath's own preview uses. The first and last frames always
@@ -56,6 +67,7 @@ where
     let dir = temp_dir();
     let packet = build_packet(meshes, settings, &dir)?;
     note(&packet.report);
+    let backend = effective_backend(backend, &packet);
     let result = render_packet(&packet, settings, control, backend);
     // The OBJ payloads are only needed while the supervisor plans the scene.
     let _ = std::fs::remove_dir_all(&packet.base_dir);
@@ -75,6 +87,7 @@ fn render_packet(
         height: settings.height as i32,
         spp: settings.samples.max(1) as i32,
         film_scale: film_scale(settings.film_scale),
+        aov_mask: packet.aov_mask,
         backend,
         label: "preview".into(),
         ..Config::default()
@@ -84,7 +97,12 @@ fn render_packet(
     let started = Instant::now();
     let mut paused = false;
     let mut finished = false;
-    let film = loop {
+    let mut film = None;
+    let mut aovs = Vec::new();
+    // The result callback sends the film, then one data pass per requested
+    // channel, then Done; keep reading until Done so the passes are collected
+    // (Q2).
+    loop {
         if control.cancelled() {
             let _ = session.cancel();
             return Err("tetopath: preview cancelled".into());
@@ -107,7 +125,7 @@ fn render_packet(
         }
         match session.wait_message(Duration::from_millis(50)) {
             Some(Message::Status(status)) => match status.state {
-                State::Done => break None,
+                State::Done => break,
                 State::Failed => {
                     let reason = if status.error.is_empty() {
                         session.last_error()
@@ -121,15 +139,18 @@ fn render_packet(
                 }
                 _ => {}
             },
-            Some(Message::Linear(film)) => break Some(film),
+            Some(Message::Linear(frame)) => film = Some(frame),
+            Some(Message::Aov(aov)) => aovs.push(aov),
             None => {}
         }
-    };
+    }
     let film = match film {
         Some(film) => film,
         None => session.snapshot_film(generation, 5_000)?,
     };
-    film_to_image(film, settings, backend)
+    let mut image = film_to_image(film, settings, backend)?;
+    attach_aovs(&mut image, &aovs);
+    Ok(image)
 }
 
 /// Renders progressively: `frame` receives each newly published linear film
@@ -197,6 +218,7 @@ where
 {
     let packet = build_packet(meshes, settings, dir)?;
     note(&packet.report);
+    let backend = effective_backend(backend, &packet);
 
     // The live state machine gives this job one generation and a stable plan
     // key. Its generation guard also drops statuses from a superseded render
@@ -207,6 +229,7 @@ where
         height: settings.height as i32,
         spp: settings.samples.max(1) as i32,
         film_scale: film_scale(settings.film_scale),
+        aov_mask: packet.aov_mask,
         backend,
         publish_interval_ms: PUBLISH_INTERVAL_MS,
         label: "preview".into(),
@@ -233,6 +256,7 @@ where
     // The first film is published immediately; later ones respect the gap.
     let mut last_frame = Instant::now() - MIN_FRAME_GAP;
     let mut final_film = None;
+    let mut aovs = Vec::new();
     loop {
         if control.cancelled() {
             let _ = live.cancel();
@@ -284,10 +308,11 @@ where
                     }
                 }
                 Message::Status(_) => {} // superseded generation
-                Message::Linear(film) => {
-                    final_film = Some(film);
-                    break;
-                }
+                Message::Linear(film) => final_film = Some(film),
+                // The result callback sends the film, then one data pass per
+                // requested channel, then Done; keep reading so the Render
+                // Outputs get their planes (Q2).
+                Message::Aov(aov) => aovs.push(aov),
             }
         }
 
@@ -313,7 +338,44 @@ where
         Some(film) => film,
         None => live.session().snapshot_film(generation, 5_000)?,
     };
-    film_to_image(film, settings, backend)
+    let mut image = film_to_image(film, settings, backend)?;
+    attach_aovs(&mut image, &aovs);
+    Ok(image)
+}
+
+/// Adds the data passes tetopath returned to `image` as Cycles-style passes,
+/// so the Render Outputs save path can turn them into pictures (Q2). Channels
+/// with no Operandi pass are skipped; the packet already named them.
+fn attach_aovs(image: &mut Image, aovs: &[Aov]) {
+    for aov in aovs {
+        let pass = match aov.channel {
+            AovChannel::Depth => Pass::Depth,
+            AovChannel::Normal => Pass::Normal,
+            AovChannel::Albedo => Pass::DiffuseColor,
+            _ => continue,
+        };
+        if (aov.width, aov.height) != (image.width as i32, image.height as i32) {
+            continue;
+        }
+        let count = image.width as usize * image.height as usize;
+        if aov.data.len() < count * aov.components {
+            continue;
+        }
+        let mut rgba = Vec::with_capacity(count * 4);
+        for i in 0..count {
+            let at = i * aov.components;
+            let pixel = match aov.components {
+                1 => [aov.data[at]; 3],
+                2 => [aov.data[at], aov.data[at + 1], 0.0],
+                3 => [aov.data[at], aov.data[at + 1], aov.data[at + 2]],
+                _ => break,
+            };
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 1.0]);
+        }
+        if rgba.len() == count * 4 {
+            image.passes.push((pass, rgba));
+        }
+    }
 }
 
 /// Converts a linear film into the Preview's linear RGBA image (top row
@@ -437,6 +499,33 @@ mod tests {
     }
 
     #[test]
+    fn linked_lights_switch_a_metal_preview_to_the_cpu() {
+        let packet = ScenePacket {
+            json: String::new(),
+            base_dir: std::path::PathBuf::new(),
+            camera_id: 0,
+            aov_mask: 0,
+            uses_light_linking: false,
+            report: Report::default(),
+        };
+        assert_eq!(
+            effective_backend(Backend::Metal, &packet),
+            Backend::Metal,
+            "no links, no fallback"
+        );
+        let packet = ScenePacket {
+            uses_light_linking: true,
+            ..packet
+        };
+        assert_eq!(
+            effective_backend(Backend::Metal, &packet),
+            Backend::Cpu,
+            "Metal refuses linked lights"
+        );
+        assert_eq!(effective_backend(Backend::Cpu, &packet), Backend::Cpu);
+    }
+
+    #[test]
     fn film_becomes_linear_rgba() {
         let mut settings = settings();
         settings.samples = 4;
@@ -478,6 +567,73 @@ mod tests {
         assert_eq!(film_key(&film), film_key(&same));
         assert_ne!(film_key(&film), film_key(&changed));
         assert_ne!(film_key(&film), film_key(&resized));
+    }
+
+    /// Q2: depth, normal and albedo become the passes the Render Outputs
+    /// read; a channel with no Operandi pass is left out.
+    #[test]
+    fn aovs_become_cycles_passes() {
+        let mut image = film_to_image(
+            Film {
+                rgb: vec![0.0; 6],
+                width: 2,
+                height: 1,
+            },
+            &settings(),
+            Backend::Cpu,
+        )
+        .expect("image");
+        let aovs = vec![
+            Aov {
+                channel: AovChannel::Depth,
+                width: 2,
+                height: 1,
+                components: 1,
+                data: vec![1.0, 0.0],
+            },
+            Aov {
+                channel: AovChannel::Normal,
+                width: 2,
+                height: 1,
+                components: 3,
+                data: vec![0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            },
+            Aov {
+                channel: AovChannel::Albedo,
+                width: 2,
+                height: 1,
+                components: 3,
+                data: vec![0.5, 0.2, 0.1, 0.1, 0.2, 0.5],
+            },
+            Aov {
+                channel: AovChannel::Material,
+                width: 2,
+                height: 1,
+                components: 1,
+                data: vec![0.0, 1.0],
+            },
+        ];
+        attach_aovs(&mut image, &aovs);
+        let pass = |pass: Pass| {
+            image
+                .passes
+                .iter()
+                .find(|(p, _)| *p == pass)
+                .map(|(_, v)| v.as_slice())
+        };
+        assert_eq!(image.passes.len(), 3, "material has no Operandi pass");
+        assert_eq!(
+            pass(Pass::Depth),
+            Some([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0].as_slice())
+        );
+        assert_eq!(
+            pass(Pass::Normal),
+            Some([0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0].as_slice())
+        );
+        assert_eq!(
+            pass(Pass::DiffuseColor),
+            Some([0.5, 0.2, 0.1, 1.0, 0.1, 0.2, 0.5, 1.0].as_slice())
+        );
     }
 }
 
@@ -547,6 +703,37 @@ mod native {
             .expect("the CPU oracle renders the scaled film");
         assert_eq!((image.width, image.height), (24, 24));
         assert!(image.rgba.iter().any(|v| *v > 0.0), "the frame is black");
+    }
+
+    /// Q2: the Render Outputs' passes are requested through the AOV mask and
+    /// come back on the finished image as Cycles-style passes.
+    #[test]
+    fn render_outputs_come_back_as_passes() {
+        crate::tests::use_installed_resources();
+        let mut settings = cube_settings(32);
+        settings.passes = vec![Pass::Depth, Pass::Normal, Pass::DiffuseColor];
+        let control = RenderControl::default();
+        let image = render_preview(&[cube()], &settings, &control, Backend::Cpu, |_| {})
+            .expect("the CPU oracle renders the AOVs");
+        for pass in [Pass::Depth, Pass::Normal, Pass::DiffuseColor] {
+            let data = image
+                .passes
+                .iter()
+                .find(|(p, _)| *p == pass)
+                .map(|(_, v)| v)
+                .unwrap_or_else(|| panic!("{pass:?} did not come back"));
+            assert_eq!(data.len(), 32 * 32 * 4, "{pass:?} has the wrong size");
+        }
+        let depth = image
+            .passes
+            .iter()
+            .find(|(p, _)| *p == Pass::Depth)
+            .map(|(_, v)| v)
+            .expect("depth");
+        assert!(
+            depth.iter().any(|v| *v > 0.0),
+            "the cube is in front of the camera, so some depth is positive"
+        );
     }
 
     /// A mesh with per-corner UVs and normals loads through tetopath's OBJ
@@ -733,6 +920,147 @@ mod native {
                 println!("{spp},{arm},{last},{ms:.1},{rmse:.6}");
             }
         }
+    }
+
+    /// Settings for a preview that keeps a stuck render from hanging the
+    /// suite: the cube scene, no denoise, an explicit extent and sample count.
+    fn preview_settings(width: u32, height: u32, samples: u32, time_limit: f32) -> Settings {
+        let mut settings = cube_settings(width);
+        settings.width = width;
+        settings.height = height;
+        settings.samples = samples;
+        settings.time_limit = time_limit;
+        settings
+    }
+
+    /// P2 measurement: how long a 1080p preview takes to put its first frame
+    /// on screen and how often it refines after that, on the product backend
+    /// and the CPU oracle. Each arm runs twice: the first start pays the
+    /// one-time Metal/plan setup, the second is the warm restart the Preview
+    /// makes when the camera or scene changes. Prints a table instead of
+    /// asserting, because a driver or machine change should be reported, not
+    /// fail the suite.
+    ///
+    /// cargo test --release -p operandi-tetopath --features tetopath -- \
+    ///   preview_performance_sweep --ignored --nocapture
+    #[test]
+    #[ignore = "renders 1080p previews on Metal and the CPU oracle; run with --ignored --nocapture"]
+    fn preview_performance_sweep() {
+        crate::tests::use_installed_resources();
+        let control = RenderControl::default();
+        println!(
+            "backend,pass,spp,first_frame_ms,frames,median_gap_ms,\
+             median_handoff_ms,max_handoff_ms,total_ms"
+        );
+        for (backend, label, samples, time_limit) in [
+            (Backend::Metal, "metal", 512u32, 5.0f32),
+            (Backend::Cpu, "cpu", 4, 3.0),
+        ] {
+            for pass in ["cold", "warm"] {
+                let settings = preview_settings(1920, 1080, samples, time_limit);
+                let started = Instant::now();
+                let mut frames: Vec<Duration> = Vec::new();
+                let mut handoffs: Vec<Duration> = Vec::new();
+                render_preview_live(
+                    &[cube()],
+                    &settings,
+                    &control,
+                    backend,
+                    |_| {},
+                    |film| {
+                        frames.push(started.elapsed());
+                        // What the Preview's worker does with every frame:
+                        // linear RGB -> exposed RGBA for the texture upload.
+                        let handoff = Instant::now();
+                        film_to_image(film, &settings, backend).expect("the frame converts");
+                        handoffs.push(handoff.elapsed());
+                    },
+                    |_| {},
+                )
+                .expect("the performance arm renders");
+                let total = started.elapsed();
+                let first = frames
+                    .first()
+                    .map_or(f64::NAN, |d| d.as_secs_f64() * 1000.0);
+                let mut gaps: Vec<f64> = frames
+                    .windows(2)
+                    .map(|w| (w[1] - w[0]).as_secs_f64() * 1000.0)
+                    .collect();
+                gaps.sort_by(|a, b| a.total_cmp(b));
+                let median = gaps.get(gaps.len() / 2).copied().unwrap_or(f64::NAN);
+                handoffs.sort();
+                let median_handoff = handoffs
+                    .get(handoffs.len() / 2)
+                    .map_or(f64::NAN, |d| d.as_secs_f64() * 1000.0);
+                let max_handoff = handoffs
+                    .last()
+                    .map_or(f64::NAN, |d| d.as_secs_f64() * 1000.0);
+                println!(
+                    "{label},{pass},{samples},{first:.1},{},{median:.1},\
+                     {median_handoff:.2},{max_handoff:.2},{:.1}",
+                    frames.len(),
+                    total.as_secs_f64() * 1000.0
+                );
+            }
+        }
+    }
+
+    /// The process's resident set in kilobytes. macOS and Linux both report
+    /// `ps -o rss` in kB.
+    fn resident_kb() -> u64 {
+        let pid = std::process::id().to_string();
+        let output = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    }
+
+    /// P2 measurement: repeated preview starts must not grow the process.
+    /// Four warm-up starts build the reusable arenas, then twelve 1080p
+    /// starts must leave RSS within a generous ceiling; a real leak (native
+    /// session, Metal objects or film buffers) shows up immediately.
+    ///
+    /// cargo test --release -p operandi-tetopath --features tetopath -- \
+    ///   preview_repeated_starts_do_not_grow_memory --ignored --nocapture
+    #[test]
+    #[ignore = "needs a Metal device; run with --ignored --nocapture"]
+    fn preview_repeated_starts_do_not_grow_memory() {
+        crate::tests::use_installed_resources();
+        let control = RenderControl::default();
+        let settings = preview_settings(1920, 1080, 1, 60.0);
+        let render = || {
+            render_preview_live(
+                &[cube()],
+                &settings,
+                &control,
+                Backend::Metal,
+                |_| {},
+                |_| {},
+                |_| {},
+            )
+            .expect("a repeated preview renders");
+        };
+        for _ in 0..4 {
+            render();
+        }
+        let before = resident_kb();
+        for _ in 0..12 {
+            render();
+        }
+        let after = resident_kb();
+        let growth = after.saturating_sub(before);
+        println!(
+            "repeated 1080p starts: rss {before} kB -> {after} kB, \
+             {growth} kB over 12 starts"
+        );
+        assert!(
+            growth < 48 * 1024,
+            "a 1080p preview start leaks memory: {growth} kB over 12 starts"
+        );
     }
 
     /// A camera-facing quad at z = 0, two units across, with UVs from (0, 0)
@@ -1067,6 +1395,11 @@ mod native {
             visible_to_camera: false,
             affects_diffuse: true,
             affects_specular: false,
+            shadow_samples: 1,
+            shadow_softness: 0.0,
+            shadow_bias: 0.0,
+            two_sided: false,
+            role: operandi_core::camera_light::LightRole::Other,
             visible_to_reflection: true,
             visible_to_refraction: true,
             ies: None,

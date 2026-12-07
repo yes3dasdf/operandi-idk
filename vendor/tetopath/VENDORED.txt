@@ -1,6 +1,6 @@
 tetopath source snapshot, vendored by scripts/sync-tetopath-vendor.sh.
 source: /Volumes/build/devel/projects/tetopath
-commit: d5e940ac3e8c
-tag:    operandi-pin-2026-12-04
-dirty:  11 path(s) uncommitted in the source checkout when synced
-synced: 2026-12-05T05:24:20Z
+commit: ee2086b4cb96
+tag:    operandi-pin-2026-12-04-2-gee2086b
+dirty:  10 path(s) uncommitted in the source checkout when synced
+synced: 2026-12-07T06:23:50Z

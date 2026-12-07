@@ -1498,5 +1498,13 @@ with the `tetopath` feature; without it the crate builds with no tetopath.
 - Intel OpenImageDenoise (optional, absent today): picked up from
   `third_party/oidn` when present; Apache-2.0 with its bundled oneDNN
   (Apache-2.0) and other upstream licences per its THIRD_PARTY.md. Without
-  it tetopath keeps its bilateral fallback.
+  it tetopath keeps its bilateral fallback. A future build that links OIDN
+  must stage `libOpenImageDenoise.dylib` with the app too; today's bundle has
+  none because none is linked.
+- Packaged notices: the app bundle carries tetopath's GPL-3.0 text and the
+  licence texts of what its dylib links statically — OpenSubdiv's
+  `LICENSE.txt` and `NOTICE.txt` (TOST-1.0) and MaterialX's `LICENSE`
+  (Apache-2.0). `scripts/build-tetopath.sh` installs them under
+  `share/tetopath/licenses` and `scripts/macos-app-bundle.sh` copies them to
+  `Contents/Resources/licenses/tetopath`.
 

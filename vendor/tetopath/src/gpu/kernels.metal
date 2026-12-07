@@ -63,7 +63,7 @@ struct Plane {
 // Mandelbulb, 1 the Menger sponge, 2 the quaternion Julia set, 3 the
 // Mandelbox, 4 the quaternion Mandelbrot, 5 the Sierpinski tetrahedron,
 // 6 the Mandelbulb Julia, 7 the Burning Ship, 8 the Mandelbar, 9 the
-// Celtic, 10 the bicomplex Mandelbrot.
+// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set.
 // `meta.w` selects the distance estimator; animation updates the uniforms
 // with setBytes and never recompiles.
 struct OslSdf {
@@ -71,9 +71,11 @@ struct OslSdf {
   float4 bounds_max;   // xyz
   float4 center_scale; // xyz center, w scale
   float4 params;       // x power, y bailout, z epsilon, w max_distance
-  float4 params2;      // x fold scale, y min radius, z fixed radius, w reserved
-  float4 julia_c;      // xyzw quaternion Julia constant
+  float4 params2;      // x fold scale, y min radius, z fixed radius, w step scale
+  float4 julia_c;      // xyzw quaternion Julia constant / Kleinian offset xyz
   int4 meta;           // x iterations, y max_steps, z material, w program
+  float4 params3;      // x inversion radius, y similarity scale, z min radius, w Mandelbox box limit
+  int4 meta2;          // x quaternion variant, y Mandelbox rotation on, zw reserved
 };
 
 // OV1 compact geometry split (docs/design/34 §4 OV1): traversal reads only the
@@ -830,7 +832,7 @@ struct PhotonVote {
 // means the two struct definitions drifted.
 static_assert(sizeof(Sphere) == 32, "Sphere layout");
 static_assert(sizeof(Plane) == 16, "Plane layout");
-static_assert(sizeof(OslSdf) == 112, "OslSdf layout");
+static_assert(sizeof(OslSdf) == 144, "OslSdf layout");
 static_assert(sizeof(TriGeom) == 48, "TriGeom layout");
 static_assert(sizeof(TriShade) == 128, "TriShade layout");
 static_assert(sizeof(Texture) == 160, "Texture layout");
@@ -1121,6 +1123,17 @@ inline float sdf_menger_distance(const OslSdf s, const float3 p) {
   return d * scale;
 }
 
+// Rodrigues rotation about `axis`; a zero axis or angle is the identity.
+inline float3 sdf_rotate_axis(const float3 v, const float3 axis,
+                              const float angle) {
+  const float len = length(axis);
+  if (len < 1e-12f || angle == 0.0f) return v;
+  const float3 k = axis / len;
+  const float c = cos(angle);
+  const float s = sin(angle);
+  return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0f - c));
+}
+
 // Mandelbox distance estimator: box fold, sphere fold, then the
 // scale-and-offset step. Mirrors mandelbox_distance() in osl_sdf.h.
 inline float sdf_mandelbox_distance(const OslSdf s, const float3 p) {
@@ -1131,11 +1144,12 @@ inline float sdf_mandelbox_distance(const OslSdf s, const float3 p) {
   const float fold_scale = s.params2.x;
   const float min_radius = s.params2.y;
   const float fixed_radius = s.params2.z;
+  const float limit = s.params3.w > 0.0f ? s.params3.w : 1.0f;
   const float min2 = min_radius * min_radius;
   const float fixed2 = fixed_radius * fixed_radius;
   const int iterations = clamp(s.meta.x, 1, 64);
   for (int i = 0; i < iterations; ++i) {
-    z = clamp(z, float3(-1.0f), float3(1.0f)) * 2.0f - z;
+    z = clamp(z, float3(-limit), float3(limit)) * 2.0f - z;
     const float r2 = dot(z, z);
     if (r2 < min2) {
       const float k = fixed2 / max(min2, 1e-12f);
@@ -1146,10 +1160,20 @@ inline float sdf_mandelbox_distance(const OslSdf s, const float3 p) {
       z *= k;
       dr *= k;
     }
+    if (s.meta2.y != 0) z = sdf_rotate_axis(z, s.julia_c.xyz, s.julia_c.w);
     z = z * fold_scale + c;
     dr = dr * fabs(fold_scale) + 1.0f;
   }
   return length(z) / max(fabs(dr), 1e-12f) * scale;
+}
+
+// The quaternion step variant's pre-power map. Celtic (3) leaves z alone and
+// folds the product's real part in the estimator loop.
+inline float4 sdf_quat_variant(const float4 z, const int variant) {
+  if (variant == 1) return float4(z.w, -z.x, -z.y, -z.z);
+  if (variant == 2)
+    return float4(fabs(z.w), fabs(z.x), fabs(z.y), fabs(z.z));
+  return z;
 }
 
 // Quaternion product for the Julia program; layout is (w, x, y, z), matching
@@ -1175,8 +1199,10 @@ inline float sdf_julia_distance(const OslSdf s, const float3 p) {
   const int power = clamp(int(round(s.params.x)), 2, 8);
   for (int i = 0; i < iterations && zr < bailout; ++i) {
     dr = float(power) * pow(max(zr, 1e-12f), float(power - 1)) * dr;
-    float4 zn = z;
-    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, z);
+    const float4 base = sdf_quat_variant(z, s.meta2.x);
+    float4 zn = base;
+    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, base);
+    if (s.meta2.x == 3) zn.w = fabs(zn.w);
     z = float4(zn.w + c.w, zn.x + c.x, zn.y + c.y, zn.z + c.z);
     zr = length(z);
   }
@@ -1199,9 +1225,11 @@ inline float sdf_quaternion_distance(const OslSdf s, const float3 p) {
   const int power = clamp(int(round(s.params.x)), 2, 8);
   for (int i = 0; i < iterations && zr < bailout; ++i) {
     dr = float(power) * pow(max(zr, 1e-12f), float(power - 1)) * dr + 1.0f;
-    float4 zn = z;
-    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, z);
-    z = float4(zn.x + c.x, zn.y + c.y, zn.z + c.z, zn.w + c.w);
+    const float4 base = sdf_quat_variant(z, s.meta2.x);
+    float4 zn = base;
+    for (int k = 1; k < power; ++k) zn = sdf_quat_mul(zn, base);
+    if (s.meta2.x == 3) zn.w = fabs(zn.w);
+    z = float4(zn.w + c.w, zn.x + c.x, zn.y + c.y, zn.z + c.z);
     zr = length(z);
   }
   const float estimate = 0.5f * log(max(zr, 1e-9f)) * zr / max(dr, 1e-12f);
@@ -1364,11 +1392,43 @@ inline float sdf_sierpinski_distance(const OslSdf s, const float3 p) {
   return length(z) / fold * scale;
 }
 
+// Kleinian limit set distance estimator (program 11). Mirrors
+// kleinian_distance() in osl_sdf.h: abs fold, sphere inversion, similarity.
+// `params3.x` is the inversion radius, `params3.y` the similarity scale,
+// `params3.z` the inversion clamp radius, and `julia_c.xyz` the offset.
+inline float sdf_kleinian_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  float3 z = (p - s.center_scale.xyz) / scale;
+  const float r = max(s.params3.x, 1e-9f);
+  const float r2 = r * r;
+  const float sim = max(s.params3.y, 1e-9f);
+  const float min_r = max(s.params3.z, 1e-9f);
+  const float min_r2 = min_r * min_r;
+  const float3 offset = s.julia_c.xyz;
+  float dr = 1.0f;
+  const int iterations = clamp(s.meta.x, 1, 64);
+  for (int i = 0; i < iterations; ++i) {
+    z = fabs(z);
+    const float z2 = max(dot(z, z), min_r2);
+    const float k = r2 / z2;
+    z = z * k;
+    z = z * sim - offset;
+    dr *= sim * k;
+    if (!isfinite(dr) || dr > 1e30f) {
+      dr = 1e30f;
+      break;
+    }
+    if (dot(z, z) > 1e12f) break;
+  }
+  return length(z) / max(dr, 1e-12f) * scale;
+}
+
 // One dispatch for every built-in program: meta.w 0 is the Mandelbulb,
 // 1 the Menger sponge, 2 the quaternion Julia, 3 the Mandelbox, 4 the
 // quaternion Mandelbrot, 5 the Sierpinski tetrahedron, 6 the Mandelbulb
 // Julia, 7 the triplex Burning Ship, 8 the triplex Mandelbar, 9 the triplex
-// Celtic, 10 the bicomplex Mandelbrot. The plan reader refuses anything else.
+// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set. The plan
+// reader refuses anything else.
 inline float sdf_program_distance(const OslSdf s, const float3 p) {
   if (s.meta.w == 1) return sdf_menger_distance(s, p);
   if (s.meta.w == 2) return sdf_julia_distance(s, p);
@@ -1380,6 +1440,7 @@ inline float sdf_program_distance(const OslSdf s, const float3 p) {
   if (s.meta.w == 8) return sdf_mandelbar_distance(s, p);
   if (s.meta.w == 9) return sdf_celtic_distance(s, p);
   if (s.meta.w == 10) return sdf_bicomplex_distance(s, p);
+  if (s.meta.w == 11) return sdf_kleinian_distance(s, p);
   return sdf_mandelbulb_distance(s, p);
 }
 
@@ -1444,8 +1505,10 @@ inline int sdf_bounds_interval(const OslSdf s, const Ray r, thread float &t0,
   return 1;
 }
 
-// Fused sphere-trace march: t += max(dist * 0.9, epsilon), stop at
-// dist < epsilon * t, at max_steps, or past the bound box.
+// Fused sphere-trace march: t += max(dist * step, epsilon), stop at
+// dist < epsilon * t, at max_steps, or past the bound box. `params2.w` is
+// the plan's per-item step scale, clamped to the same 0.1..1 range as the
+// CPU march.
 inline int sdf_march(const OslSdf s, const Ray r, const float t_min,
                      const float t_max, thread float &t_hit) {
   float box0 = 0.0f, box1 = 0.0f;
@@ -1454,6 +1517,10 @@ inline int sdf_march(const OslSdf s, const Ray r, const float t_min,
   const float end = min(min(t_max, box1), s.params.w);
   if (start > end) return 0;
   const float epsilon = max(s.params.z, 1e-9f);
+  float step = clamp(s.params2.w, 0.1f, 1.0f);
+  // The non-standard quaternion steps are not holomorphic; cap their step.
+  if ((s.meta.w == 2 || s.meta.w == 4) && s.meta2.x != 0)
+    step = min(step, 0.75f);
   const int steps = clamp(s.meta.y, 1, 4096);
   float t = start;
   for (int i = 0; i < steps; ++i) {
@@ -1463,7 +1530,7 @@ inline int sdf_march(const OslSdf s, const Ray r, const float t_min,
       t_hit = t;
       return 1;
     }
-    t += max(dist * 0.9f, epsilon);
+    t += max(dist * step, epsilon);
     if (t > end) return 0;
   }
   return 0;

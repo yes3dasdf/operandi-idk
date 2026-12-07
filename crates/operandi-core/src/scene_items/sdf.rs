@@ -3,7 +3,9 @@
 //! tetopath renders an SDF item as an `OslSdf` and raymarches it from one of
 //! its built-in distance estimators (program 0 the Mandelbulb, 1 the Menger
 //! sponge, 2 the quaternion Julia set, 3 the Mandelbox, 4 the quaternion
-//! Mandelbrot, 5 the Sierpinski tetrahedron). The item transform places it
+//! Mandelbrot, 5 the Sierpinski tetrahedron, 6 the Mandelbulb Julia, 7 the
+//! Burning Ship, 8 the Mandelbar, 9 the Celtic, 10 the bicomplex Mandelbrot
+//! and 11 the Kleinian limit set). The item transform places it
 //! (position and uniform scale); the shape rows mirror tetopath's `PlanSdf`
 //! defaults so the same
 //! values render the same shape in both directions.
@@ -40,6 +42,8 @@ pub const MANDELBAR_NAME: &str = "Mandelbar";
 pub const CELTIC_NAME: &str = "Celtic";
 /// The bicomplex Mandelbrot item's name and Add Item entry.
 pub const BICOMPLEX_NAME: &str = "Bicomplex";
+/// The Kleinian limit set item's name and Add Item entry.
+pub const KLEINIAN_NAME: &str = "Kleinian";
 
 /// The built-in distance estimators tetopath offers. A new program is a
 /// renderer-side addition first.
@@ -72,6 +76,54 @@ pub enum SdfProgram {
     /// Bicomplex Mandelbrot: the square in the bicomplex algebra, with
     /// `julia_c[3]` as the fixed second-imaginary slice.
     Bicomplex,
+    /// Kleinian limit set: abs fold, sphere inversion, then a similarity
+    /// (`inversion_radius`, `similarity_scale`, offset in `julia_c.xyz`).
+    Kleinian,
+}
+
+/// The quaternion step variant on the Julia (2) and Quaternion (4) programs.
+/// The standard step keeps every earlier scene's shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SdfVariant {
+    #[default]
+    Standard,
+    /// Conjugate before the power (the Tricorn/Mandelbar step).
+    Conjugate,
+    /// Component-wise absolute value before the power (a Burning Ship
+    /// flavour).
+    Abs,
+    /// Absolute value of the product's real part (Celtic).
+    Celtic,
+}
+
+impl SdfVariant {
+    /// tetopath's `meta2.x` value.
+    pub fn tetopath_number(self) -> u32 {
+        match self {
+            SdfVariant::Standard => 0,
+            SdfVariant::Conjugate => 1,
+            SdfVariant::Abs => 2,
+            SdfVariant::Celtic => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SdfVariant::Standard => "Standard",
+            SdfVariant::Conjugate => "Conjugate",
+            SdfVariant::Abs => "Abs",
+            SdfVariant::Celtic => "Celtic",
+        }
+    }
+
+    /// Every variant, in the choice row's order.
+    pub const ALL: [SdfVariant; 4] = [
+        SdfVariant::Standard,
+        SdfVariant::Conjugate,
+        SdfVariant::Abs,
+        SdfVariant::Celtic,
+    ];
 }
 
 /// One row the SDF tab can show and `SdfEdit` can set. A program lists the
@@ -81,15 +133,33 @@ pub enum SdfRow {
     Power,
     Iterations,
     Bailout,
+    /// The quaternion step variant.
+    Variant,
     JuliaC,
     /// The quaternion Mandelbrot's w slice (`julia_c[3]`).
     SliceW,
     FoldScale,
     MinRadius,
     FixedRadius,
+    /// Mandelbox box-fold limit.
+    BoxLimit,
+    /// Mandelbox per-iteration rotation on/off.
+    Rotate,
+    /// Mandelbox rotation axis.
+    RotationAxis,
+    /// Mandelbox rotation angle in degrees.
+    RotationAngle,
+    /// Kleinian sphere-inversion radius.
+    InversionRadius,
+    /// Kleinian similarity scale.
+    SimilarityScale,
+    /// Kleinian translation offset (`julia_c.xyz`).
+    Offset,
     Epsilon,
     MaxSteps,
     MaxDistance,
+    /// March step as a fraction of the distance estimate (0.1..=1).
+    StepScale,
     Scale,
     BoundsMin,
     BoundsMax,
@@ -104,14 +174,23 @@ impl SdfRow {
             SdfRow::Power => "Power",
             SdfRow::Iterations => "Iterations",
             SdfRow::Bailout => "Bailout",
+            SdfRow::Variant => "Variant",
             SdfRow::JuliaC => "Julia C",
             SdfRow::SliceW => "Slice W",
             SdfRow::FoldScale => "Fold Scale",
             SdfRow::MinRadius => "Min Radius",
             SdfRow::FixedRadius => "Fixed Radius",
+            SdfRow::BoxLimit => "Box Limit",
+            SdfRow::Rotate => "Rotate",
+            SdfRow::RotationAxis => "Rotation Axis",
+            SdfRow::RotationAngle => "Rotation Angle",
+            SdfRow::InversionRadius => "Inversion Radius",
+            SdfRow::SimilarityScale => "Similarity Scale",
+            SdfRow::Offset => "Offset",
             SdfRow::Epsilon => "Epsilon",
             SdfRow::MaxSteps => "Max Steps",
             SdfRow::MaxDistance => "Max Distance",
+            SdfRow::StepScale => "Step Scale",
             SdfRow::Scale => "Scale",
             SdfRow::BoundsMin => "Bounds Min",
             SdfRow::BoundsMax => "Bounds Max",
@@ -135,6 +214,7 @@ impl SdfProgram {
             SdfProgram::Mandelbar => 8,
             SdfProgram::Celtic => 9,
             SdfProgram::Bicomplex => 10,
+            SdfProgram::Kleinian => 11,
         }
     }
 
@@ -152,6 +232,7 @@ impl SdfProgram {
             SdfProgram::Mandelbar => MANDELBAR_NAME,
             SdfProgram::Celtic => CELTIC_NAME,
             SdfProgram::Bicomplex => BICOMPLEX_NAME,
+            SdfProgram::Kleinian => KLEINIAN_NAME,
         }
     }
 
@@ -165,6 +246,7 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -175,6 +257,7 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -184,10 +267,12 @@ impl SdfProgram {
                 SdfRow::Power,
                 SdfRow::Iterations,
                 SdfRow::Bailout,
+                SdfRow::Variant,
                 SdfRow::JuliaC,
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -198,9 +283,14 @@ impl SdfProgram {
                 SdfRow::FoldScale,
                 SdfRow::MinRadius,
                 SdfRow::FixedRadius,
+                SdfRow::BoxLimit,
+                SdfRow::Rotate,
+                SdfRow::RotationAxis,
+                SdfRow::RotationAngle,
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -210,10 +300,12 @@ impl SdfProgram {
                 SdfRow::Power,
                 SdfRow::Iterations,
                 SdfRow::Bailout,
+                SdfRow::Variant,
                 SdfRow::SliceW,
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -224,6 +316,7 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -237,6 +330,7 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -249,6 +343,7 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -261,6 +356,22 @@ impl SdfProgram {
                 SdfRow::Epsilon,
                 SdfRow::MaxSteps,
                 SdfRow::MaxDistance,
+                SdfRow::StepScale,
+                SdfRow::Scale,
+                SdfRow::BoundsMin,
+                SdfRow::BoundsMax,
+                SdfRow::Material,
+            ],
+            SdfProgram::Kleinian => &[
+                SdfRow::Iterations,
+                SdfRow::InversionRadius,
+                SdfRow::SimilarityScale,
+                SdfRow::Offset,
+                SdfRow::MinRadius,
+                SdfRow::Epsilon,
+                SdfRow::MaxSteps,
+                SdfRow::MaxDistance,
+                SdfRow::StepScale,
                 SdfRow::Scale,
                 SdfRow::BoundsMin,
                 SdfRow::BoundsMax,
@@ -300,13 +411,19 @@ pub struct SdfItem {
     pub max_steps: u32,
     /// Longest march, > 0.
     pub max_distance: f64,
+    /// March step as a fraction of the distance estimate, 0.1..=1. Lower is
+    /// safer where the estimate is not an exact bound, at the cost of more
+    /// steps; 0.9 is tetopath's historical step.
+    #[serde(default = "default_step_scale")]
+    pub step_scale: f64,
     /// World size of the field, > 0.
     pub scale: f64,
     pub bounds_min: [f64; 3],
     pub bounds_max: [f64; 3],
     /// Julia constant (x, y, z, w): the quaternion constant for the Julia
-    /// program, the triplex c for Mandelbulb Julia, and the w slice for the
-    /// quaternion and bicomplex programs.
+    /// program, the triplex c for Mandelbulb Julia, the w slice for the
+    /// quaternion and bicomplex programs, and the translation offset (xyz)
+    /// for the Kleinian program.
     #[serde(default = "default_julia_c")]
     pub julia_c: [f64; 4],
     /// Mandelbox box-fold scale; at least 1 in magnitude.
@@ -318,6 +435,30 @@ pub struct SdfItem {
     /// Mandelbox sphere-fold outer radius, greater than `min_radius`.
     #[serde(default = "default_fixed_radius")]
     pub fixed_radius: f64,
+    /// Mandelbox box-fold limit, > 0. 1 is the classic box; a smaller limit
+    /// folds tighter and looks more crystalline.
+    #[serde(default = "default_box_limit")]
+    pub box_limit: f64,
+    /// Quaternion step variant (the Julia and Quaternion programs). Standard
+    /// keeps every earlier scene's shape.
+    #[serde(default)]
+    pub variant: SdfVariant,
+    /// Mandelbox: rotate z once per iteration, before the scale-and-offset
+    /// step. Off by default, so an unset axis/angle stays inert.
+    #[serde(default)]
+    pub rotate: bool,
+    /// Mandelbox rotation axis; any nonzero direction.
+    #[serde(default = "default_rotation_axis")]
+    pub rotation_axis: [f64; 3],
+    /// Mandelbox rotation per iteration, in degrees.
+    #[serde(default)]
+    pub rotation_angle: f64,
+    /// Kleinian sphere-inversion radius, > 0.
+    #[serde(default = "default_inversion_radius")]
+    pub inversion_radius: f64,
+    /// Kleinian similarity scale, > 0.
+    #[serde(default = "default_similarity_scale")]
+    pub similarity_scale: f64,
     /// The material tag the surface renders with. Empty means the scene's
     /// `Default` material (the same rule a polygon tag follows). The render
     /// adapter links the tag's OSL program, so a fractal can be shaded like
@@ -340,6 +481,26 @@ fn default_min_radius() -> f64 {
 
 fn default_fixed_radius() -> f64 {
     1.0
+}
+
+fn default_box_limit() -> f64 {
+    1.0
+}
+
+fn default_rotation_axis() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+fn default_inversion_radius() -> f64 {
+    1.0
+}
+
+fn default_similarity_scale() -> f64 {
+    2.0
+}
+
+fn default_step_scale() -> f64 {
+    0.9
 }
 
 impl SdfItem {
@@ -419,6 +580,20 @@ impl SdfItem {
                 item.julia_c[3] = 0.1;
                 item
             }
+            SdfProgram::Kleinian => {
+                let mut item = Self {
+                    program,
+                    iterations: 12,
+                    // The catalogue's offset, which fills the default box
+                    // with the symmetric limit-set pattern; a small clamp
+                    // radius keeps the inversion's detail.
+                    julia_c: [0.5, 0.5, 0.5, 0.0],
+                    min_radius: 0.01,
+                    ..Self::default()
+                };
+                item.julia_c[3] = 0.0;
+                item
+            }
         }
     }
 }
@@ -433,6 +608,7 @@ impl Default for SdfItem {
             epsilon: 0.001,
             max_steps: 128,
             max_distance: 100.0,
+            step_scale: default_step_scale(),
             scale: 1.0,
             bounds_min: [-1.5; 3],
             bounds_max: [1.5; 3],
@@ -440,6 +616,13 @@ impl Default for SdfItem {
             fold_scale: default_fold_scale(),
             min_radius: default_min_radius(),
             fixed_radius: default_fixed_radius(),
+            box_limit: default_box_limit(),
+            variant: SdfVariant::default(),
+            rotate: false,
+            rotation_axis: default_rotation_axis(),
+            rotation_angle: 0.0,
+            inversion_radius: default_inversion_radius(),
+            similarity_scale: default_similarity_scale(),
             material: String::new(),
         }
     }
@@ -503,10 +686,41 @@ impl SdfItem {
             if self.fold_scale.abs() < 1.0 {
                 return Err("Fold Scale must be at least 1 in magnitude".into());
             }
+        }
+        if self.program.uses(SdfRow::MinRadius) {
             positive(self.min_radius, "Min Radius")?;
+        }
+        if self.program.uses(SdfRow::FixedRadius) {
             positive(self.fixed_radius, "Fixed Radius")?;
             if self.fixed_radius <= self.min_radius {
                 return Err("Fixed Radius must be greater than Min Radius".into());
+            }
+        }
+        if self.program.uses(SdfRow::BoxLimit) {
+            positive(self.box_limit, "Box Limit")?;
+        }
+        if self.program.uses(SdfRow::RotationAxis) {
+            for value in self.rotation_axis {
+                finite(value, "Rotation Axis")?;
+            }
+            // A zero axis is the identity in the estimator; refuse it only
+            // when the rotation is on, where it would silently do nothing.
+            if self.rotate && DVec3::from(self.rotation_axis).length() < 1e-9 {
+                return Err("Rotation Axis must be nonzero when Rotate is on".into());
+            }
+        }
+        if self.program.uses(SdfRow::RotationAngle) {
+            finite(self.rotation_angle, "Rotation Angle")?;
+        }
+        if self.program.uses(SdfRow::InversionRadius) {
+            positive(self.inversion_radius, "Inversion Radius")?;
+        }
+        if self.program.uses(SdfRow::SimilarityScale) {
+            positive(self.similarity_scale, "Similarity Scale")?;
+        }
+        if self.program.uses(SdfRow::Offset) {
+            for value in &self.julia_c[0..3] {
+                finite(*value, "Offset")?;
             }
         }
         positive(self.epsilon, "Epsilon")?;
@@ -514,6 +728,9 @@ impl SdfItem {
             return Err("Max Steps must be 1..4096".into());
         }
         positive(self.max_distance, "Max Distance")?;
+        if !(0.1..=1.0).contains(&self.step_scale) {
+            return Err("Step Scale must be 0.1..1".into());
+        }
         positive(self.scale, "Scale")?;
         for axis in 0..3 {
             let (lo, hi) = (self.bounds_min[axis], self.bounds_max[axis]);
@@ -594,9 +811,18 @@ impl SdfItem {
             SdfEdit::FoldScale(v) => next.fold_scale = *v,
             SdfEdit::MinRadius(v) => next.min_radius = *v,
             SdfEdit::FixedRadius(v) => next.fixed_radius = *v,
+            SdfEdit::BoxLimit(v) => next.box_limit = *v,
+            SdfEdit::Variant(v) => next.variant = *v,
+            SdfEdit::Rotate(v) => next.rotate = *v,
+            SdfEdit::RotationAxis(v) => next.rotation_axis = *v,
+            SdfEdit::RotationAngle(v) => next.rotation_angle = *v,
+            SdfEdit::InversionRadius(v) => next.inversion_radius = *v,
+            SdfEdit::SimilarityScale(v) => next.similarity_scale = *v,
+            SdfEdit::Offset(v) => next.julia_c[0..3].copy_from_slice(v),
             SdfEdit::Epsilon(v) => next.epsilon = *v,
             SdfEdit::MaxSteps(v) => next.max_steps = *v,
             SdfEdit::MaxDistance(v) => next.max_distance = *v,
+            SdfEdit::StepScale(v) => next.step_scale = *v,
             SdfEdit::Scale(v) => next.scale = *v,
             SdfEdit::BoundsMin(v) => next.bounds_min = *v,
             SdfEdit::BoundsMax(v) => next.bounds_max = *v,
@@ -615,15 +841,33 @@ pub enum SdfEdit {
     Power(f64),
     Iterations(u32),
     Bailout(f64),
+    /// The quaternion step variant.
+    Variant(SdfVariant),
     JuliaC([f64; 4]),
     /// The quaternion Mandelbrot's w slice.
     SliceW(f64),
     FoldScale(f64),
     MinRadius(f64),
     FixedRadius(f64),
+    /// Mandelbox box-fold limit.
+    BoxLimit(f64),
+    /// Mandelbox per-iteration rotation on/off.
+    Rotate(bool),
+    /// Mandelbox rotation axis.
+    RotationAxis([f64; 3]),
+    /// Mandelbox rotation angle in degrees.
+    RotationAngle(f64),
+    /// Kleinian sphere-inversion radius.
+    InversionRadius(f64),
+    /// Kleinian similarity scale.
+    SimilarityScale(f64),
+    /// Kleinian translation offset (`julia_c.xyz`).
+    Offset([f64; 3]),
     Epsilon(f64),
     MaxSteps(u32),
     MaxDistance(f64),
+    /// March step as a fraction of the distance estimate.
+    StepScale(f64),
     Scale(f64),
     BoundsMin([f64; 3]),
     BoundsMax([f64; 3]),
@@ -637,14 +881,23 @@ impl SdfEdit {
             SdfEdit::Power(_) => SdfRow::Power,
             SdfEdit::Iterations(_) => SdfRow::Iterations,
             SdfEdit::Bailout(_) => SdfRow::Bailout,
+            SdfEdit::Variant(_) => SdfRow::Variant,
             SdfEdit::JuliaC(_) => SdfRow::JuliaC,
             SdfEdit::SliceW(_) => SdfRow::SliceW,
             SdfEdit::FoldScale(_) => SdfRow::FoldScale,
             SdfEdit::MinRadius(_) => SdfRow::MinRadius,
             SdfEdit::FixedRadius(_) => SdfRow::FixedRadius,
+            SdfEdit::BoxLimit(_) => SdfRow::BoxLimit,
+            SdfEdit::Rotate(_) => SdfRow::Rotate,
+            SdfEdit::RotationAxis(_) => SdfRow::RotationAxis,
+            SdfEdit::RotationAngle(_) => SdfRow::RotationAngle,
+            SdfEdit::InversionRadius(_) => SdfRow::InversionRadius,
+            SdfEdit::SimilarityScale(_) => SdfRow::SimilarityScale,
+            SdfEdit::Offset(_) => SdfRow::Offset,
             SdfEdit::Epsilon(_) => SdfRow::Epsilon,
             SdfEdit::MaxSteps(_) => SdfRow::MaxSteps,
             SdfEdit::MaxDistance(_) => SdfRow::MaxDistance,
+            SdfEdit::StepScale(_) => SdfRow::StepScale,
             SdfEdit::Scale(_) => SdfRow::Scale,
             SdfEdit::BoundsMin(_) => SdfRow::BoundsMin,
             SdfEdit::BoundsMax(_) => SdfRow::BoundsMax,
@@ -781,6 +1034,12 @@ impl Scene {
     pub fn add_bicomplex(&mut self, name: Option<String>) -> Result<u64> {
         self.add_sdf(SdfProgram::Bicomplex, name)
     }
+
+    /// Adds a Kleinian limit set at the end of the item list, at the origin
+    /// with an identity transform. The selection is left alone.
+    pub fn add_kleinian(&mut self, name: Option<String>) -> Result<u64> {
+        self.add_sdf(SdfProgram::Kleinian, name)
+    }
 }
 
 #[cfg(test)]
@@ -798,6 +1057,7 @@ mod tests {
         assert_eq!(sdf.epsilon, 0.001);
         assert_eq!(sdf.max_steps, 128);
         assert_eq!(sdf.max_distance, 100.0);
+        assert_eq!(sdf.step_scale, 0.9);
         assert_eq!(sdf.scale, 1.0);
         assert_eq!(sdf.bounds_min, [-1.5; 3]);
         assert_eq!(sdf.bounds_max, [1.5; 3]);
@@ -805,8 +1065,41 @@ mod tests {
         assert_eq!(sdf.fold_scale, -1.5);
         assert_eq!(sdf.min_radius, 0.5);
         assert_eq!(sdf.fixed_radius, 1.0);
+        assert_eq!(sdf.box_limit, 1.0);
+        assert_eq!(sdf.variant, SdfVariant::Standard);
+        assert!(!sdf.rotate);
+        assert_eq!(sdf.rotation_axis, [0.0, 0.0, 1.0]);
+        assert_eq!(sdf.rotation_angle, 0.0);
+        assert_eq!(sdf.inversion_radius, 1.0);
+        assert_eq!(sdf.similarity_scale, 2.0);
         assert_eq!(sdf.material, "");
         assert_eq!(sdf.program.number(), 0);
+    }
+
+    #[test]
+    fn a_scene_saved_before_the_new_rows_loads_with_their_defaults() {
+        // A Mandelbox scene from before box limit / rotation / variant: the
+        // new fields are absent, so serde fills the defaults and the shape
+        // renders exactly as it did.
+        let json = r#"{
+            "program": "mandelbox",
+            "power": 2.0,
+            "iterations": 10,
+            "bailout": 2.0,
+            "epsilon": 0.001,
+            "max_steps": 128,
+            "max_distance": 100.0,
+            "scale": 1.0,
+            "bounds_min": [-1.5, -1.5, -1.5],
+            "bounds_max": [1.5, 1.5, 1.5]
+        }"#;
+        let item: SdfItem = serde_json::from_str(json).unwrap();
+        item.validate().unwrap();
+        assert_eq!(item.box_limit, 1.0);
+        assert_eq!(item.variant, SdfVariant::Standard);
+        assert!(!item.rotate);
+        assert_eq!(item.rotation_axis, [0.0, 0.0, 1.0]);
+        assert_eq!(item.rotation_angle, 0.0);
     }
 
     #[test]
@@ -821,6 +1114,9 @@ mod tests {
             SdfEdit::MaxSteps(0),
             SdfEdit::MaxSteps(4097),
             SdfEdit::MaxDistance(0.0),
+            SdfEdit::StepScale(0.05),
+            SdfEdit::StepScale(1.5),
+            SdfEdit::StepScale(f64::NAN),
             SdfEdit::Scale(0.0),
             SdfEdit::BoundsMin([2.0, -1.5, -1.5]),
             SdfEdit::BoundsMax([-2.0, 1.5, 1.5]),
@@ -876,6 +1172,14 @@ mod tests {
         assert!(julia.apply(&SdfEdit::FoldScale(2.0)).is_err());
         julia.apply(&SdfEdit::JuliaC([0.1, 0.2, 0.3, 0.4])).unwrap();
         assert_eq!(julia.julia_c, [0.1, 0.2, 0.3, 0.4]);
+
+        // The standard step is the default; each variant is one row edit.
+        assert_eq!(julia.variant, SdfVariant::Standard);
+        for variant in SdfVariant::ALL {
+            julia.apply(&SdfEdit::Variant(variant)).unwrap();
+            assert_eq!(julia.variant, variant);
+        }
+        assert_eq!(SdfVariant::Celtic.tetopath_number(), 3);
     }
 
     #[test]
@@ -895,6 +1199,29 @@ mod tests {
         mandelbox.apply(&SdfEdit::MinRadius(0.3)).unwrap();
         assert_eq!(mandelbox.fold_scale, -2.0);
         assert_eq!(mandelbox.min_radius, 0.3);
+
+        // The box limit and the optional per-iteration rotation.
+        assert_eq!(mandelbox.box_limit, 1.0);
+        assert!(!mandelbox.rotate);
+        assert_eq!(mandelbox.rotation_axis, [0.0, 0.0, 1.0]);
+        assert_eq!(mandelbox.rotation_angle, 0.0);
+        assert!(mandelbox.apply(&SdfEdit::BoxLimit(0.0)).is_err());
+        mandelbox.apply(&SdfEdit::BoxLimit(0.8)).unwrap();
+        mandelbox.apply(&SdfEdit::Rotate(true)).unwrap();
+        mandelbox
+            .apply(&SdfEdit::RotationAxis([1.0, 0.0, 0.0]))
+            .unwrap();
+        mandelbox.apply(&SdfEdit::RotationAngle(45.0)).unwrap();
+        assert_eq!(mandelbox.box_limit, 0.8);
+        assert!(mandelbox.rotate);
+        assert_eq!(mandelbox.rotation_axis, [1.0, 0.0, 0.0]);
+        assert_eq!(mandelbox.rotation_angle, 45.0);
+        // A zero axis with Rotate on would silently do nothing, so it is
+        // refused; with Rotate off the axis stays inert.
+        assert!(mandelbox.apply(&SdfEdit::RotationAxis([0.0; 3])).is_err());
+        mandelbox.apply(&SdfEdit::Rotate(false)).unwrap();
+        mandelbox.apply(&SdfEdit::RotationAxis([0.0; 3])).unwrap();
+        assert_eq!(mandelbox.rotation_axis, [0.0; 3]);
     }
 
     #[test]
@@ -944,13 +1271,14 @@ mod tests {
             (SdfProgram::Mandelbar, 8, MANDELBAR_NAME),
             (SdfProgram::Celtic, 9, CELTIC_NAME),
             (SdfProgram::Bicomplex, 10, BICOMPLEX_NAME),
+            (SdfProgram::Kleinian, 11, KLEINIAN_NAME),
         ] {
             let item = SdfItem::for_program(program);
             item.validate().unwrap();
             assert_eq!(program.number(), number);
             assert_eq!(program.label(), label);
             assert!(program.uses(SdfRow::Iterations));
-            assert!(program.uses(SdfRow::Bailout));
+            assert!(program.uses(SdfRow::Bailout) || program.uses(SdfRow::Offset));
             assert!(!program.uses(SdfRow::FoldScale));
         }
 
@@ -979,6 +1307,51 @@ mod tests {
         assert!(bicomplex.program.uses(SdfRow::SliceW));
         assert!(!bicomplex.program.uses(SdfRow::Power));
         assert!(!bicomplex.program.uses(SdfRow::JuliaC));
+
+        let kleinian = SdfItem::for_program(SdfProgram::Kleinian);
+        assert_eq!(kleinian.iterations, 12);
+        assert_eq!(kleinian.inversion_radius, 1.0);
+        assert_eq!(kleinian.similarity_scale, 2.0);
+        assert_eq!(kleinian.julia_c, [0.5, 0.5, 0.5, 0.0]);
+        assert_eq!(kleinian.min_radius, 0.01);
+        assert!(kleinian.program.uses(SdfRow::InversionRadius));
+        assert!(kleinian.program.uses(SdfRow::SimilarityScale));
+        assert!(kleinian.program.uses(SdfRow::Offset));
+        assert!(kleinian.program.uses(SdfRow::MinRadius));
+        assert!(!kleinian.program.uses(SdfRow::Power));
+        assert!(!kleinian.program.uses(SdfRow::Bailout));
+        assert!(!kleinian.program.uses(SdfRow::FixedRadius));
+        assert!(!kleinian.program.uses(SdfRow::JuliaC));
+    }
+
+    #[test]
+    fn a_kleinian_item_edits_its_rows_and_refuses_the_others() {
+        let mut kleinian = SdfItem::for_program(SdfProgram::Kleinian);
+        kleinian.apply(&SdfEdit::InversionRadius(1.2)).unwrap();
+        kleinian.apply(&SdfEdit::SimilarityScale(2.5)).unwrap();
+        kleinian.apply(&SdfEdit::Offset([0.2, 0.3, 0.4])).unwrap();
+        kleinian.apply(&SdfEdit::MinRadius(0.02)).unwrap();
+        assert_eq!(kleinian.inversion_radius, 1.2);
+        assert_eq!(kleinian.similarity_scale, 2.5);
+        assert_eq!(kleinian.julia_c, [0.2, 0.3, 0.4, 0.0]);
+        assert_eq!(kleinian.min_radius, 0.02);
+
+        // Rows the program does not use stay refused.
+        assert!(kleinian.apply(&SdfEdit::Power(2.0)).is_err());
+        assert!(kleinian.apply(&SdfEdit::FoldScale(-1.5)).is_err());
+        assert!(kleinian.apply(&SdfEdit::FixedRadius(1.0)).is_err());
+
+        // Out-of-range values are refused as a set.
+        let before = kleinian.clone();
+        assert!(kleinian.apply(&SdfEdit::InversionRadius(0.0)).is_err());
+        assert!(kleinian.apply(&SdfEdit::SimilarityScale(-1.0)).is_err());
+        assert!(kleinian.apply(&SdfEdit::MinRadius(0.0)).is_err());
+        assert!(
+            kleinian
+                .apply(&SdfEdit::Offset([0.0, f64::NAN, 0.0]))
+                .is_err()
+        );
+        assert_eq!(kleinian, before);
     }
 
     #[test]
@@ -1016,8 +1389,10 @@ mod tests {
         let mut sdf = SdfItem::default();
         sdf.apply(&SdfEdit::Power(8.8)).unwrap();
         sdf.apply(&SdfEdit::Iterations(12)).unwrap();
+        sdf.apply(&SdfEdit::StepScale(0.5)).unwrap();
         assert_eq!(sdf.power, 8.8);
         assert_eq!(sdf.iterations, 12);
+        assert_eq!(sdf.step_scale, 0.5);
         // Bounds are a pair: one bad axis refuses the whole edit.
         assert!(sdf.apply(&SdfEdit::BoundsMax([1.5, -2.0, 1.5])).is_err());
         assert_eq!(sdf.bounds_max, [1.5; 3]);
@@ -1052,8 +1427,10 @@ mod tests {
             SdfProgram::Mandelbar,
             SdfProgram::Celtic,
             SdfProgram::Bicomplex,
+            SdfProgram::Kleinian,
         ] {
             assert!(program.uses(SdfRow::Material), "{program:?}");
+            assert!(program.uses(SdfRow::StepScale), "{program:?}");
             assert_eq!(
                 program
                     .rows()

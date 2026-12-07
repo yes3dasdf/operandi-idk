@@ -447,6 +447,8 @@ mod last_mesh_delete;
 mod layer_channel_keys;
 #[path = "leftover_parity_options.rs"]
 mod leftover_parity_options;
+#[path = "light_extras.rs"]
+mod light_extras;
 #[path = "light_properties.rs"]
 mod light_properties;
 #[path = "light_properties_tier2.rs"]

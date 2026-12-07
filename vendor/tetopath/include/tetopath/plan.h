@@ -40,7 +40,7 @@ struct PlanPlane {
 struct PlanSdf {
   Vec3 bounds_min{-1.5, -1.5, -1.5};
   Vec3 bounds_max{1.5, 1.5, 1.5};
-  int program = 0;  // 0 = Mandelbulb .. 10 = bicomplex (osl_sdf.h)
+  int program = 0;  // 0 = Mandelbulb .. 11 = Kleinian (osl_sdf.h)
   double epsilon = 1e-3;
   int max_steps = 128;
   double max_distance = 100.0;
@@ -58,6 +58,27 @@ struct PlanSdf {
   double fold_scale = -1.5;
   double min_radius = 0.5;
   double fixed_radius = 1.0;
+  // Program 11 (Kleinian): the sphere-inversion radius R (the DE uses R*R),
+  // the similarity scale S, and the translation offset in julia_c.xyz.
+  // `min_radius` clamps the inversion so the derivative stays finite. The
+  // fold is the plane reflection abs(p) (the catalogue's convention).
+  double inversion_radius = 1.0;
+  double similarity_scale = 2.0;
+  // Program 3 (Mandelbox): the box-fold limit L. 1 is the classic box; a
+  // smaller L folds tighter and looks more crystalline.
+  double box_limit = 1.0;
+  // Programs 2 and 4 (quaternion): the step variant before the power.
+  // 0 standard, 1 conjugate (Tricorn/Mandelbar), 2 component-wise abs
+  // (Burning Ship flavour), 3 Celtic (abs on the product's real part).
+  int variant = 0;
+  // Program 3 (Mandelbox): rotate z once per iteration, about
+  // julia_c.xyz (the axis) by julia_c.w radians. `rotate` keeps an unset
+  // julia_c inert, so old scenes render exactly as before.
+  bool rotate = false;
+  // March step as a fraction of the distance estimate. Estimated DEs that
+  // are not exact bounds (the anti-holomorphic and bicomplex families) need
+  // a lower value; 0.9 is the historical step for every program.
+  double step_scale = 0.9;
   uint64_t item_id = 0;
   std::string name;
   std::string collection;
