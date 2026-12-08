@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long the test waits for each step before failing.
-const WAIT: Duration = Duration::from_secs(20);
+/// How long the test waits for each step before failing. `test-all.sh` runs
+/// every test program at once, and the stand-in helper can wait behind the
+/// Cycles renders in the other programs, so allow the same 60 s the helper
+/// itself gets; a genuinely stuck helper still fails here.
+const WAIT: Duration = Duration::from_secs(60);
 /// The frame's size.
 const W: u32 = 8;
 const H: u32 = 6;

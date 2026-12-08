@@ -81,6 +81,7 @@ pub(crate) fn sections(tab: &str) -> &'static [Section] {
                     "Smoothing Angle",
                     "Double Sided",
                     "Rounded Edge Width",
+                    "Rounded Edge Roundness",
                     "Rounded Edge Angle",
                     "Round Same Surface Only",
                 ],

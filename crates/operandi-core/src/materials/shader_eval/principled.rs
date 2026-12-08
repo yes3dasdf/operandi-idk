@@ -115,7 +115,7 @@ pub struct Principled {
     /// becomes an outer mix with a clear Transparent BSDF instead.
     pub see_through: Option<SeeThrough>,
     /// Rounded Edge Width in metres (Cycles' Bevel normal), `None` for 0.
-    pub rounded_edge: Option<f64>,
+    pub rounded_edge: Option<RoundedEdge>,
     /// The topmost Material's Coat Darkening (OpenPBR, linear 0..1). Not an
     /// input Cycles can drive; tetopath's `coatDarkening` channel reads it.
     pub coat_darkening: f64,
@@ -136,6 +136,15 @@ pub struct Principled {
     /// Material values the render's outputs write (material_values.rs),
     /// empty unless asked for with [`Surface::principled_with_values`].
     pub values: Vec<(crate::material_values::MaterialValue, Expr)>,
+}
+
+/// A rounded-edge bevel: its width in metres and how round the profile is
+/// (0 a chamfer, 1 a full round). Cycles' Bevel has the width only; the
+/// roundness drives tetopath's `roundEdgesRoundness`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundedEdge {
+    pub width: f64,
+    pub roundness: f64,
 }
 
 /// What the see-through part of a transparent surface is made of.
@@ -361,7 +370,11 @@ impl Surface {
         let rounded_edge = c(Ch::RoundedEdge)
             .constant()
             .map(|v| v[0])
-            .filter(|&w| w > 0.);
+            .filter(|&w| w > 0.)
+            .map(|width| RoundedEdge {
+                width,
+                roundness: self.rounded_edge_roundness,
+            });
         // Beer's law inside a see-through part (OPM-03, OpenPBR
         // transmission_depth/scatter; Absorption Distance spec AD-01..03):
         // light keeps T^(x/D) after x metres inside. Index 1 surfaces

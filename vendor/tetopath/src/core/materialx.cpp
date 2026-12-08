@@ -1855,9 +1855,7 @@ bool map_pbr_surface(const mx::NodePtr& shader,
   }
   if (diffuse_roughness > 1e-6) {
     EntryBuilder::set_string(material, "diffuseModel", "OrenNayar");
-    report.approximation(
-        material_name, category + ".diffuse_roughness",
-        "mapped to the OrenNayar diffuse model; the magnitude is not carried");
+    EntryBuilder::set_float(material, "diffuseRoughness", diffuse_roughness);
   }
   if (emission_weight > 1e-9 && emission_ok) {
     EntryBuilder::set_float(material, "emissionWeight", emission_weight);
@@ -2100,10 +2098,7 @@ bool map_standard_surface(const mx::NodePtr& shader,
   }
   if (diffuse_roughness > 1e-6) {
     EntryBuilder::set_string(material, "diffuseModel", "OrenNayar");
-    report.approximation(
-        material_name, "standard_surface.diffuse_roughness",
-        "mapped to the OrenNayar diffuse model; roughness magnitude is not "
-        "carried because tetopath's diffuse model has no separate parameter");
+    EntryBuilder::set_float(material, "diffuseRoughness", diffuse_roughness);
   }
   const bool emission_ok =
       emission_foldable(shader, {"emission", "emission_color"});

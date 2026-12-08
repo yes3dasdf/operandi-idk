@@ -37,15 +37,44 @@ struct PlanPlane {
 // parameter block below is its uniform layout.
 // The same record is flattened for the Metal transport; see `OslSdf` in
 // src/gpu/kernels.metal.
+// The fixed warp stack (Phase G / S1). A warp deforms the query point once
+// before the base program, in list order; the DE is then multiplied by the
+// accumulated distance scale (see osl_sdf.h). The GPU record carries each
+// warp as one float4: kind, axis code, amount, amount2.
+inline constexpr int kSdfMaxWarps = 16;
+inline constexpr int kWarpMirror = 0;
+inline constexpr int kWarpRotate = 1;
+inline constexpr int kWarpScale = 2;
+inline constexpr int kWarpBoxFold = 3;
+inline constexpr int kWarpSphereFold = 4;
+inline constexpr int kWarpTwist = 5;
+inline constexpr int kWarpBend = 6;
+inline constexpr int kWarpRepeat = 7;
+inline constexpr int kWarpAxisX = 0;
+inline constexpr int kWarpAxisY = 1;
+inline constexpr int kWarpAxisZ = 2;
+inline constexpr int kWarpAxisXY = 3;
+inline constexpr int kWarpAxisXZ = 4;
+inline constexpr int kWarpAxisYZ = 5;
+inline constexpr int kWarpAxisXYZ = 6;
+
+struct PlanWarp {
+  int kind = kWarpMirror;
+  int axis = kWarpAxisXYZ;
+  double amount = 0.0;
+  double amount2 = 0.0;
+};
+
 struct PlanSdf {
   Vec3 bounds_min{-1.5, -1.5, -1.5};
   Vec3 bounds_max{1.5, 1.5, 1.5};
-  int program = 0;  // 0 = Mandelbulb .. 11 = Kleinian (osl_sdf.h)
+  int program = 0;  // 0 = Mandelbulb .. 18 = planar escape-time relief (osl_sdf.h)
   double epsilon = 1e-3;
   int max_steps = 128;
   double max_distance = 100.0;
   int material = -1;
-  // Built-in program uniforms (animated without a recompile).
+  // Built-in program uniforms (animated without a recompile). Program 17
+  // (periodic surface) reads `power` as its frequency.
   double power = 8.0;
   int iterations = 10;
   Vec3 center{0, 0, 0};
@@ -54,14 +83,29 @@ struct PlanSdf {
   // Program 2 (quaternion Julia): the constant c = (x, y, z, w). Program 3
   // (Mandelbox): the box fold scale and the sphere fold radii. Program 6
   // (Mandelbulb Julia) reads c.xyz; programs 4 and 10 read w as the slice.
+  // Program 1 (Menger sponge) keeps its fold period in c[0].
+  // Program 13 (Koch prism) keeps its slab half-thickness in c[0]; program 15
+  // (Koch surface) uses the same slot for the shell's half-thickness.
+  // Program 14 (polyhedral KIFS) keeps its scale-and-translate offset in
+  // c.xyz and reads the scale step from `fold_scale`.
+  // Program 16 (bicomplex Julia) reads all four as its fixed constant c; its
+  // slice value rides `fixed_radius`, which program 16 does not otherwise use.
+  // Program 17 (periodic surface) keeps its shell half-thickness in c[0].
+  // Program 18 (planar relief) keeps its slab half-thickness in c[0].
   double julia_c[4] = {-0.2, 0.6, 0.2, 0.2};
+  // Program 3 (Mandelbox): the box scale, negative for the classic -1.5.
+  // Program 14 (polyhedral KIFS): the scale step S, 1 < S <= 4.
   double fold_scale = -1.5;
   double min_radius = 0.5;
+  // Program 3 (Mandelbox): the sphere-fold outer radius, greater than
+  // min_radius. Program 16 (bicomplex Julia): the fixed fourth coordinate of
+  // the starting point, so a 3D slice of the 4D Julia set.
   double fixed_radius = 1.0;
-  // Program 11 (Kleinian): the sphere-inversion radius R (the DE uses R*R),
-  // the similarity scale S, and the translation offset in julia_c.xyz.
-  // `min_radius` clamps the inversion so the derivative stays finite. The
-  // fold is the plane reflection abs(p) (the catalogue's convention).
+  // Programs 11 (Kleinian) and 12 (Apollonian): the sphere-inversion radius
+  // R (the DE uses R*R), the similarity scale S, and the translation offset
+  // in julia_c.xyz. `min_radius` clamps the inversion so the derivative stays
+  // finite. Kleinian folds with abs(p); Apollonian folds with the tetrahedral
+  // mirror planes (the catalogue's conventions).
   double inversion_radius = 1.0;
   double similarity_scale = 2.0;
   // Program 3 (Mandelbox): the box-fold limit L. 1 is the classic box; a
@@ -70,7 +114,14 @@ struct PlanSdf {
   // Programs 2 and 4 (quaternion): the step variant before the power.
   // 0 standard, 1 conjugate (Tricorn/Mandelbar), 2 component-wise abs
   // (Burning Ship flavour), 3 Celtic (abs on the product's real part).
+  // Program 17 (periodic surface): the surface kind, 0 gyroid, 1 Schwarz P,
+  // 2 Schwarz D. (Same `meta2.x` lane; the frequency is `power`.)
+  // Program 18 (planar relief): the set, 0 Mandelbrot, 1 Burning Ship,
+  // 2 Tricorn, 3 Celtic, 4 Buffalo.
   int variant = 0;
+  // Program 14 (polyhedral KIFS): the fold mode, carried in `meta2.w`.
+  // 0 tetrahedron, 1 octahedron, 2 dodecahedron, 3 icosahedron.
+  int polyhedron = 0;
   // Program 3 (Mandelbox): rotate z once per iteration, about
   // julia_c.xyz (the axis) by julia_c.w radians. `rotate` keeps an unset
   // julia_c inert, so old scenes render exactly as before.
@@ -79,6 +130,9 @@ struct PlanSdf {
   // are not exact bounds (the anti-holomorphic and bicomplex families) need
   // a lower value; 0.9 is the historical step for every program.
   double step_scale = 0.9;
+  // Phase G / S1: domain warps applied once to the local query point before
+  // the base program, in order. Empty keeps every earlier scene's shape.
+  std::vector<PlanWarp> warps;
   uint64_t item_id = 0;
   std::string name;
   std::string collection;

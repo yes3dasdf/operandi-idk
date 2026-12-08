@@ -214,6 +214,11 @@ int main() {
          "constant scalar arithmetic folds through nodegraph outputs");
       ok(string_channel(*material, "model", "") == "Metal",
          "folded metalness selects the Metal model");
+      ok(string_channel(*material, "diffuseModel", "") == "OrenNayar",
+         "diffuse_roughness selects the OrenNayar model");
+      ok(std::fabs(float_channel(*material, "diffuseRoughness", -1.0) - 0.35) <
+             1e-9,
+         "diffuse_roughness carries its magnitude, not just the model");
     }
   }
 

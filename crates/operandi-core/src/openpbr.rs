@@ -293,6 +293,7 @@ pub const CHANNELS: &[(&str, Identity)] = {
         ("Subsurface Phase", O(SubsurfaceScatterAnisotropy, Phase)),
         ("Rounded Edge Width", X),
         ("Rounded Edge Angle", X),
+        ("Rounded Edge Roundness", X),
         ("Round Same Surface Only", X),
         ("Clip Enable", X),
         ("Matte", X),
@@ -438,7 +439,11 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         controls: &["Rounded Edge Width"],
-        rows: &["Rounded Edge Angle", "Round Same Surface Only"],
+        rows: &[
+            "Rounded Edge Roundness",
+            "Rounded Edge Angle",
+            "Round Same Surface Only",
+        ],
         off: |m| m.more.rounded_edge_width == 0.,
         reason: "No effect while Rounded Edge Width is 0",
     },
@@ -789,6 +794,9 @@ pub fn from_material(m: &MaterialChannels) -> (Values, Vec<String>) {
     }
     if m.more.rounded_edge_width > 0. {
         losses.push("Rounded Edge Width".into());
+    }
+    if m.more.rounded_edge_width > 0. && (m.more.rounded_edge_roundness - 1.).abs() > 1e-9 {
+        losses.push("Rounded Edge Roundness".into());
     }
     (v, losses)
 }

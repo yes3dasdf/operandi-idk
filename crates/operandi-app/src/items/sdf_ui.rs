@@ -10,7 +10,10 @@
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::material::{DEFAULT_MATERIAL, is_default_name};
-use operandi_core::sdf::{SdfEdit, SdfItem, SdfProgram, SdfRow, SdfVariant};
+use operandi_core::sdf::{
+    MAX_SDF_WARPS, SdfEdit, SdfItem, SdfPeriodicSurface, SdfPlanarRelief, SdfPolyhedron,
+    SdfProgram, SdfRow, SdfVariant, SdfWarp, WarpAxis, WarpKind,
+};
 
 /// The Properties tab name for an SDF item (Mandelbulb, Menger Sponge, ...).
 pub(crate) fn tab_name(sdf: &SdfItem) -> &'static str {
@@ -53,26 +56,34 @@ impl Operandi {
                             },
                         );
                     }
-                    count(
-                        ui,
-                        "Iterations",
-                        &mut next.iterations,
-                        1..=64,
-                        0.2,
-                        match current.program {
-                            SdfProgram::MengerSponge => {
-                                "Menger fold depth; 5 is the classic sponge"
-                            }
-                            SdfProgram::Mandelbox => "Mandelbox fold steps",
-                            SdfProgram::Sierpinski => "Tetrahedron fold depth; 12 is fine detail",
-                            SdfProgram::BulbJulia => "Triplex estimator steps",
-                            SdfProgram::BurningShip
-                            | SdfProgram::Mandelbar
-                            | SdfProgram::Celtic
-                            | SdfProgram::Bicomplex => "Escape-time estimator steps",
-                            _ => "Distance-estimator steps per march step",
-                        },
-                    );
+                    if current.program.uses(SdfRow::Iterations) {
+                        count(
+                            ui,
+                            "Iterations",
+                            &mut next.iterations,
+                            1..=64,
+                            0.2,
+                            match current.program {
+                                SdfProgram::MengerSponge => {
+                                    "Menger fold depth; 5 is the classic sponge"
+                                }
+                                SdfProgram::Mandelbox => "Mandelbox fold steps",
+                                SdfProgram::Sierpinski => {
+                                    "Tetrahedron fold depth; 12 is fine detail"
+                                }
+                                SdfProgram::Polyhedral => {
+                                    "Kaleidoscopic fold steps; more is finer"
+                                }
+                                SdfProgram::BulbJulia => "Triplex estimator steps",
+                                SdfProgram::BurningShip
+                                | SdfProgram::Mandelbar
+                                | SdfProgram::Celtic
+                                | SdfProgram::Bicomplex
+                                | SdfProgram::BicomplexJulia => "Escape-time estimator steps",
+                                _ => "Distance-estimator steps per march step",
+                            },
+                        );
+                    }
                     if current.program.uses(SdfRow::Bailout) {
                         number(
                             ui,
@@ -107,6 +118,86 @@ impl Operandi {
                              (Burning Ship) or Celtic",
                         );
                     }
+                    if current.program.uses(SdfRow::Polyhedron) {
+                        ui.horizontal(|ui| {
+                            crate::option_row::label(ui, "Polyhedron");
+                            crate::option_row::fill(ui, |ui| {
+                                ComboBox::from_id_salt(("sdf-polyhedron", item.id))
+                                    .selected_text(next.polyhedron.label())
+                                    .show_ui(ui, |ui| {
+                                        for solid in SdfPolyhedron::ALL {
+                                            ui.selectable_value(
+                                                &mut next.polyhedron,
+                                                solid,
+                                                solid.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "The solid whose face planes the fold mirrors across; \
+                             changing it reframes the offset unless you have tuned it",
+                        );
+                    }
+                    if current.program.uses(SdfRow::Surface) {
+                        ui.horizontal(|ui| {
+                            crate::option_row::label(ui, "Surface");
+                            crate::option_row::fill(ui, |ui| {
+                                ComboBox::from_id_salt(("sdf-surface", item.id))
+                                    .selected_text(next.periodic_surface.label())
+                                    .show_ui(ui, |ui| {
+                                        for kind in SdfPeriodicSurface::ALL {
+                                            ui.selectable_value(
+                                                &mut next.periodic_surface,
+                                                kind,
+                                                kind.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "The periodic minimal surface: gyroid, Schwarz P or Schwarz D",
+                        );
+                    }
+                    if current.program.uses(SdfRow::Frequency) {
+                        number(
+                            ui,
+                            "Frequency",
+                            &mut next.power,
+                            operandi_core::sdf::PERIODIC_FREQUENCY_MIN
+                                ..=operandi_core::sdf::PERIODIC_FREQUENCY_MAX,
+                            0.05,
+                            "",
+                            "Surface frequency; higher repeats the pattern more often",
+                        );
+                    }
+                    if current.program.uses(SdfRow::PlanarKind) {
+                        ui.horizontal(|ui| {
+                            crate::option_row::label(ui, "Set");
+                            crate::option_row::fill(ui, |ui| {
+                                ComboBox::from_id_salt(("sdf-planar-kind", item.id))
+                                    .selected_text(next.planar_relief.label())
+                                    .show_ui(ui, |ui| {
+                                        for kind in SdfPlanarRelief::ALL {
+                                            ui.selectable_value(
+                                                &mut next.planar_relief,
+                                                kind,
+                                                kind.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "The 2D escape-time set: Mandelbrot, Burning Ship, \
+                             Tricorn, Celtic or Buffalo, extruded into a slab",
+                        );
+                    }
                     if current.program.uses(SdfRow::JuliaC) {
                         for (label, index) in [
                             ("Julia C X", 0),
@@ -120,6 +211,8 @@ impl Operandi {
                                 } else {
                                     "Triplex constant c of the Mandelbulb Julia set"
                                 }
+                            } else if current.program == SdfProgram::BicomplexJulia {
+                                "Bicomplex constant c; the square uses all four components"
                             } else {
                                 "Quaternion constant of the Julia set"
                             };
@@ -135,44 +228,86 @@ impl Operandi {
                         }
                     }
                     if current.program.uses(SdfRow::SliceW) {
-                        number(
-                            ui,
-                            "Slice W",
-                            &mut next.julia_c[3],
-                            -2.0..=2.0,
-                            0.005,
-                            "",
-                            "Quaternion w of the 3D slice; 0 is the usual section",
-                        );
+                        if current.program == SdfProgram::BicomplexJulia {
+                            number(
+                                ui,
+                                "Slice W",
+                                &mut next.slice_w,
+                                -2.0..=2.0,
+                                0.005,
+                                "",
+                                "Fixed fourth coordinate of the starting point, \
+                                 a 3D slice of the 4D Julia set",
+                            );
+                        } else {
+                            number(
+                                ui,
+                                "Slice W",
+                                &mut next.julia_c[3],
+                                -2.0..=2.0,
+                                0.005,
+                                "",
+                                "W of the 3D slice; 0 is the usual section",
+                            );
+                        }
                     }
                     if current.program.uses(SdfRow::FoldScale) {
+                        let polyhedral = current.program == SdfProgram::Polyhedral;
                         number(
                             ui,
                             "Fold Scale",
                             &mut next.fold_scale,
-                            -4.0..=4.0,
+                            if polyhedral {
+                                1.01..=4.0
+                            } else {
+                                -4.0..=4.0
+                            },
                             0.05,
                             "",
-                            "Mandelbox scale; at least 1 in magnitude, the classic is -1.5",
+                            if polyhedral {
+                                "Scale step of the kaleidoscopic fold; 2 is the classic ratio"
+                            } else {
+                                "Mandelbox scale; at least 1 in magnitude, the classic is -1.5"
+                            },
                         );
-                        number(
-                            ui,
-                            "Min Radius",
-                            &mut next.min_radius,
-                            0.001..=10.0,
-                            0.01,
-                            "",
-                            "Mandelbox sphere-fold inner radius",
-                        );
-                        number(
-                            ui,
-                            "Fixed Radius",
-                            &mut next.fixed_radius,
-                            0.001..=10.0,
-                            0.01,
-                            "",
-                            "Mandelbox sphere-fold outer radius; greater than Min Radius",
-                        );
+                        if current.program.uses(SdfRow::MinRadius) {
+                            number(
+                                ui,
+                                "Min Radius",
+                                &mut next.min_radius,
+                                0.001..=10.0,
+                                0.01,
+                                "",
+                                "Mandelbox sphere-fold inner radius",
+                            );
+                        }
+                        if current.program.uses(SdfRow::FixedRadius) {
+                            number(
+                                ui,
+                                "Fixed Radius",
+                                &mut next.fixed_radius,
+                                0.001..=10.0,
+                                0.01,
+                                "",
+                                "Mandelbox sphere-fold outer radius; greater than Min Radius",
+                            );
+                        }
+                        if polyhedral {
+                            // The KIFS offset moves the folded point each
+                            // iteration; each solid has a framing preset.
+                            for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)]
+                            {
+                                number(
+                                    ui,
+                                    label,
+                                    &mut next.julia_c[index],
+                                    -4.0..=4.0,
+                                    0.01,
+                                    "",
+                                    "Translation offset of the scale-and-fold step",
+                                );
+                            }
+                        }
                     }
                     if current.program.uses(SdfRow::BoxLimit) {
                         number(
@@ -218,7 +353,39 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::InversionRadius) {
-                        kleinian_rows(ui, &mut next);
+                        inversion_rows(ui, &mut next);
+                    }
+                    if current.program.uses(SdfRow::HalfThickness) {
+                        // The Koch prism's slab and the periodic surface's
+                        // shell half-thickness ride the unused `julia_c[0]`
+                        // (tetopath reads `juliaC.x`).
+                        number(
+                            ui,
+                            "Half Thickness",
+                            &mut next.julia_c[0],
+                            0.001..=1.0,
+                            0.01,
+                            "",
+                            if current.program == SdfProgram::PeriodicSurface {
+                                "Half the shell's thickness; zero would be an invisible sheet"
+                            } else {
+                                "Half the prism's extruded depth along z"
+                            },
+                        );
+                    }
+                    if current.program.uses(SdfRow::FoldOffset) {
+                        // The Menger sponge's fold period (the catalogue's
+                        // "fold offset"); 2 is the classic sponge.
+                        number(
+                            ui,
+                            "Fold Offset",
+                            &mut next.menger_fold,
+                            operandi_core::sdf::MENGER_FOLD_OFFSET_MIN
+                                ..=operandi_core::sdf::MENGER_FOLD_OFFSET_MAX,
+                            0.01,
+                            "",
+                            "Menger fold period; 2 is the classic sponge, lower widens the tunnels",
+                        );
                     }
                     number(
                         ui,
@@ -264,6 +431,200 @@ impl Operandi {
                         "",
                         "World size of the field before the item's own uniform scale",
                     );
+                },
+            );
+        });
+        crate::form::rows::section(ui, "Warps", false, |ui| {
+            ui.gated_ui(
+                crate::unavailable::unless(
+                    self.editor.session.live.is_none(),
+                    crate::unavailable::TOOL_ACTIVE,
+                ),
+                |ui| {
+                    if next.warps.is_empty() {
+                        crate::form::rows::note(
+                            ui,
+                            "No warps: the base program is unmoved. A warp deforms \
+                             the query point before it, in list order.",
+                        );
+                    }
+                    let mut remove = None;
+                    let mut move_up = None;
+                    let mut move_down = None;
+                    for index in 0..next.warps.len() {
+                        let mut warp = next.warps[index].clone();
+                        let id = egui::Id::new(("sdf-warp", item.id, index));
+                        crate::option_row::field_row(ui, &format!("Warp {}", index + 1), |ui| {
+                            ComboBox::from_id_salt(("sdf-warp-kind", id))
+                                .selected_text(warp.kind.label())
+                                .show_ui(ui, |ui| {
+                                    for kind in WarpKind::ALL {
+                                        ui.selectable_value(&mut warp.kind, kind, kind.label());
+                                    }
+                                });
+                        });
+                        if warp.kind != next.warps[index].kind {
+                            // A new kind starts from its own working defaults;
+                            // a value from the old kind could make it invalid.
+                            warp = SdfWarp::of_kind(warp.kind);
+                        }
+                        if warp.kind.uses_axis() {
+                            let hint = match warp.kind {
+                                WarpKind::Mirror | WarpKind::Repeat => {
+                                    "The axes the field is folded or repeated on"
+                                }
+                                _ => "The direction the warp turns about",
+                            };
+                            crate::option_row::field_row(ui, "Axis", |ui| {
+                                ComboBox::from_id_salt(("sdf-warp-axis", id))
+                                    .selected_text(warp.axis.label())
+                                    .show_ui(ui, |ui| {
+                                        for axis in WarpAxis::ALL {
+                                            ui.selectable_value(&mut warp.axis, axis, axis.label());
+                                        }
+                                    });
+                            })
+                            .response
+                            .on_hover_text(hint);
+                        }
+                        match warp.kind {
+                            WarpKind::Mirror => {}
+                            WarpKind::Rotate => number(
+                                ui,
+                                "Angle",
+                                &mut warp.amount,
+                                -360.0..=360.0,
+                                1.0,
+                                "°",
+                                "Rotation about the axis, in degrees",
+                            ),
+                            WarpKind::Scale => number(
+                                ui,
+                                "Factor",
+                                &mut warp.amount,
+                                0.01..=100.0,
+                                0.01,
+                                "",
+                                "Point scale; greater than 1 shrinks the field, less than 1 grows it",
+                            ),
+                            WarpKind::BoxFold => number(
+                                ui,
+                                "Limit",
+                                &mut warp.amount,
+                                0.01..=100.0,
+                                0.01,
+                                "",
+                                "Half-width of the box points are reflected out of",
+                            ),
+                            WarpKind::SphereFold => {
+                                number(
+                                    ui,
+                                    "Min Radius",
+                                    &mut warp.amount,
+                                    0.001..=100.0,
+                                    0.01,
+                                    "",
+                                    "Points inside this radius are scaled to the fixed radius",
+                                );
+                                number(
+                                    ui,
+                                    "Fixed Radius",
+                                    &mut warp.amount2,
+                                    0.002..=100.0,
+                                    0.01,
+                                    "",
+                                    "Outer sphere-fold radius; greater than Min Radius",
+                                );
+                            }
+                            WarpKind::Twist => number(
+                                ui,
+                                "Angle",
+                                &mut warp.amount,
+                                -360.0..=360.0,
+                                1.0,
+                                "°",
+                                "Twist per unit along the axis, in degrees",
+                            ),
+                            WarpKind::Bend => number(
+                                ui,
+                                "Radius",
+                                &mut warp.amount,
+                                0.01..=100.0,
+                                0.01,
+                                "",
+                                "Bend radius; smaller bends tighter",
+                            ),
+                            WarpKind::Repeat => number(
+                                ui,
+                                "Spacing",
+                                &mut warp.amount,
+                                0.01..=100.0,
+                                0.01,
+                                "",
+                                "Distance between repeats on the masked axes",
+                            ),
+                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .gated(
+                                    crate::unavailable::unless(
+                                        index > 0,
+                                        "This warp is already first",
+                                    ),
+                                    egui::Button::new("↑").small(),
+                                )
+                                .on_hover_text("Move this warp earlier")
+                                .clicked()
+                            {
+                                move_up = Some(index);
+                            }
+                            if ui
+                                .gated(
+                                    crate::unavailable::unless(
+                                        index + 1 < next.warps.len(),
+                                        "This warp is already last",
+                                    ),
+                                    egui::Button::new("↓").small(),
+                                )
+                                .on_hover_text("Move this warp later")
+                                .clicked()
+                            {
+                                move_down = Some(index);
+                            }
+                            if ui
+                                .small_button("Remove")
+                                .on_hover_text("Remove this warp")
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                        });
+                        next.warps[index] = warp;
+                    }
+                    if let Some(index) = remove {
+                        next.warps.remove(index);
+                    } else if let Some(index) = move_up {
+                        next.warps.swap(index, index - 1);
+                    } else if let Some(index) = move_down {
+                        next.warps.swap(index, index + 1);
+                    }
+                    if next.warps.len() < MAX_SDF_WARPS {
+                        ui.horizontal(|ui| {
+                            ui.menu_button("Add Warp ⏷", |ui| {
+                                for kind in WarpKind::ALL {
+                                    if ui.button(kind.label()).clicked() {
+                                        next.warps.push(SdfWarp::of_kind(kind));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    } else {
+                        crate::form::rows::note(
+                            ui,
+                            &format!("At most {MAX_SDF_WARPS} warps are allowed."),
+                        );
+                    }
                 },
             );
         });
@@ -425,16 +786,34 @@ fn changed_edits(
 ) -> Vec<SdfEdit> {
     let mut edits = Vec::new();
     if to.power != from.power {
-        edits.push(SdfEdit::Power(to.power));
+        // The periodic surface stores its frequency in `power`; the edit's
+        // row name follows what the panel shows.
+        if to.program.uses(SdfRow::Frequency) {
+            edits.push(SdfEdit::Frequency(to.power));
+        } else {
+            edits.push(SdfEdit::Power(to.power));
+        }
     }
     if to.iterations != from.iterations {
         edits.push(SdfEdit::Iterations(to.iterations));
+    }
+    if to.menger_fold != from.menger_fold {
+        edits.push(SdfEdit::FoldOffset(to.menger_fold));
     }
     if to.bailout != from.bailout {
         edits.push(SdfEdit::Bailout(to.bailout));
     }
     if to.variant != from.variant {
         edits.push(SdfEdit::Variant(to.variant));
+    }
+    if to.polyhedron != from.polyhedron {
+        edits.push(SdfEdit::Polyhedron(to.polyhedron));
+    }
+    if to.periodic_surface != from.periodic_surface {
+        edits.push(SdfEdit::Surface(to.periodic_surface));
+    }
+    if to.planar_relief != from.planar_relief {
+        edits.push(SdfEdit::PlanarKind(to.planar_relief));
     }
     if to.julia_c != from.julia_c {
         if to.program.uses(SdfRow::JuliaC) {
@@ -447,10 +826,15 @@ fn changed_edits(
                 to.julia_c[1],
                 to.julia_c[2],
             ]));
+        } else if to.program.uses(SdfRow::HalfThickness) && to.julia_c[0] != from.julia_c[0] {
+            edits.push(SdfEdit::HalfThickness(to.julia_c[0]));
         }
     }
     if to.fold_scale != from.fold_scale {
         edits.push(SdfEdit::FoldScale(to.fold_scale));
+    }
+    if to.slice_w != from.slice_w && to.program.uses(SdfRow::SliceW) {
+        edits.push(SdfEdit::SliceW(to.slice_w));
     }
     if to.min_radius != from.min_radius {
         edits.push(SdfEdit::MinRadius(to.min_radius));
@@ -491,6 +875,7 @@ fn changed_edits(
     if to.scale != from.scale {
         edits.push(SdfEdit::Scale(to.scale));
     }
+    edits.extend(warp_edits(&from.warps, &to.warps));
     if to.bounds_min != from.bounds_min {
         edits.push(SdfEdit::BoundsMin(to.bounds_min));
     }
@@ -503,7 +888,45 @@ fn changed_edits(
     edits
 }
 
-fn kleinian_rows(ui: &mut Ui, next: &mut SdfItem) {
+/// The warp-list edits that turn `from` into `to`, in stack order. The panel
+/// appends at the end, removes anywhere and moves with the arrows, so the
+/// common frames are one edit; a mixed frame falls back to updates in place.
+fn warp_edits(from: &[SdfWarp], to: &[SdfWarp]) -> Vec<SdfEdit> {
+    let mut edits = Vec::new();
+    let mut stack: Vec<SdfWarp> = from.to_vec();
+    while stack.len() < to.len() {
+        let index = stack.len();
+        edits.push(SdfEdit::AddWarp(to[index].clone()));
+        stack.push(to[index].clone());
+    }
+    while stack.len() > to.len() {
+        let removed = (0..stack.len()).find(|&i| {
+            let mut probe = stack.clone();
+            probe.remove(i);
+            probe == to
+        });
+        let index = removed.unwrap_or(stack.len() - 1);
+        edits.push(SdfEdit::RemoveWarp(index));
+        stack.remove(index);
+    }
+    for index in 0..to.len() {
+        if stack[index] == to[index] {
+            continue;
+        }
+        let moved = (index + 1..stack.len()).find(|&j| stack[j] == to[index]);
+        if let Some(from) = moved {
+            edits.push(SdfEdit::MoveWarp { from, to: index });
+            let warp = stack.remove(from);
+            stack.insert(index, warp);
+        } else {
+            edits.push(SdfEdit::UpdateWarp(index, to[index].clone()));
+            stack[index] = to[index].clone();
+        }
+    }
+    edits
+}
+
+fn inversion_rows(ui: &mut Ui, next: &mut SdfItem) {
     number(
         ui,
         "Inversion Radius",
@@ -520,7 +943,7 @@ fn kleinian_rows(ui: &mut Ui, next: &mut SdfItem) {
         0.001..=10.0,
         0.01,
         "",
-        "Scale of the similarity step; 2 is the classic Kleinian value",
+        "Scale of the similarity step; 2 is the classic Kleinian and Apollonian value",
     );
     for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)] {
         number(
@@ -624,6 +1047,65 @@ mod tests {
     }
 
     #[test]
+    fn warp_edits_add_remove_move_and_update_one_step_each() {
+        let mirror = SdfWarp::of_kind(WarpKind::Mirror);
+        let twist = SdfWarp::of_kind(WarpKind::Twist);
+        let rotate = SdfWarp {
+            kind: WarpKind::Rotate,
+            axis: WarpAxis::Y,
+            amount: 90.0,
+            amount2: 0.0,
+        };
+
+        let from: Vec<SdfWarp> = Vec::new();
+        assert_eq!(
+            warp_edits(&from, std::slice::from_ref(&mirror)),
+            [SdfEdit::AddWarp(mirror.clone())]
+        );
+        assert_eq!(
+            warp_edits(
+                std::slice::from_ref(&mirror),
+                &[mirror.clone(), twist.clone()]
+            ),
+            [SdfEdit::AddWarp(twist.clone())]
+        );
+        assert_eq!(
+            warp_edits(
+                &[mirror.clone(), twist.clone()],
+                std::slice::from_ref(&twist)
+            ),
+            [SdfEdit::RemoveWarp(0)]
+        );
+        assert_eq!(
+            warp_edits(
+                &[mirror.clone(), twist.clone()],
+                &[twist.clone(), mirror.clone()]
+            ),
+            [SdfEdit::MoveWarp { from: 1, to: 0 }]
+        );
+        assert_eq!(
+            warp_edits(
+                &[mirror.clone(), twist.clone()],
+                &[mirror.clone(), rotate.clone()]
+            ),
+            [SdfEdit::UpdateWarp(1, rotate.clone())]
+        );
+        assert!(
+            warp_edits(std::slice::from_ref(&mirror), std::slice::from_ref(&mirror)).is_empty()
+        );
+
+        // The edits apply cleanly in order, so the panel and the core agree.
+        let mut sdf = SdfItem::default();
+        for edit in warp_edits(&[], &[mirror.clone(), twist.clone()]) {
+            sdf.apply(&edit).unwrap();
+        }
+        for edit in warp_edits(&[mirror, twist], std::slice::from_ref(&rotate)) {
+            sdf.apply(&edit).unwrap();
+        }
+        assert_eq!(sdf.warps, [rotate]);
+    }
+
+    #[test]
     fn changed_edits_names_the_material_row() {
         let from = SdfItem::default();
         let mut to = from.clone();
@@ -685,6 +1167,63 @@ mod tests {
                 SdfEdit::MinRadius(0.02),
                 SdfEdit::InversionRadius(1.2),
                 SdfEdit::SimilarityScale(2.5),
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_edits_names_the_polyhedron_before_a_tuned_offset() {
+        let from = SdfItem::for_program(SdfProgram::Polyhedral);
+        let mut to = from.clone();
+        to.polyhedron = SdfPolyhedron::Icosahedron;
+        // Only the solid changed, so the core snaps the offset to its preset.
+        assert_eq!(
+            changed_edits(&from, &to),
+            [SdfEdit::Polyhedron(SdfPolyhedron::Icosahedron)]
+        );
+        // A tuned offset and scale in the same frame follow the solid edit.
+        to.julia_c = [0.1, 0.2, 0.3, 0.0];
+        to.fold_scale = 2.5;
+        assert_eq!(
+            changed_edits(&from, &to),
+            [
+                SdfEdit::Polyhedron(SdfPolyhedron::Icosahedron),
+                SdfEdit::Offset([0.1, 0.2, 0.3]),
+                SdfEdit::FoldScale(2.5),
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_edits_names_the_menger_fold_offset() {
+        let from = SdfItem::for_program(SdfProgram::MengerSponge);
+        let mut to = from.clone();
+        to.menger_fold = 1.8;
+        to.iterations = 6;
+        assert_eq!(
+            changed_edits(&from, &to),
+            [SdfEdit::Iterations(6), SdfEdit::FoldOffset(1.8)]
+        );
+    }
+
+    #[test]
+    fn changed_edits_names_the_koch_half_thickness() {
+        let from = SdfItem::for_program(SdfProgram::Koch);
+        let mut to = from.clone();
+        to.julia_c[0] = 0.35;
+        to.iterations = 14;
+        assert_eq!(
+            changed_edits(&from, &to),
+            [SdfEdit::Iterations(14), SdfEdit::HalfThickness(0.35)]
+        );
+        // Bounds changes still land as their own rows.
+        to.bounds_max = [0.5, 0.5, 0.4];
+        assert_eq!(
+            changed_edits(&from, &to),
+            [
+                SdfEdit::Iterations(14),
+                SdfEdit::HalfThickness(0.35),
+                SdfEdit::BoundsMax([0.5, 0.5, 0.4]),
             ]
         );
     }

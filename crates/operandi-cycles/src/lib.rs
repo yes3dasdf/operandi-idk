@@ -9,6 +9,7 @@
 //! interface, so this crate only deals in plain arrays.
 use glam::{DMat4, DVec3};
 use operandi_core::Result;
+use operandi_core::sdf::{MENGER_FOLD_OFFSET_MAX, MENGER_FOLD_OFFSET_MIN, SdfProgram, SdfWarp};
 
 pub mod kit_outputs;
 pub mod kit_renderer;
@@ -102,7 +103,11 @@ impl RenderMesh {
 /// Mandelbulb, 1 the Menger sponge, 2 the quaternion Julia set, 3 the
 /// Mandelbox, 4 the quaternion Mandelbrot, 5 the Sierpinski tetrahedron,
 /// 6 the Mandelbulb Julia, 7 the Burning Ship, 8 the Mandelbar, 9 the
-/// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set). It has
+/// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set, 12 the
+/// Apollonian gasket, 13 the Koch snowflake prism, 14 the polyhedral KIFS,
+/// 15 the true 3D Koch surface, 16 the bicomplex Julia set, 17 the periodic
+/// surfaces (gyroid, Schwarz P/D) and 18 the planar escape-time relief).
+/// It has
 /// no mesh and no transform
 /// of its own: `center`, `scale` and the bounds already describe its world
 /// placement. Engines that cannot raymarch it (Cycles) ignore the list and
@@ -128,7 +133,10 @@ pub struct RenderSdf {
     pub bailout: f64,
     /// Julia constant (x, y, z, w): all four for program 2, only `w` for
     /// program 4 (the Mandelbrot's slice), x/y/z for program 6 (the triplex
-    /// constant) and only `w` for program 10 (the bicomplex slice).
+    /// constant), only `w` for program 10 (the bicomplex slice), all four for
+    /// program 16 (the bicomplex Julia constant) and only `x`
+    /// for programs 13, 15, 17 and 18 (the Koch prism's slab, the Koch
+    /// surface's shell, and the periodic and planar shells' half-thickness).
     pub julia_c: [f64; 4],
     /// Mandelbox box-fold scale (program 3); at least 1 in magnitude.
     pub fold_scale: f64,
@@ -141,15 +149,24 @@ pub struct RenderSdf {
     /// Quaternion step variant (programs 2 and 4): 0 standard, 1 conjugate,
     /// 2 abs, 3 Celtic.
     pub variant: u32,
+    /// The polyhedral KIFS's solid (program 14): 0 tetrahedron, 1 octahedron,
+    /// 2 dodecahedron, 3 icosahedron.
+    pub polyhedron: u32,
+    /// The periodic surface's kind (program 17): 0 gyroid, 1 Schwarz P,
+    /// 2 Schwarz D.
+    pub surface: u32,
+    /// The planar relief's 2D set (program 18): 0 Mandelbrot, 1 Burning Ship,
+    /// 2 Tricorn, 3 Celtic, 4 Buffalo.
+    pub planar_kind: u32,
     /// Mandelbox per-iteration rotation (program 3).
     pub rotate: bool,
     /// Mandelbox rotation axis (program 3); any nonzero direction.
     pub rotation_axis: [f64; 3],
     /// Mandelbox rotation per iteration in degrees (program 3).
     pub rotation_angle: f64,
-    /// Kleinian sphere-inversion radius (program 11), > 0.
+    /// Kleinian/Apollonian sphere-inversion radius (programs 11, 12), > 0.
     pub inversion_radius: f64,
-    /// Kleinian similarity scale (program 11), > 0.
+    /// Kleinian/Apollonian similarity scale (programs 11, 12), > 0.
     pub similarity_scale: f64,
     /// The item's name, for reports and scene item names.
     pub name: String,
@@ -161,6 +178,9 @@ pub struct RenderSdf {
     /// It is the same value a mesh with that tag carries, so the packet
     /// emits one Material for both.
     pub shader: Option<RenderShader>,
+    /// The item's fixed domain-warp stack, applied in order before the base
+    /// program. Empty keeps the raw program (and every earlier scene).
+    pub warps: Vec<SdfWarp>,
     /// Why the item's transform cannot place the field (rotation or
     /// non-uniform scale), when it cannot. A packet reports these instead
     /// of drawing a different shape.
@@ -172,9 +192,9 @@ impl RenderSdf {
     /// at load, but a caller can hand `Settings` anything. Rows a program
     /// does not use are not checked (the packet keeps their defaults).
     pub fn validate(&self) -> std::result::Result<(), String> {
-        if !matches!(self.program, 0..=11) {
+        if !matches!(self.program, 0..=18) {
             return Err(format!(
-                "program {} is not a built-in SDF program (0 Mandelbulb, 1 Menger sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, 6 Mandelbulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, 10 Bicomplex, 11 Kleinian)",
+                "program {} is not a built-in SDF program (0 Mandelbulb, 1 Menger sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, 6 Mandelbulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, 10 Bicomplex, 11 Kleinian, 12 Apollonian, 13 Koch, 14 Polyhedral KIFS, 15 Koch Surface, 16 Bicomplex Julia, 17 Periodic Surface, 18 Planar Relief)",
                 self.program
             ));
         }
@@ -196,6 +216,14 @@ impl RenderSdf {
             0 => {
                 positive(self.power, "power")?;
                 positive(self.bailout, "bailout")?;
+            }
+            1 => {
+                // The Menger sponge's fold period rides julia_c[0].
+                if !(MENGER_FOLD_OFFSET_MIN..=MENGER_FOLD_OFFSET_MAX).contains(&self.julia_c[0]) {
+                    return Err(format!(
+                        "foldOffset must be {MENGER_FOLD_OFFSET_MIN}..{MENGER_FOLD_OFFSET_MAX}"
+                    ));
+                }
             }
             2 => {
                 positive(self.power, "power")?;
@@ -257,12 +285,61 @@ impl RenderSdf {
                 positive(self.bailout, "bailout")?;
                 finite(self.julia_c[3], "sliceW")?;
             }
-            11 => {
+            11 | 12 => {
                 positive(self.inversion_radius, "inversionRadius")?;
                 positive(self.similarity_scale, "similarityScale")?;
                 positive(self.min_radius, "minRadius")?;
                 for (axis, value) in ["x", "y", "z"].iter().zip(&self.julia_c[..3]) {
                     finite(*value, &format!("offset {axis}"))?;
+                }
+            }
+            13 | 15 => {
+                // The Koch prism's slab and the Koch surface's shell keep
+                // their half-thickness in julia_c[0].
+                positive(self.julia_c[0], "halfThickness")?;
+            }
+            18 => {
+                // The planar relief's slab keeps its half-thickness in
+                // julia_c[0]; iterations and bailout are checked below/above.
+                positive(self.julia_c[0], "halfThickness")?;
+                positive(self.bailout, "bailout")?;
+                if self.planar_kind > 4 {
+                    return Err(
+                        "planarKind must be 0..4 (Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo)"
+                            .into(),
+                    );
+                }
+            }
+            16 => {
+                // The Bicomplex Julia keeps its full constant in julia_c and
+                // its slice in the Fixed Radius slot, which the program does
+                // not otherwise use.
+                positive(self.bailout, "bailout")?;
+                for (axis, value) in ["x", "y", "z", "w"].iter().zip(self.julia_c) {
+                    finite(value, &format!("juliaC {axis}"))?;
+                }
+                finite(self.fixed_radius, "sliceW")?;
+            }
+            14 => {
+                if self.polyhedron > 3 {
+                    return Err("polyhedron must be 0..3".into());
+                }
+                if !(self.fold_scale > 1.0 && self.fold_scale <= 4.0) {
+                    return Err("foldScale must be greater than 1 and at most 4".into());
+                }
+                for (axis, value) in ["x", "y", "z"].iter().zip(&self.julia_c[..3]) {
+                    finite(*value, &format!("offset {axis}"))?;
+                }
+            }
+            17 => {
+                // The periodic surface stores its frequency in `power` and
+                // its shell half-thickness in `julia_c[0]`.
+                positive(self.julia_c[0], "halfThickness")?;
+                if !(0.25..=8.0).contains(&self.power) {
+                    return Err("frequency must be 0.25..8".into());
+                }
+                if self.surface > 2 {
+                    return Err("surface must be 0..2 (gyroid, Schwarz P, Schwarz D)".into());
                 }
             }
             _ => {}
@@ -289,6 +366,17 @@ impl RenderSdf {
         }
         if self.center.iter().any(|v| !v.is_finite()) {
             return Err("center must be finite".into());
+        }
+        if self.warps.len() > operandi_core::sdf::MAX_SDF_WARPS {
+            return Err(format!(
+                "at most {} warps are allowed (got {})",
+                operandi_core::sdf::MAX_SDF_WARPS,
+                self.warps.len()
+            ));
+        }
+        for (index, warp) in self.warps.iter().enumerate() {
+            warp.validate()
+                .map_err(|e| format!("warp {} ({}): {e}", index + 1, warp.kind.label()))?;
         }
         Ok(())
     }
@@ -491,6 +579,9 @@ pub struct RenderShader {
     /// Rounded Edge Width in metres (0 = none) and the see-through
     /// absorption (colour, density per metre; density 0 = none).
     pub rounded_edge: f32,
+    /// How round the bevel profile is (0 a chamfer, 1 a full round).
+    /// Cycles has no such input; tetopath's `roundEdgesRoundness` reads it.
+    pub rounded_edge_roundness: f32,
     /// OpenPBR coat_darkening (linear 0..1): how strongly the coat
     /// attenuates the base. Cycles always darkens; tetopath's channel is
     /// written from this so both engines show the same material.
@@ -673,7 +764,8 @@ impl RenderShader {
                 },
                 fog: Fog::of(&p.shader),
             },
-            rounded_edge: p.rounded_edge.unwrap_or(0.0) as f32,
+            rounded_edge: p.rounded_edge.map_or(0.0, |r| r.width) as f32,
+            rounded_edge_roundness: p.rounded_edge.map_or(1.0, |r| r.roundness) as f32,
             coat_darkening: p.coat_darkening as f32,
             absorption: p
                 .absorption
@@ -1448,6 +1540,9 @@ pub struct SceneLight {
     pub shadow_bias: f64,
     /// tetopath only: an area light emits from both faces.
     pub two_sided: bool,
+    /// tetopath only: a helper card that bounces light into the scene
+    /// instead of lighting it directly. Cycles has no such flag.
+    pub bounce_card: bool,
     /// The light's part in the rig (tetopath's `role`).
     pub role: operandi_core::camera_light::LightRole,
     /// LP-20 / LP-21: the light's shape is seen in reflections /
@@ -1950,6 +2045,7 @@ pub fn light_volumes(scene: &Scene) -> Result<Vec<RenderMesh>> {
                 lightgroup: None,
                 look: SurfaceLook::default(),
                 rounded_edge: 0.0,
+                rounded_edge_roundness: 1.0,
                 coat_darkening: 1.0,
                 absorption: ([1.0; 3], 0.0),
                 scatter: ([1.0; 3], 0.0, 0.0),
@@ -2990,6 +3086,7 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
                         shadow_softness: 0.0,
                         shadow_bias: 0.0,
                         two_sided: false,
+                        bounce_card: false,
                         role: operandi_core::camera_light::LightRole::Other,
                         visible_to_reflection: false,
                         visible_to_refraction: false,
@@ -3062,6 +3159,7 @@ pub fn scene_lights(scene: &Scene) -> Vec<SceneLight> {
                     shadow_softness: light.shadow_softness,
                     shadow_bias: light.shadow_bias,
                     two_sided: light.two_sided,
+                    bounce_card: light.bounce_card,
                     role: light.role,
                     visible_to_reflection: light.stored.visible_to_reflection,
                     visible_to_refraction: light.stored.visible_to_refraction,
@@ -3256,6 +3354,7 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
         lightgroup: (!light.lpe_label.is_empty()).then(|| light.lpe_label.clone()),
         look: SurfaceLook::default(),
         rounded_edge: 0.0,
+        rounded_edge_roundness: 1.0,
         coat_darkening: 1.0,
         absorption: ([1.0; 3], 0.0),
         scatter: ([1.0; 3], 0.0, 0.0),
@@ -3623,12 +3722,33 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
             max_distance: sdf.max_distance,
             step_scale: sdf.step_scale,
             bailout: sdf.bailout,
-            julia_c: sdf.julia_c,
+            julia_c: {
+                // The Menger sponge's fold period rides the plan's
+                // `julia_c[0]`; the item keeps it in its own field so an
+                // older scene's default julia_c stays untouched.
+                let mut c = sdf.julia_c;
+                if sdf.program == SdfProgram::MengerSponge {
+                    c[0] = sdf.menger_fold;
+                }
+                c
+            },
             fold_scale: sdf.fold_scale,
             min_radius: sdf.min_radius,
-            fixed_radius: sdf.fixed_radius,
+            fixed_radius: if sdf.program == SdfProgram::BicomplexJulia {
+                // The bicomplex Julia's slice rides this unused slot in the
+                // plan (see `bicomplex_julia_distance`).
+                sdf.slice_w
+            } else {
+                sdf.fixed_radius
+            },
             box_limit: sdf.box_limit,
             variant: sdf.variant.tetopath_number(),
+            polyhedron: sdf.polyhedron.tetopath_number(),
+            // Program 17's kind; the packet emits it as `surfaceKind` and
+            // tetopath reads it from the same `meta2.x` lane as the variant.
+            surface: sdf.periodic_surface.tetopath_number(),
+            // Program 18's set; the packet emits it as `planarKind`.
+            planar_kind: sdf.planar_relief.tetopath_number(),
             rotate: sdf.rotate,
             rotation_axis: sdf.rotation_axis,
             rotation_angle: sdf.rotation_angle,
@@ -3637,6 +3757,7 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
             name: item.name.clone(),
             material: sdf.material.clone(),
             shader: surface.shader,
+            warps: sdf.warps.clone(),
             placement_problem: (!problems.is_empty()).then(|| {
                 format!(
                     "{} cannot be represented by the SDF field",
@@ -9281,6 +9402,7 @@ mod tests {
                 shadow_softness: 0.0,
                 shadow_bias: 0.0,
                 two_sided: false,
+                bounce_card: false,
                 role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: false,
                 visible_to_refraction: false,
@@ -9508,8 +9630,18 @@ mod tests {
         let sdf = &scene_sdfs(&scene)[0];
         assert_eq!(sdf.program, 1);
         assert_eq!(sdf.iterations, 5);
+        // The item's fold period rides julia_c[0]; the classic 2 is default.
+        assert_eq!(sdf.julia_c[0], 2.0);
         assert_eq!(sdf.placement_problem, None);
         sdf.validate().unwrap();
+        let mut folded = sdf.clone();
+        folded.julia_c[0] = 1.8;
+        folded.validate().unwrap();
+        folded.julia_c[0] = 1.5;
+        assert_eq!(
+            folded.validate().unwrap_err(),
+            "foldOffset must be 1.6..2.4"
+        );
     }
 
     #[test]
@@ -9523,6 +9655,196 @@ mod tests {
         assert_eq!(sdf.julia_c, [0.5, 0.5, 0.5, 0.0]);
         assert_eq!(sdf.min_radius, 0.01);
         sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_apollonian_rows() {
+        let mut scene = Scene::default();
+        scene.add_apollonian(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 12);
+        assert_eq!(sdf.inversion_radius, 1.0);
+        assert_eq!(sdf.similarity_scale, 2.0);
+        assert_eq!(sdf.julia_c, [1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(sdf.min_radius, 0.01);
+        assert_eq!(sdf.bounds_min, [-2.0; 3]);
+        sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_koch_rows() {
+        let mut scene = Scene::default();
+        scene.add_koch(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 13);
+        // The slab half-thickness rides julia_c[0].
+        assert_eq!(sdf.julia_c[0], 0.2);
+        assert_eq!(sdf.iterations, 12);
+        assert_eq!(sdf.bounds_min, [-0.4, -0.4, -0.3]);
+        assert_eq!(sdf.bounds_max, [0.4, 0.4, 0.3]);
+        sdf.validate().unwrap();
+        // A zero slab is refused.
+        let bad = RenderSdf {
+            julia_c: [0.0, 0.0, 0.0, 0.0],
+            ..sdf.clone()
+        };
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_koch_surface_rows() {
+        let mut scene = Scene::default();
+        scene.add_koch_surface(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 15);
+        // The shell's half-thickness rides julia_c[0].
+        assert_eq!(sdf.julia_c[0], 0.05);
+        assert_eq!(sdf.iterations, 12);
+        assert_eq!(sdf.bounds_min, [-0.8; 3]);
+        assert_eq!(sdf.bounds_max, [0.8; 3]);
+        sdf.validate().unwrap();
+        let bad = RenderSdf {
+            julia_c: [0.0, 0.0, 0.0, 0.0],
+            ..sdf.clone()
+        };
+        assert_eq!(
+            bad.validate().unwrap_err(),
+            "halfThickness must be greater than 0"
+        );
+        let bad = RenderSdf {
+            program: 19,
+            ..sdf.clone()
+        };
+        assert!(
+            bad.validate()
+                .unwrap_err()
+                .contains("not a built-in SDF program")
+        );
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_periodic_surface_rows() {
+        let mut scene = Scene::default();
+        scene.add_periodic_surface(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 17);
+        assert_eq!(sdf.surface, 0);
+        // The frequency rides the power slot, the shell half-thickness
+        // julia_c[0].
+        assert_eq!(sdf.power, 2.0);
+        assert_eq!(sdf.julia_c[0], 0.1);
+        assert_eq!(sdf.step_scale, 0.5);
+        assert_eq!(sdf.bounds_min, [-3.2; 3]);
+        assert_eq!(sdf.bounds_max, [3.2; 3]);
+        sdf.validate().unwrap();
+        // The shell must have thickness; the frequency stays in range; the
+        // surface kind is one of the three.
+        let bad = RenderSdf {
+            julia_c: [0.0, 0.0, 0.0, 0.0],
+            ..sdf.clone()
+        };
+        assert_eq!(
+            bad.validate().unwrap_err(),
+            "halfThickness must be greater than 0"
+        );
+        let bad = RenderSdf {
+            power: 0.1,
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("frequency"));
+        let bad = RenderSdf {
+            surface: 3,
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("surface"));
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_planar_relief_rows() {
+        let mut scene = Scene::default();
+        scene.add_planar_relief(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 18);
+        assert_eq!(sdf.planar_kind, 0);
+        // The slab half-thickness rides julia_c[0]; the set's own rows are
+        // iterations and the escape radius.
+        assert_eq!(sdf.iterations, 32);
+        assert_eq!(sdf.bailout, 2.0);
+        assert_eq!(sdf.julia_c[0], 0.15);
+        assert_eq!(sdf.step_scale, 0.5);
+        assert_eq!(sdf.bounds_min, [-2.5, -2.0, -0.3]);
+        assert_eq!(sdf.bounds_max, [1.5, 1.5, 0.3]);
+        sdf.validate().unwrap();
+        // The slab must have thickness; the set is one of the five; the
+        // escape radius stays positive.
+        let bad = RenderSdf {
+            julia_c: [0.0, 0.0, 0.0, 0.0],
+            ..sdf.clone()
+        };
+        assert_eq!(
+            bad.validate().unwrap_err(),
+            "halfThickness must be greater than 0"
+        );
+        let bad = RenderSdf {
+            planar_kind: 5,
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("planarKind"));
+        let bad = RenderSdf {
+            bailout: 0.0,
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("bailout"));
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_bicomplex_julia_rows() {
+        let mut scene = Scene::default();
+        scene.add_bicomplex_julia(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 16);
+        assert_eq!(sdf.julia_c, [0.0, 0.4, 0.0, 0.0]);
+        // The slice rides the Fixed Radius slot, which program 16 leaves free.
+        assert_eq!(sdf.fixed_radius, 0.1);
+        assert_eq!(sdf.iterations, 12);
+        assert_eq!(sdf.step_scale, 0.6);
+        assert_eq!(sdf.bounds_min, [-2.0; 3]);
+        assert_eq!(sdf.bounds_max, [2.0; 3]);
+        sdf.validate().unwrap();
+        let bad = RenderSdf {
+            fixed_radius: f64::NAN,
+            ..sdf.clone()
+        };
+        assert_eq!(bad.validate().unwrap_err(), "sliceW must be finite");
+        let bad = RenderSdf {
+            julia_c: [0.0, f64::NAN, 0.0, 0.0],
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("juliaC"));
+    }
+
+    #[test]
+    fn scene_sdfs_carries_the_polyhedral_rows() {
+        let mut scene = Scene::default();
+        scene.add_polyhedral(None).unwrap();
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.program, 14);
+        assert_eq!(sdf.polyhedron, 0);
+        assert_eq!(sdf.fold_scale, 2.0);
+        assert_eq!(&sdf.julia_c[..3], &[-1.8, -0.9, 0.0]);
+        assert_eq!(sdf.iterations, 10);
+        assert_eq!(sdf.bounds_min, [-2.0; 3]);
+        sdf.validate().unwrap();
+        let bad = RenderSdf {
+            polyhedron: 4,
+            ..sdf.clone()
+        };
+        assert_eq!(bad.validate().unwrap_err(), "polyhedron must be 0..3");
+        let bad = RenderSdf {
+            fold_scale: 1.0,
+            ..sdf.clone()
+        };
+        assert!(bad.validate().unwrap_err().contains("foldScale"));
     }
 
     #[test]
@@ -9573,6 +9895,9 @@ mod tests {
             fixed_radius: 1.0,
             box_limit: 1.0,
             variant: 0,
+            polyhedron: 0,
+            surface: 0,
+            planar_kind: 0,
             rotate: false,
             rotation_axis: [0.0, 0.0, 1.0],
             rotation_angle: 0.0,
@@ -9581,6 +9906,7 @@ mod tests {
             name: "Bulb".into(),
             material: String::new(),
             shader: None,
+            warps: Vec::new(),
             placement_problem: None,
         };
         sdf.validate().unwrap();
@@ -9612,8 +9938,38 @@ mod tests {
         let mut good = sdf.clone();
         good.program = 10;
         assert!(good.validate().is_ok());
+        let mut good = sdf.clone();
+        good.program = 14;
+        good.fold_scale = 2.0;
+        assert!(good.validate().is_ok());
         let mut bad = sdf.clone();
-        bad.program = 12;
+        bad.program = 14;
+        bad.polyhedron = 4;
+        assert_eq!(bad.validate().unwrap_err(), "polyhedron must be 0..3");
+        let mut bad = sdf.clone();
+        bad.program = 14;
+        bad.fold_scale = 1.0;
+        assert!(bad.validate().unwrap_err().contains("foldScale"));
+        let mut good = sdf.clone();
+        good.program = 15;
+        good.julia_c[0] = 0.05;
+        assert!(good.validate().is_ok());
+        let mut good = sdf.clone();
+        good.program = 16;
+        good.julia_c = [0.0, 0.4, 0.0, 0.0];
+        good.fixed_radius = 0.1;
+        assert!(good.validate().is_ok());
+        let mut good = sdf.clone();
+        good.program = 17;
+        good.power = 2.0;
+        good.julia_c[0] = 0.1;
+        assert!(good.validate().is_ok());
+        let mut good = sdf.clone();
+        good.program = 18;
+        good.julia_c[0] = 0.15;
+        assert!(good.validate().is_ok());
+        let mut bad = sdf.clone();
+        bad.program = 19;
         assert!(
             bad.validate()
                 .unwrap_err()

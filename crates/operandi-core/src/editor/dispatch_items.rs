@@ -199,6 +199,9 @@ impl Editor {
                     AddItemKind::Bicomplex => {
                         self.scene.add_bicomplex(None)?;
                     }
+                    AddItemKind::BicomplexJulia => {
+                        self.scene.add_bicomplex_julia(None)?;
+                    }
                     AddItemKind::BulbJulia => {
                         self.scene.add_bulb_julia(None)?;
                     }
@@ -213,6 +216,24 @@ impl Editor {
                     }
                     AddItemKind::Kleinian => {
                         self.scene.add_kleinian(None)?;
+                    }
+                    AddItemKind::Apollonian => {
+                        self.scene.add_apollonian(None)?;
+                    }
+                    AddItemKind::Koch => {
+                        self.scene.add_koch(None)?;
+                    }
+                    AddItemKind::KochSurface => {
+                        self.scene.add_koch_surface(None)?;
+                    }
+                    AddItemKind::Polyhedral => {
+                        self.scene.add_polyhedral(None)?;
+                    }
+                    AddItemKind::PeriodicSurface => {
+                        self.scene.add_periodic_surface(None)?;
+                    }
+                    AddItemKind::PlanarRelief => {
+                        self.scene.add_planar_relief(None)?;
                     }
                     AddItemKind::Locator => {
                         self.scene.add_locator()?;
@@ -255,11 +276,18 @@ impl Editor {
                     AddItemKind::Quaternion => "New Quaternion",
                     AddItemKind::Sierpinski => "New Sierpinski",
                     AddItemKind::Bicomplex => "New Bicomplex",
+                    AddItemKind::BicomplexJulia => "New Bicomplex Julia",
                     AddItemKind::BulbJulia => "New Mandelbulb Julia",
                     AddItemKind::BurningShip => "New Burning Ship",
                     AddItemKind::Celtic => "New Celtic",
                     AddItemKind::Mandelbar => "New Mandelbar",
                     AddItemKind::Kleinian => "New Kleinian",
+                    AddItemKind::Apollonian => "New Apollonian",
+                    AddItemKind::Koch => "New Koch Snowflake",
+                    AddItemKind::KochSurface => "New Koch Surface",
+                    AddItemKind::Polyhedral => "New Polyhedral KIFS",
+                    AddItemKind::PeriodicSurface => "New Periodic Surface",
+                    AddItemKind::PlanarRelief => "New Planar Relief",
                     AddItemKind::Locator => "New Locator",
                     AddItemKind::Environment => "New Environment",
                     AddItemKind::Volume => "New VDB Volume",

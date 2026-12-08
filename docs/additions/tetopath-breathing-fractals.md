@@ -811,10 +811,9 @@ applied once.
   the arithmetic order for the CPU half and mirror it in `kernels.metal`.
 - `OslSdf`: a fixed `float4 warp[16]`, `float4 params2` (fold scale, min
   radius, fixed radius, step scale), `float4 julia_c`, and `int4 meta2` (warp
-  count, trap mode, reserved). That grows the struct from 80 to 384 bytes;
-  update `kSdfBytes`, the `static_assert` in `kernels.metal` and `GOslSdf` in
-  `device.mm` together. Check whether passing 384 bytes by value costs
-  registers before keeping it.
+  count, trap mode, reserved). That grew the struct to 400 bytes (`kSdfBytes`,
+  the `static_assert` in `kernels.metal`, `GOslSdf` in `device.mm` and
+  `entries.json` move together).
 - Smoke and parity tests: one point-DE test per program and per warp kind, and
   an image parity test on a warped base.
 
@@ -876,14 +875,15 @@ has its own `Slice W` row and `sliceW` channel, and defaults to slice 0. The
 fold-based families (Menger, Mandelbox) have no quaternion form; they stay as
 they are.
 
-*G2 — the warp stack*
+*G2 — the warp stack (landed 2026-12-07, renderer first)*
 
-- [ ] tetopath `PlanWarp`, the parser, CPU `apply_warps`, the Metal mirror, the
-      layout bump and the DE-scale clamp.
-- [ ] Operandi `SdfWarp` model, validation, packet string and Properties list.
-- [ ] Tests: item → packet → parse round-trip; CPU/GPU point parity; no-hole
-      image test at step scale 0.9 and 0.5; undo/save/reopen; old-build
-      refusal.
+- [x] tetopath `PlanWarp`, the parser, CPU `apply_warps`, the Metal mirror, the
+      layout bump (144 → 400 bytes: `warp[16]`, `meta2.z`) and the DE-scale
+      factor.
+- [x] Operandi `SdfWarp` model, validation, packet string and Properties list.
+- [x] Tests: item → packet → parse round-trip; CPU/GPU point parity; no-hole
+      image test at step scale 0.9 and 0.5; undo/save/reopen; old-scene
+      loading and old-build refusal (the field is `deny_unknown_fields`).
 
 *G3 — public families*
 
@@ -900,9 +900,27 @@ Candidate menu, formulas, defaults and a suggested order:
       bicomplex Mandelbrot. No layout change; CPU and Metal DEs, plan
       acceptance, smoke coverage, and Operandi items, rows, channels,
       packet and tests.
-- [ ] Kleinian, Apollonian and Koch as programs, one at a time, each with
-      defaults and parity tests.
-- [ ] Add Item entries and rows; no pack names.
+- [x] Kleinian (program 11, 2026-12-05), Apollonian (12) and Koch snowflake
+      prism (13) landed 2026-12-07, each with defaults, CPU/Metal DEs, plan
+      acceptance, parity/smoke coverage, Operandi rows/channels/`RenderSdf`
+      and the packet.
+- [x] Polyhedral KIFS (program 14, 2026-12-07): the four regular solids as a
+      `Polyhedron` row (`meta2.w`), `fold_scale` as the scale step and
+      `julia_c.xyz` as the offset; CPU and Metal DEs, per-mode default
+      framing, smoke/parity coverage and the Operandi item/row/channel/
+      `RenderSdf`/packet wiring.
+- [x] True 3D Koch surface (program 15) and bicomplex Julia (program 16) landed
+      2026-12-07: the tetrahedral half-scale IFS shell with its half-thickness
+      in `julia_c[0]`, and the bicomplex square with a fixed four-part
+      constant and its slice in the Fixed Radius slot; CPU and Metal DEs,
+      smoke/parity coverage and the Operandi item/row/channel/`RenderSdf`/
+      packet wiring.
+- [x] Periodic surface (program 17, 2026-12-07): gyroid, Schwarz P and
+      Schwarz D behind one `Surface` row, the kind in the `variant` lane, the
+      frequency in `power` and the shell half-thickness in `julia_c[0]`;
+      a capped 0.5 step, CPU and Metal DEs, smoke/parity coverage and the
+      Operandi item/row/channel/`RenderSdf`/packet wiring.
+- [x] Add Item entries and rows; no pack names.
 
 *G4 — traps (spike first)*
 

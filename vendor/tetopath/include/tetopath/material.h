@@ -275,6 +275,9 @@ struct PlanMaterial {
   Vec3 albedo{0.8, 0.8, 0.8};
   double roughness = 0.5;
   double specular = 0.05;  // dielectric F0; ignored by Diffuse/Metal
+  // Specular Tint: colours the dielectric F0 (1,1,1 = neutral). Multiplied
+  // into `specular` at shading time so the scalar texture path is unchanged.
+  Vec3 specular_color{1, 1, 1};
   // Phase B1a transmission (docs/architecture/08-materials-transmission.md).
   // Inline-only channels; a link into any of them is a plan error.
   double ior = 1.5;                 // interior index of refraction, clamped [1, 4]
@@ -294,6 +297,11 @@ struct PlanMaterial {
   // Phase B2a diffuse model (docs/architecture/10 §1): 0 Lambert, 1 OrenNayar.
   // Inline-only; a link attempt fails the plan like the dispersion channels.
   int diffuse_model = 0;
+  // Oren-Nayar's own roughness. -1 means "not authored": the model keeps its
+  // historical fallback to the glossy `roughness`, so scenes written before
+  // the channel existed render exactly as they did. A value in 0..1 drives
+  // sigma independently of the specular lobe.
+  double diffuse_roughness = -1.0;
   // Phase B2b sheen + coat layers (docs/architecture/11). Inline-only in this
   // slice; defaults are fully inert (0 weight) and keep legacy output exact.
   double sheen = 0.0;                 // weight 0..1

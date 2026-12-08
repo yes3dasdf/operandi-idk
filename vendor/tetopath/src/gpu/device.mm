@@ -91,13 +91,14 @@ struct GOslSdf {
   F4 bounds_max;
   F4 center_scale;  // xyz center, w scale
   F4 params;        // x power, y bailout, z epsilon, w max_distance
-  F4 params2;       // x fold scale, y min radius, z fixed radius, w step scale
-  F4 julia_c;       // quaternion Julia constant / Kleinian offset xyz / Mandelbox axis-angle
+  F4 params2;       // x fold scale, y min radius, z fixed radius (or the bicomplex Julia slice), w step scale
+  F4 julia_c;       // quaternion constant / Kleinian and Apollonian offset / Koch half-thickness x
   I4 meta;          // x iterations, y max_steps, z material, w program
   F4 params3;       // x inversion radius, y similarity scale, z min radius, w box limit
-  I4 meta2;         // x quaternion variant, y Mandelbox rotation on, zw reserved
+  I4 meta2;         // x quaternion variant, y Mandelbox rotation on, z warp count, w polyhedral fold mode
+  F4 warp[16];      // Phase G: kind, axis code, amount, amount2
 };
-static_assert(sizeof(GOslSdf) == 144, "OslSdf layout drifted from kernels.metal");
+static_assert(sizeof(GOslSdf) == 400, "OslSdf layout drifted from kernels.metal");
 
 struct GTexture {
   F4 a;       // rgb color A, w kind
@@ -158,7 +159,9 @@ struct GMaterial {
                    // w sheen roughness (B2b)
   F4 sheen;        // rgb sheen color, w sheen weight (B2b)
   F4 coat;         // x roughness, y ior, z darkening, w weight (B2b)
-  F4 surface;      // x round edges radius, y roundness (Phase H)
+  F4 surface;      // x round edges radius, y roundness (Phase H),
+                   // z diffuse roughness (-1 = glossy fallback),
+                   // w metalness (MaterialX mix; 0 legacy)
   F4 emission;     // rgb emission color, w weight (N2/OV3)
   F4 detail;       // x bump strength, y normal scale,
                    // z coat bump strength, w coat normal scale (B3)
@@ -3871,7 +3874,9 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     GMaterial g;
     g.albedo = f4(base.albedo, float(base.roughness));
     const float f0 = float(base.specular);
-    g.specular = F4{f0, f0, f0, float(int(flat.model))};
+    g.specular = F4{float(f0 * base.specular_color.x),
+                    float(f0 * base.specular_color.y),
+                    float(f0 * base.specular_color.z), float(int(flat.model))};
     g.transmission = F4{float(flat.transmission_color.x),
                         float(flat.transmission_color.y),
                         float(flat.transmission_color.z),
@@ -3884,7 +3889,7 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     g.coat = F4{float(flat.coat_roughness), float(flat.coat_ior),
                 float(flat.coat_darkening), float(flat.coat)};
     g.surface = F4{float(flat.round_edges), float(flat.round_edges_roundness),
-                   0.0f, 0.0f};
+                   float(flat.diffuse_roughness), float(flat.metalness)};
     g.emission = f4(flat.emission_color, float(flat.emission_weight));
     g.detail = F4{float(flat.bump_strength), float(flat.normal_scale),
                   float(flat.coat_bump_strength), float(flat.coat_normal_scale)};
@@ -3948,7 +3953,17 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     g.meta = I4{ps.iterations, ps.max_steps, ps.material, ps.program};
     g.params3 = F4{float(ps.inversion_radius), float(ps.similarity_scale),
                    float(ps.min_radius), float(ps.box_limit)};
-    g.meta2 = I4{ps.variant, ps.rotate ? 1 : 0, 0, 0};
+    g.meta2 = I4{ps.variant, ps.rotate ? 1 : 0, int(ps.warps.size()),
+                 ps.polyhedron};
+    for (int i = 0; i < 16; ++i) {
+      if (size_t(i) < ps.warps.size()) {
+        const PlanWarp& w = ps.warps[size_t(i)];
+        g.warp[i] = F4{float(w.kind), float(w.axis), float(w.amount),
+                       float(w.amount2)};
+      } else {
+        g.warp[i] = F4{0.0f, 0.0f, 0.0f, 0.0f};
+      }
+    }
     sdfs.push_back(g);
   }
 

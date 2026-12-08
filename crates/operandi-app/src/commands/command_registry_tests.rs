@@ -1553,6 +1553,7 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
             "Shadow Type",
             "Role",
             "Two-Sided",
+            "Bounce Card",
             "Shape",
             "Affect Diffuse",
             "Affect Specular",

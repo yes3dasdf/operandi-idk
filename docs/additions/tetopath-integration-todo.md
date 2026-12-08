@@ -230,10 +230,18 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
       keeps tetopath's own valid default strength. The Render item's
       `adaptive_min_samples` goes to `adaptiveMinSamples`. Packet tests cover
       on, off and the minimum. *Done 2026-12-04.*
-- [ ] **W3. Diffuse model.** Blocked on tetopath's Oren-Nayar having no
-      roughness of its own (it reuses the glossy roughness, which would change
-      reflections). Either add a tetopath roughness channel or keep reporting.
-      *Size M, upstream.*
+- [x] **W3. Diffuse model.** tetopath's Oren-Nayar gained its own
+      `diffuseRoughness` channel (0..1, inline only; absent keeps the old
+      fallback to the glossy `roughness`, so earlier scenes are bit-identical).
+      The value rides the reserved `surface.z` lane of the 224 B Metal
+      `Material` record, so the contract version stays 22. Operandi's Diffuse
+      Roughness now selects `diffuseModel: "OrenNayar"` and carries the
+      magnitude; a texture/noded input is still reported because the channel
+      is inline-only. Tests cover parsing, clamping, dedupe, link refusal, a
+      CPU delta independent of the glossy roughness, CPU/Metal parity, and the
+      packet channels. MaterialX's `diffuse_roughness` /
+      `base_diffuse_roughness` now carries its magnitude instead of being
+      reduced to the model switch. *Done 2026-12-07.*
 - [x] **W4. Camera shape fields.** Core `CameraSettings` gains aperture
       aspect/roundedness/edge, central obstruction, pixel aspect,
       perspective correction, optical vignette distance/scale and the
@@ -277,9 +285,21 @@ Source: [tetopath-backend-wiring.md](tetopath-backend-wiring.md) §A and
 Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
 §Phase G and [sdf-fractal-catalogue.md](sdf-fractal-catalogue.md).
 
-- [ ] **S1. Warp stack and traps.** The short G2 warp stack (fold/offset/
-      rotate rows) with a per-item stack; test add/remove/reorder/undo and the
-      estimator's bounds. *Size L.*
+- [x] **S1. Warp stack.** (2026-12-07) The G2 warp stack: a fixed, ordered
+      per-item list of at most 16 warps (`mirror`, `rotate`, `scale`, `box`,
+      `sphere`, `twist`, `bend`, `repeat`), applied to the local query point
+      before the base program. tetopath: `PlanWarp` and a versioned `warps`
+      string parser with named errors (`v1;twist:y:30;...`, angles in
+      degrees on the wire), CPU `sdf_apply_warps`/`sdf_shape_distance` and the
+      Metal mirror, `OslSdf` grown 144 → 400 bytes (`warp[16]`, `meta2.z` the
+      count, `kSdfBytes`, `GOslSdf` and the contract), plus a smoke case per
+      kind, a bad-stack refusal set, a no-hole render at step scale 0.9 vs 0.5
+      and the `warps-rotate-box` `gpu_parity` case. Operandi:
+      `SdfWarp`/`WarpKind`/`WarpAxis`, `SdfItem.warps`, validation, the
+      `AddWarp`/`RemoveWarp`/`MoveWarp`/`UpdateWarp` edits, the Properties
+      Warps list, `RenderSdf.warps` and the packet's `warps` string channel.
+      Warp parameters stay out of `item.channel` in v1 (structural, not
+      keyable). Traps stay in G4. *Size L.*
 - [x] **S2. Parameter budget.** (2026-12-05) `step_scale` is in `params2.w`
       (default 0.9, range 0.1..1): the plan reads `stepScale`, the CPU and
       Metal marches clamp and use it, `SdfItem` has the row/`SdfEdit` and the
@@ -320,6 +340,149 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
       `mandelbox-rotated` and `quaternion-abs-variant` CPU/Metal image
       parity. Apollonian stays open after a renderer smoke gate.
       *Size L each.*
+- [x] **S3b. Apollonian gasket.** (2026-12-07) Program 12, the catalogue's
+      "Apollonian gasket (tetrahedral)": the three tetrahedral mirror swaps,
+      then the Kleinian sphere inversion and similarity on the same
+      `inversion_radius`/`similarity_scale`/`min_radius`/`julia_c.xyz`
+      fields, so no record growth or contract change. CPU
+      `apollonian_distance` and the Metal mirror, plan acceptance and the
+      same row refusals as Kleinian. Operandi adds `SdfProgram::Apollonian`,
+      `sdf.apollonian`, the shared inversion rows, `add_apollonian`,
+      `RenderSdf` validation and the packet program number. Defaults: R 1,
+      S 2, offset (1, 1, 1), 12 iterations, clamp 0.01, bounds ±2. Tests:
+      `mandelbulb_smoke` (plan defaults, tetrahedral-vs-abs fold, a
+      chamber-ray hit/normal, image, refusals), `gpu_parity` (`apollonian`),
+      and Operandi item/row defaults, edits/undo, channels, save/reopen,
+      `scene_sdfs` and the packet. *Size M.*
+- [x] **S3c. Koch snowflake prism.** (2026-12-07) Program 13, catalogue 2.7's
+      remaining public family from catalogue 2.7: the published fold-based 2D
+      Koch SDF divided by its measured 3x scale (conservative at the default
+      0.9 step), extruded along z as `max(cross, |z| - half)`. The slab
+      half-thickness rides the otherwise unused `julia_c[0]`, so no record
+      growth or contract change. CPU `koch_prism_distance` and the Metal
+      mirror, plan acceptance/refusal, and the `halfThickness` packet channel.
+      Operandi adds `SdfProgram::Koch`, `sdf.koch`, the `Half Thickness` row,
+      `add_koch`, `RenderSdf` validation and the packet program number.
+      Defaults: 12 iterations, half-thickness 0.2, bounds ±(0.4, 0.4, 0.3).
+      Tests: `mandelbulb_smoke` (plan defaults, inside/outside signs, centre
+      and off-axis hits/normals, image, refusal), `gpu_parity` (`koch`), and
+      Operandi item/row defaults, edits/undo, channels, save/reopen,
+      `scene_sdfs` and the packet. *Size M.*
+- [x] **S3d. Polyhedral KIFS.** (2026-12-07) Program 14, catalogue 2.6: fold
+      across one plane per antipodal face-normal pair of a regular solid
+      (tetra/octa/dodeca/icosa, 4/4/6/10 planes), then scale by `fold_scale`
+      and translate by `julia_c.xyz`. The solid rides `meta2.w`, so the four
+      modes share one program and no record or contract change. The full face
+      list does not generate a finite reflection group, so the DE is only
+      approximately conservative at chamber edges: probes at step 0.9 saw
+      0.1–0.9% coarse-vs-fine ray differences with no holes. Each mode has a
+      framing offset preset; a row change follows it unless the offset is
+      tuned. CPU `polyhedral_kifs_distance` and the Metal mirror, plan
+      validation (`foldScale` in (1, 4], solid 0..3, finite offset).
+      Operandi adds `SdfProgram::Polyhedral`, `SdfPolyhedron`,
+      `sdf.polyhedral`, the `Polyhedron` row, the `polyhedron` channel,
+      `add_polyhedral`, `RenderSdf` validation and the packet channel.
+      Defaults: 10 iterations, fold scale 2, bounds ±2, step 0.9. Tests:
+      `mandelbulb_smoke` (each mode's plan/hit/normal, fold-scale and
+      unknown-solid refusals, image), `gpu_parity` (`polyhedral`), and
+      Operandi item/row defaults, offset reframing, edits/undo, channels,
+      save/reopen, `scene_sdfs` and the packet. *Size M.*
+- [x] **S3e. Menger fold offset.** (2026-12-07) Program 1, catalogue 2.5: the
+      Menger fold period becomes a row, 1.6–2.4 (2 is the classic sponge), so
+      the tunnels widen or narrow without a new program. It rides the unused
+      `julia_c[0]`, so no `OslSdf` growth or contract change; an older plan
+      without the channel keeps 2. The range is the span a six-axis
+      coarse-vs-fine probe found hole-free at step 0.9. CPU
+      `menger_sponge_distance` uses a centred mod period and the Metal mirror
+      matches; plan validation refuses values outside the range. Operandi
+      keeps the value in an optional `SdfItem.menger_fold` field (serde
+      default 2, so an older scene's `julia_c` stays untouched), maps it to
+      `julia_c[0]` in `scene_sdfs`, and adds the `Fold Offset` row, the
+      `foldOffset` channel, `RenderSdf` validation and the packet channel.
+      Tests: `mandelbulb_smoke` (default, changed period reaching the DE, 1.8
+      shape change with a no-hole sweep at step 0.9, 1.5/2.5 refusals),
+      `gpu_parity` (`menger-fold` at 1.8), and Operandi item/row defaults,
+      edits/undo, channels, save/reopen, `scene_sdfs` and the packet. *Size
+      S.*
+- [x] **S3f. True 3D Koch surface.** (2026-12-07) Catalogue 2.7's lower-
+      priority experiment, now program 15: the attractor of four half-scale
+      maps at the tetrahedron's vertices, a 2D fractal surface with no
+      interior. tetopath folds by the tetrahedral mirror planes into the
+      piece at `(1,1,1)/sqrt(3)`, peels the map back with `z -> 2z - v0` and
+      divides by `2^n`, taking the minimum over levels and a 0.5 safety
+      factor (a pre-flight scan saw up to 1.65x the sampled attractor
+      distance). `julia_c[0]` is the shell half-thickness, reusing the
+      Koch prism's row and slot, so `OslSdf` stays 400 B and the contract v22.
+      Operandi adds `SdfProgram::KochSurface`, `sdf.kochSurface`, the
+      **Koch Surface** name, `add_koch_surface`, `RenderSdf` validation and
+      the packet program number. Defaults: 12 iterations, half-thickness
+      0.05, bounds ±0.8, step 0.9. Tests: `mandelbulb_smoke` (plan, DE signs,
+      thickness delta, ray/normal, a coarse-vs-fine hole probe, image and
+      refusals), `gpu_parity` (`koch-surface`), the Operandi item/undo/
+      save-reopen/channel tests, `scene_sdfs` and the packet. The Add Item
+      entry and guide page are updated; the icon reuses the rendered
+      `tree-sdf` placeholder. *Size M.*
+- [x] **S3g. Bicomplex Julia.** (2026-12-07) Program 10's Julia form, now
+      program 16: `z = square(z) + c` on the bicomplex square, starting from
+      `(x, y, z, slice)`, with the escape-length estimate
+      `0.5*log(r)*r/dr` and no Mandelbrot `+1` term. tetopath keeps the slice
+      in the unused Fixed Radius slot (the plan's `fixedRadius` channel), so
+      `OslSdf` stays 400 B and the contract v22. Operandi adds
+      `SdfProgram::BicomplexJulia`, `sdf.bicomplexJulia`, the
+      **Bicomplex Julia** name, `add_bicomplex_julia`, the `slice_w` field and
+      a program-aware Slice W row (programs 4/10 still use `julia_c[3]`),
+      `RenderSdf`/`scene_sdfs` mapping and the packet channels. Defaults:
+      `c = 0.4i`, `slice_w` 0.1, 12 iterations, bailout 2, bounds ±2, step
+      0.6. Tests: `mandelbulb_smoke` (plan, constant and slice reaching the
+      plan, DE signs, slice delta, ray/normal, a coarse-vs-fine hole probe,
+      image and refusals), `gpu_parity` (`bicomplex-julia`), and the Operandi
+      item/undo/save-reopen/channel tests, `scene_sdfs` and the packet. The
+      Add Item entry and guide page are updated; the icon reuses the rendered
+      `tree-sdf` placeholder. *Size M.*
+- [x] **S3h. Periodic surface.** (2026-12-07) Catalogue 4.1/4.2's trig family,
+      now program 17: one program with a **Surface** row for **Gyroid**,
+      **Schwarz P** and **Schwarz D**. The kind reuses the quaternion
+      `variant` lane (`meta2.x`), the frequency the unused `power`
+      (`params.x`) and the shell half-thickness `julia_c[0]` (the Koch row),
+      so `OslSdf` stays 400 B and the contract v22. The CPU estimate is
+      `|g| / max(|grad g|, eps) - half`, with the gradient scaled by the
+      frequency; because it is only locally a bound, both marches cap the
+      step at 0.5. Operandi adds `SdfProgram::PeriodicSurface`,
+      `SdfPeriodicSurface`, `sdf.periodicSurface`, the **Periodic Surface**
+      name, `add_periodic_surface`, the `periodic_surface` field, the
+      `Surface`/`Frequency` rows, the `surface`/`frequency` channels,
+      `RenderSdf.surface`/validation and the packet's `surfaceKind` channel.
+      Defaults: gyroid, frequency 2, half-thickness 0.1, bounds ±3.2,
+      step 0.5. Tests: `mandelbulb_smoke` (plan, DE signs, kind/frequency/
+      thickness deltas, ray/normal, a capped-vs-cautious hole probe, image and
+      refusals), `gpu_parity` (`periodic-gyroid`), and the Operandi
+      item/undo/save-reopen/channel tests, `scene_sdfs` and the packet. The
+      Add Item entry and guide page are updated; the icon reuses the rendered
+      `tree-sdf` placeholder. *Size M.*
+- [x] **S3i. Planar escape-time relief.** (2026-12-07) Catalogue §3/§4.1's
+      planar family, now program 18: one program with a **Set** row for
+      **Mandelbrot**, **Burning Ship**, **Tricorn**, **Celtic** and
+      **Buffalo**, extruded into a slab along z. The set reuses the quaternion
+      `variant` lane (`meta2.x`) and the slab half-thickness `julia_c[0]` (the
+      Koch/periodic row), so `OslSdf` stays 400 B and the contract v22. The
+      estimator is the usual escape-time `0.5 log(r) r / |z'|` (with
+      `r >= 1` and an interior floor), positive outside and negative inside;
+      the slab is the exact intersection `max(2D, |z| - half)`, with the
+      diagonal outside both. Because the interior sign is heuristic, both
+      marches cap the step at 0.5. Operandi adds
+      `SdfProgram::PlanarRelief`, `SdfPlanarRelief`, `sdf.planarRelief`, the
+      **Planar Relief** name, `add_planar_relief`, the `planar_relief` field,
+      the `Set`/`Iterations`/`Bailout`/`Half Thickness` rows, the
+      `planarKind`/`halfThickness` channels, `RenderSdf.planar_kind` with
+      validation and the packet's `planarKind` channel. Defaults: Mandelbrot,
+      32 iterations, bailout 2, slab half-thickness 0.15, bounds
+      `[-2.5,-2,-0.3]..[1.5,1.5,0.3]`, step 0.5. Tests: `mandelbulb_smoke`
+      (plan, DE signs, set/thickness/iteration deltas, ray/normal,
+      capped-vs-cautious hole probe, image and refusals), `gpu_parity`
+      (`planar-mandelbrot`, `planar-burning-ship`), and the Operandi
+      item/undo/save-reopen/channel tests, `scene_sdfs` and the packet. The
+      Add Item entry and guide page are updated; the icon reuses the rendered
+      `tree-sdf` placeholder. *Size M.*
 - [x] **S4. SDF presentation.** Icon (icon studio, rendered), box picking in
       the viewport, and the Phase G GUI check. Existing pending items from the
       G1 row. *Size M.* The icon is `Icon::TreeSdf` (slug `tree-sdf`),
@@ -395,9 +558,10 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
       also installs the notices of what the dylib links statically —
       OpenSubdiv's LICENSE.txt/NOTICE.txt and MaterialX's LICENSE — and the
       bundle copies them beside tetopath's own licence. Not run here: a
-      signed, notarized release, because this machine has no Developer ID
-      identity; the release signing loop covers `Contents/Frameworks/*.dylib`,
-      as it already does for Cycles and USD. Linux/Windows stay feature-off;
+      signed, notarized release. This fork is not notarized and the machine
+      carries only an Apple Development certificate, not a Developer ID
+      Application one; the release signing loop covers
+      `Contents/Frameworks/*.dylib`, as it already does for Cycles and USD. Linux/Windows stay feature-off;
       default CI already builds and tests that case. The GUI QA checklist
       (`docs/TETOPATH_PREVIEW_GUI_QA.md`) now matches the tetopath-only picker
       and adds the feature-off run.
@@ -440,18 +604,35 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
    shared Render item, marked tetopath-only.
 5. **Post/display ownership**: one owner per output, or Preview and final
    render diverge on purpose.
-6. **Diffuse model**: add a roughness channel in tetopath, or keep the report.
+6. **Diffuse model** — decided 2026-12-07: tetopath gained its own
+   `diffuseRoughness` channel (W3), so no report is needed for a constant
+   input; a textured one still reports because the channel is inline-only.
+7. **True 3D Koch** — decided 2026-12-07: the prism was enough for M2, but
+   the genuine surface was also wanted and landed as program 15 (S3f).
+8. **Bicomplex Julia defaults** — decided 2026-12-07: the pure-imaginary
+   `c = 0.4i` with a 0.1 slice and a 0.6 step (S3g); see TET-Q07.
+9. **Periodic surface defaults** — provisional 2026-12-07: gyroid, frequency
+   2, half-thickness 0.1, bounds ±3.2 and a 0.5 step, from catalogue §4.1's
+   "frequency, thickness, step 0.5" and the need for a visible shell (S3h);
+   see TET-Q08.
+10. **Planar relief defaults** — provisional 2026-12-07: Mandelbrot, 32
+    iterations, bailout 2, slab half-thickness 0.15, the set's own bounds and
+    a 0.5 step, because the catalogue gives the family and estimator but no
+    item defaults (S3i); see TET-Q09.
 
 ## Suggested next three
 
-1. **S1, then Apollonian**: the fold/offset/rotate warp stack, then the
-   Apollonian family after a renderer smoke gate. Both are upstream renderer
-   work.
-2. **P3 release dry run**: build a signed, notarized release on the
-   maintainer's Mac (this machine has no Developer ID identity) to confirm the
-   tetopath dylib and kernels travel and load from the bundle.
-3. **W3 / the decisions still open** (above) when tetopath's side is ready:
-   the diffuse roughness channel and denoise/post ownership.
+1. **P3 release dry run** (optional for this fork): build a signed,
+   notarized release where a Developer ID Application certificate is
+   available, to confirm the tetopath dylib and kernels travel and load from
+   the bundle. This machine has only an Apple Development certificate.
+2. **The remaining decisions still open** (above): denoise/post ownership.
+3. **One GUI pass over the wave-4 SDF items** (programs 14–18) once the
+   maintainer is ready, covering the Set/Surface rows, the new defaults and
+   the march boxes on the real app; the existing checklist item 18 predates
+   them. *Done 2026-12-08* (checklist items 20–26 in
+   `TETOPATH_PREVIEW_GUI_QA.md`; finding: the stock camera overfills the
+   periodic surface's ±3.2 bounds).
 
 Phase F (F1–F9) is landed; its record stays above for context. D1–D3 (the M2
 exit) landed 2026-12-04; W1, W2, W4, W5 and W6 landed the same day (film
@@ -460,7 +641,10 @@ rest of the kernel knobs). Q1 (AOV delivery, ABI v4), Q2 (Render Outputs),
 Q3/Q3b (denoise), Q4/Q5 (light groups and linking) and W7 (dither) landed
 2026-12-05. P2 (performance/memory), P3 (engine fallback, docs, feature
 matrix, packaging) and P4 (golden images: CLI/library film hash and the
-Cycles/tetopath framing and exposure check) landed 2026-12-06. The P0 and W
+Cycles/tetopath framing and exposure check) landed 2026-12-06. The true 3D
+Koch surface (S3f), W3's diffuse roughness and the bicomplex Julia (S3g)
+landed 2026-12-07, followed by the periodic surface (S3h) and the planar
+escape-time relief (S3i). The P0 and W
 rows stay for context.
 
 Not in this list: the parked Fireplay/volume idea

@@ -170,6 +170,11 @@ xcrun -sdk macosx metal -c src/gpu/kernels.metal -o build/obj/tetopath_kernels.a
 xcrun -sdk macosx metallib \
   build/obj/tetopath_kernels.air \
   -o "$INSTALL/share/tetopath/tetopath.metallib"
+# The test binaries in this tree load `tetopath.metallib` from beside
+# themselves first (device.mm's search), so keep the source build's copy in
+# step with the installed one. Without this a stale metallib silently makes
+# a CPU/Metal parity run test old kernels.
+cp "$INSTALL/share/tetopath/tetopath.metallib" build/tetopath.metallib
 python3 tools/gen_metal_manifest.py \
   --entries src/gpu/entries.json \
   --metallib "$INSTALL/share/tetopath/tetopath.metallib" \

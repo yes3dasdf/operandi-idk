@@ -53,6 +53,8 @@ pub enum AddItemKind {
     Sierpinski,
     /// A procedural bicomplex Mandelbrot SDF surface (sdf.rs, program 10).
     Bicomplex,
+    /// A procedural bicomplex Julia SDF surface (sdf.rs, program 16).
+    BicomplexJulia,
     /// A procedural triplex Mandelbulb Julia SDF surface (sdf.rs, program 6).
     BulbJulia,
     /// A procedural triplex Burning Ship SDF surface (sdf.rs, program 7).
@@ -64,13 +66,29 @@ pub enum AddItemKind {
     Mandelbar,
     /// A procedural Kleinian limit set SDF surface (sdf.rs, program 11).
     Kleinian,
+    /// A procedural Apollonian gasket SDF surface (sdf.rs, program 12).
+    Apollonian,
+    /// A procedural Koch snowflake prism SDF surface (sdf.rs, program 13).
+    Koch,
+    /// A procedural polyhedral KIFS SDF surface (sdf.rs, program 14).
+    Polyhedral,
+    /// A true 3D Koch surface SDF shell (sdf.rs, program 15).
+    KochSurface,
+    /// A periodic minimal surface SDF shell (sdf.rs, program 17): gyroid,
+    /// Schwarz P or Schwarz D, chosen in its Surface row.
+    PeriodicSurface,
+    /// A planar escape-time relief SDF surface (sdf.rs, program 18): a 2D
+    /// set (Mandelbrot, Burning Ship, ...) extruded into a slab.
+    PlanarRelief,
 }
 
 impl AddItemKind {
     /// Every kind, for scripts and tests.
-    pub const ALL: [AddItemKind; 31] = [
+    pub const ALL: [AddItemKind; 38] = [
+        AddItemKind::Apollonian,
         AddItemKind::Backdrop,
         AddItemKind::Bicomplex,
+        AddItemKind::BicomplexJulia,
         AddItemKind::BulbJulia,
         AddItemKind::BurningShip,
         AddItemKind::Camera,
@@ -79,6 +97,8 @@ impl AddItemKind {
         AddItemKind::GroupLocator,
         AddItemKind::Julia,
         AddItemKind::Kleinian,
+        AddItemKind::Koch,
+        AddItemKind::KochSurface,
         AddItemKind::Locator,
         AddItemKind::Mandelbar,
         AddItemKind::Mandelbox,
@@ -94,6 +114,9 @@ impl AddItemKind {
         AddItemKind::Light(LightKind::Point),
         AddItemKind::Light(LightKind::Portal),
         AddItemKind::Light(LightKind::Spot),
+        AddItemKind::PeriodicSurface,
+        AddItemKind::PlanarRelief,
+        AddItemKind::Polyhedral,
         AddItemKind::Quaternion,
         AddItemKind::Sierpinski,
         AddItemKind::Splats,
@@ -122,11 +145,18 @@ impl AddItemKind {
             AddItemKind::Quaternion => crate::sdf::QUATERNION_NAME,
             AddItemKind::Sierpinski => crate::sdf::SIERPINSKI_NAME,
             AddItemKind::Bicomplex => crate::sdf::BICOMPLEX_NAME,
+            AddItemKind::BicomplexJulia => crate::sdf::BICOMPLEX_JULIA_NAME,
             AddItemKind::BulbJulia => crate::sdf::BULB_JULIA_NAME,
             AddItemKind::BurningShip => crate::sdf::BURNING_SHIP_NAME,
             AddItemKind::Celtic => crate::sdf::CELTIC_NAME,
             AddItemKind::Mandelbar => crate::sdf::MANDELBAR_NAME,
             AddItemKind::Kleinian => crate::sdf::KLEINIAN_NAME,
+            AddItemKind::Apollonian => crate::sdf::APOLLONIAN_NAME,
+            AddItemKind::Koch => crate::sdf::KOCH_NAME,
+            AddItemKind::KochSurface => crate::sdf::KOCH_SURFACE_NAME,
+            AddItemKind::PeriodicSurface => crate::sdf::PERIODIC_SURFACE_NAME,
+            AddItemKind::PlanarRelief => crate::sdf::PLANAR_RELIEF_NAME,
+            AddItemKind::Polyhedral => crate::sdf::POLYHEDRAL_NAME,
         }
     }
     /// Script key (provisional, IL-CMD), e.g. "mesh", "light.spot".
@@ -163,11 +193,18 @@ impl AddItemKind {
             AddItemKind::Quaternion => "sdf.quaternion",
             AddItemKind::Sierpinski => "sdf.sierpinski",
             AddItemKind::Bicomplex => "sdf.bicomplex",
+            AddItemKind::BicomplexJulia => "sdf.bicomplexJulia",
             AddItemKind::BulbJulia => "sdf.bulbJulia",
             AddItemKind::BurningShip => "sdf.burningShip",
             AddItemKind::Celtic => "sdf.celtic",
             AddItemKind::Mandelbar => "sdf.mandelbar",
             AddItemKind::Kleinian => "sdf.kleinian",
+            AddItemKind::Apollonian => "sdf.apollonian",
+            AddItemKind::Koch => "sdf.koch",
+            AddItemKind::KochSurface => "sdf.kochSurface",
+            AddItemKind::PeriodicSurface => "sdf.periodicSurface",
+            AddItemKind::PlanarRelief => "sdf.planarRelief",
+            AddItemKind::Polyhedral => "sdf.polyhedral",
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {

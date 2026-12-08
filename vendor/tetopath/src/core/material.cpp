@@ -1052,6 +1052,23 @@ bool resolve_material(const Scene& scene, const Item& item, PlanMaterial* out,
     out->specular = scene.eval_float(item, "specular", 0.05);
   }
 
+  // MaterialX metalness (0 = dielectric, 1 = metal). The plain plan path keeps
+  // its Diffuse/Metal/Specular models for legacy scenes; a Specular material
+  // with a nonzero metalness blends the metal F0 (albedo) into the dielectric
+  // one inside the BRDF, matching the generated-shader path.
+  out->metalness = scene.eval_float(item, "metalness", 0.0);
+  if (out->metalness < 0.0) out->metalness = 0.0;
+  if (out->metalness > 1.0) out->metalness = 1.0;
+  // Specular Tint: a colour on the dielectric F0 (1,1,1 = neutral).
+  Vec3 specular_color{1, 1, 1};
+  if (!read_color(item, "specularColor", "Material '" + item.name + "'",
+                  {1, 1, 1}, &specular_color, err)) {
+    return false;
+  }
+  out->specular_color = {std::max(0.0, std::min(1.0, specular_color.x)),
+                         std::max(0.0, std::min(1.0, specular_color.y)),
+                         std::max(0.0, std::min(1.0, specular_color.z))};
+
   // Phase B3 bump/normal maps (docs/design/19 §3). Bump height is the source's
   // "height represented by a normalized 1.0" (docs/design/15 §3.2); a negative
   // value inverts the map, so it is not clamped. The coating layer has no
@@ -1364,12 +1381,13 @@ bool resolve_material(const Scene& scene, const Item& item, PlanMaterial* out,
   for (const char* ch : {"ior", "transmission", "transmissionColor",
                          "transmissionDepth", "fakeShadows", "dispersionMode",
                          "dispersion", "dispersionScale", "diffuseModel",
-                         "sheen", "sheenColor", "sheenRoughness", "coat",
+                         "diffuseRoughness", "sheen", "sheenColor",
+                         "sheenRoughness", "coat",
                          "coatRoughness", "coatIor", "coatDarkening",
                          "bumpHeight", "normalScale", "coatingBumpHeight",
                          "coatingNormalScale", "emission", "emissionColor",
                          "emissionWeight", "emissionTwoSided", "opacity",
-                         "opacityThreshold"}) {
+                         "opacityThreshold", "metalness", "specularColor"}) {
     if (scene.link_into({item.id, ch})) {
       if (err) {
         *err = owner + "." + ch + ": texture links into these channels " +
@@ -1453,6 +1471,18 @@ bool resolve_material(const Scene& scene, const Item& item, PlanMaterial* out,
     }
     return false;
   }
+  // Oren-Nayar's own roughness (docs/architecture/10 §4). Inline-only like
+  // the model enum; -1 (the scene default) means "not authored" and keeps
+  // the old fallback to the glossy roughness. A present value is clamped to
+  // 0..1 so both backends receive one resolved plan value.
+  const double diffuse_roughness =
+      scene.eval_float(item, "diffuseRoughness", -1.0);
+  if (!std::isfinite(diffuse_roughness)) {
+    if (err) *err = owner + ".diffuseRoughness: expected a finite value";
+    return false;
+  }
+  out->diffuse_roughness =
+      diffuse_roughness < 0.0 ? -1.0 : std::min(1.0, diffuse_roughness);
 
   // Phase B2b sheen + coat layers (docs/architecture/11 §1). Inline-only;
   // every weight/scale is clamped to its documented range so both backends
@@ -1605,6 +1635,20 @@ bool resolve_override_chain(const Scene& scene, const Item& item,
   } else if (item.find("specular")) {
     out->specular = scene.eval_float(item, "specular", out->specular);
     out->specular_texture = PlanTexture{};
+  }
+  if (item.find("metalness")) {
+    out->metalness =
+        std::max(0.0, std::min(1.0, scene.eval_float(item, "metalness",
+                                                     out->metalness)));
+  }
+  if (item.find("specularColor")) {
+    Vec3 specular_color;
+    if (!read_color(item, "specularColor", owner, out->specular_color,
+                    &specular_color, err))
+      return false;
+    out->specular_color = {std::max(0.0, std::min(1.0, specular_color.x)),
+                           std::max(0.0, std::min(1.0, specular_color.y)),
+                           std::max(0.0, std::min(1.0, specular_color.z))};
   }
 
   // Round edges: a node link wins over the inline radius. Inherited values
@@ -2742,6 +2786,7 @@ bool same_material(const PlanMaterial& a, const PlanMaterial& b) {
          a.dispersion_scale == b.dispersion_scale &&
          a.dispersion_a == b.dispersion_a && a.dispersion_b == b.dispersion_b &&
          a.diffuse_model == b.diffuse_model &&
+         a.diffuse_roughness == b.diffuse_roughness &&
          a.sheen == b.sheen && a.sheen_color.x == b.sheen_color.x &&
          a.sheen_color.y == b.sheen_color.y &&
          a.sheen_color.z == b.sheen_color.z &&
@@ -2764,6 +2809,10 @@ bool same_material(const PlanMaterial& a, const PlanMaterial& b) {
          a.displacement_clamp == b.displacement_clamp &&
          a.round_edges == b.round_edges &&
          a.round_edges_roundness == b.round_edges_roundness &&
+         a.metalness == b.metalness &&
+         a.specular_color.x == b.specular_color.x &&
+         a.specular_color.y == b.specular_color.y &&
+         a.specular_color.z == b.specular_color.z &&
          a.emission_color.x == b.emission_color.x &&
          a.emission_color.y == b.emission_color.y &&
          a.emission_color.z == b.emission_color.z &&
@@ -2771,7 +2820,6 @@ bool same_material(const PlanMaterial& a, const PlanMaterial& b) {
          a.emission_two_sided == b.emission_two_sided &&
          a.opacity == b.opacity &&
          a.opacity_threshold == b.opacity_threshold &&
-         a.metalness == b.metalness &&
          a.has_shader_normal == b.has_shader_normal &&
          a.shader_normal.x == b.shader_normal.x &&
          a.shader_normal.y == b.shader_normal.y &&

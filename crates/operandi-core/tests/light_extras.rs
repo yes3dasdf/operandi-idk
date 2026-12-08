@@ -53,6 +53,7 @@ fn defaults_change_nothing_and_keep_the_old_version() {
     assert_eq!(l.shadow_softness, 0.0);
     assert_eq!(l.shadow_bias, 0.0);
     assert!(!l.two_sided);
+    assert!(!l.bounce_card);
     assert_eq!(l.role, LightRole::Other);
     assert!(
         String::from_utf8_lossy(&persistence::encode(&e.scene).unwrap())
@@ -72,6 +73,7 @@ fn every_extra_is_one_named_undo_step() {
         (LightEdit::ShadowSoftness(0.5), "Shadow Softness"),
         (LightEdit::ShadowBias(0.01), "Shadow Bias"),
         (LightEdit::TwoSided(true), "Two-Sided"),
+        (LightEdit::BounceCard(true), "Bounce Card"),
         (LightEdit::Role(LightRole::Key), "Light Role"),
     ] {
         let steps = e.history.undo.len();
@@ -84,12 +86,13 @@ fn every_extra_is_one_named_undo_step() {
     assert_eq!(light(&e, id).shadow_softness, 0.5);
     assert_eq!(light(&e, id).shadow_bias, 0.01);
     assert!(light(&e, id).two_sided);
+    assert!(light(&e, id).bounce_card);
     assert_eq!(light(&e, id).role, LightRole::Key);
-    for _ in 0..6 {
+    for _ in 0..7 {
         e.dispatch(Command::Undo).unwrap();
     }
     assert_eq!(light(&e, id), &before);
-    for _ in 0..6 {
+    for _ in 0..7 {
         e.dispatch(Command::Redo).unwrap();
     }
     assert_eq!(light(&e, id).role, LightRole::Key);
@@ -120,6 +123,7 @@ fn extras_save_at_the_new_version_and_reopen() {
     edit(&mut e, id, LightEdit::ShadowSoftness(0.75)).unwrap();
     edit(&mut e, id, LightEdit::ShadowBias(0.02)).unwrap();
     edit(&mut e, id, LightEdit::TwoSided(true)).unwrap();
+    edit(&mut e, id, LightEdit::BounceCard(true)).unwrap();
     edit(&mut e, id, LightEdit::Role(LightRole::Fill)).unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();
     assert!(
@@ -134,6 +138,7 @@ fn extras_save_at_the_new_version_and_reopen() {
     assert_eq!(l.shadow_softness, 0.75);
     assert_eq!(l.shadow_bias, 0.02);
     assert!(l.two_sided);
+    assert!(l.bounce_card);
     assert_eq!(l.role, LightRole::Fill);
 }
 

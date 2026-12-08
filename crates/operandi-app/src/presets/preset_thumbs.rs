@@ -708,6 +708,7 @@ fn soft_light(
         shadow_softness: 0.0,
         shadow_bias: 0.0,
         two_sided: false,
+        bounce_card: false,
         role: operandi_core::camera_light::LightRole::Other,
         // The key's square shows as the gloss highlight.
         visible_to_reflection: true,

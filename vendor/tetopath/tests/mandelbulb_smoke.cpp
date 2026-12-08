@@ -159,6 +159,10 @@ void check_quat_variants(const Scene& base, const char* name) {
      label + ": an out-of-range variant fails loudly");
 }
 
+// The warp stack: each kind must reach the plan and change the shared DE
+// where it is not a symmetry, and a bad or oversized stack must be refused
+// with a named error. A warped scene also has to render an image.
+
 double pixel_sum(const std::vector<float>& img, int w, int h, int x, int y) {
   const size_t i = (size_t(y) * size_t(w) + size_t(x)) * 3;
   return double(img[i] + img[i + 1] + img[i + 2]);
@@ -183,6 +187,126 @@ void check_image(const Scene& scene, const char* what) {
   ok(maxpix > 0.1, "image has a lit pixel");
   ok(nonzero > 100, "image covers a plausible area");
   for (float v : img) ok(std::isfinite(v), "image values are finite");
+}
+
+void check_warps() {
+  Scene base = make_scene(8.0, kSdfMandelbulbProgram, 10);
+  EnginePlan plain_plan;
+  std::string plain_err;
+  ok(build(base, &plain_plan, &plain_err), "warp base builds a plan");
+  const PlanSdf& plain = plain_plan.sdfs[0];
+  ok(plain.warps.empty(), "no warp stack by default");
+  const Vec3 probes[] = {
+      {0.9, 0.4, 0.3}, {1.2, -0.3, 0.2}, {-0.5, 0.9, 0.4}};
+
+  struct Case {
+    const char* stack;
+    const char* label;
+    bool changes_distance;
+  };
+  const Case cases[] = {
+      {"v1;mirror:xy", "mirror", false},
+      {"v1;rotate:z:30", "rotate", true},
+      {"v1;scale:0.8", "scale", true},
+      {"v1;box:0.8", "box fold", true},
+      // The fixed radius must exceed the probe radii (~1.03..1.26) or the
+      // fold is the identity there and the DE cannot change.
+      {"v1;sphere:0.5:1.5", "sphere fold", true},
+      {"v1;twist:y:30", "twist", true},
+      {"v1;bend:x:2.0", "bend", true},
+      {"v1;repeat:xyz:1.0", "repeat", true},
+  };
+  for (const Case& c : cases) {
+    Scene scene = base;
+    scene.find_first("OslSdf")->channel("warps") = str(c.stack);
+    EnginePlan plan;
+    std::string err;
+    const std::string label(c.label);
+    ok(build(scene, &plan, &err), label + ": builds a plan");
+    const PlanSdf& sdf = plan.sdfs[0];
+    ok(sdf.warps.size() == 1, label + ": one warp reaches the plan");
+    ok(std::isfinite(sdf_shape_distance(sdf, probes[0])),
+       label + ": the warped DE is finite");
+    bool changed = false;
+    for (const Vec3& p : probes) {
+      const double base_de = sdf_program_distance(plain, p);
+      const double warped = sdf_shape_distance(sdf, p);
+      changed = changed || std::fabs(warped - base_de) > 1e-12;
+    }
+    if (c.changes_distance) {
+      ok(changed, label + ": the warp changes the DE");
+    }
+  }
+
+  Scene warped = base;
+  warped.find_first("OslSdf")->channel("warps") = str("v1;twist:y:20;box:1.0");
+  check_image(warped, "CPU warped Mandelbulb transport renders");
+
+  // A cautious march must not find holes the default march misses. The two
+  // hit masks are compared with a small silhouette tolerance: a thin fractal
+  // edge can flicker at 48x36, but a broken warp blacks out whole regions.
+  auto hit_mask = [](const Scene& scene, double step, std::vector<bool>* mask) {
+    Scene copy = scene;
+    copy.find_first("OslSdf")->channel("stepScale") = flt(step);
+    RenderOptions opt;
+    opt.spp = 2;
+    opt.resolution_over = "48x36";
+    std::vector<float> img;
+    RenderStats stats;
+    std::string e;
+    if (!render_core(copy, opt, &img, &stats, &e)) return false;
+    mask->assign(size_t(48 * 36), false);
+    for (int y = 0; y < 36; ++y)
+      for (int x = 0; x < 48; ++x)
+        (*mask)[size_t(y * 48 + x)] = pixel_sum(img, 48, 36, x, y) > 1e-6;
+    return true;
+  };
+  std::vector<bool> default_mask, cautious_mask;
+  ok(hit_mask(warped, 0.9, &default_mask),
+     "the warped scene renders at the default step scale");
+  ok(hit_mask(warped, 0.5, &cautious_mask),
+     "the warped scene renders at a cautious step scale");
+  int differing = 0;
+  int hit_pixels = 0;
+  for (size_t i = 0; i < default_mask.size(); ++i) {
+    if (default_mask[i] != cautious_mask[i]) ++differing;
+    if (cautious_mask[i]) ++hit_pixels;
+  }
+  ok(hit_pixels > 100, "the warped scene covers a plausible image area");
+  ok(differing * 100 <= 48 * 36 * 3,
+     "a cautious march does not punch holes in the warped field");
+
+  struct Bad {
+    const char* stack;
+    const char* wants;
+  };
+  const Bad bad[] = {
+      {"v2;mirror:x", "v1"},
+      {"v1;mirror:q", "axis"},
+      {"v1;spin:x:1", "kind"},
+      {"v1;scale:0", "factor"},
+      {"v1;sphere:1:0.5", "radii"},
+      {"v1;rotate:z:nan", "amount"},
+  };
+  for (const Bad& b : bad) {
+    Scene scene = base;
+    scene.find_first("OslSdf")->channel("warps") = str(b.stack);
+    EnginePlan plan;
+    std::string err;
+    build_engine_plan(scene, "", &plan, &err);
+    ok(plan.error.find(b.wants) != std::string::npos,
+       std::string("a bad warp stack fails loudly: ") + b.stack);
+  }
+
+  std::string too_many = "v1";
+  for (int i = 0; i < kSdfMaxWarps + 1; ++i) too_many += ";mirror:x";
+  Scene oversized = base;
+  oversized.find_first("OslSdf")->channel("warps") = str(too_many);
+  EnginePlan plan;
+  std::string err;
+  build_engine_plan(oversized, "", &plan, &err);
+  ok(plan.error.find("at most") != std::string::npos,
+     "more than 16 warps fails loudly");
 }
 
 void ok(bool condition, const std::string& what) { ok(condition, what.c_str()); }
@@ -244,7 +368,8 @@ int main() {
 
   {
     Scene bad = make_scene();
-    bad.find_first("OslSdf")->channel("program") = integer(12);
+    bad.find_first("OslSdf")->channel("program") =
+        integer(kSdfPlanarReliefProgram + 1);
     EnginePlan p;
     std::string e;
     build_engine_plan(bad, "", &p, &e);
@@ -329,6 +454,8 @@ int main() {
     ok(sponge_plan.sdfs.size() == 1, "Menger plan carries one SDF");
     const PlanSdf& sponge = sponge_plan.sdfs[0];
     ok(sponge.program == kSdfMengerProgram, "built-in Menger sponge program");
+    ok(sponge.julia_c[0] == 2.0,
+       "Menger: the classic fold offset is the default");
 
     // Level 1 keeps the (+,+,+) corner cube: a ray at (0.8, 0.8) down z
     // meets the front face at z = 1.
@@ -372,6 +499,65 @@ int main() {
     ok(maxpix > 0.1, "camera sees the lit Menger sponge");
     ok(nonzero > 100, "the Menger sponge covers a plausible image area");
     for (float v : img) ok(std::isfinite(v), "Menger image values are finite");
+
+    // The fold period (the catalogue's "fold offset") widens or narrows the
+    // tunnels without changing the recursion. 1.8 keeps the sponge but moves
+    // the field; the cautious march must not find holes the default step
+    // misses.
+    Scene folded = make_scene(8.0, kSdfMengerProgram, 5);
+    folded.find_first("OslSdf")->channel("foldOffset") = flt(1.8);
+    EnginePlan folded_plan;
+    std::string folded_err;
+    ok(build(folded, &folded_plan, &folded_err),
+       "Menger: a changed fold offset builds a plan");
+    const PlanSdf& folded_sdf = folded_plan.sdfs[0];
+    ok(folded_sdf.julia_c[0] == 1.8,
+       "Menger: the fold offset reaches the plan");
+    const Vec3 probe{0.2, 0.2, 0.0};
+    ok(std::fabs(menger_sponge_distance(folded_sdf, probe) -
+                 menger_sponge_distance(sponge, probe)) > 1e-6,
+       "Menger: the fold offset changes the DE");
+    PlanSdf cautious = folded_sdf;
+    cautious.step_scale = 0.05;
+    cautious.max_steps = 4000;
+    int checked = 0;
+    int mismatches = 0;
+    for (int axis = 0; axis < 6; ++axis) {
+      const Vec3 o = axis == 0   ? Vec3{0, 0, 4}
+                     : axis == 1 ? Vec3{0, 0, -4}
+                     : axis == 2 ? Vec3{4, 0, 0}
+                     : axis == 3 ? Vec3{-4, 0, 0}
+                     : axis == 4 ? Vec3{0, 4, 0}
+                                 : Vec3{0, -4, 0};
+      const Vec3 d = o * -0.25;
+      const Vec3 up = std::fabs(d.y) > 0.9 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+      const Vec3 right = cross(up, d).normalize();
+      const Vec3 u = cross(d, right).normalize();
+      for (int i = -20; i <= 20; ++i)
+        for (int j = -20; j <= 20; ++j) {
+          const Ray probe_ray{o + right * (0.09 * i) + u * (0.09 * j), d};
+          double coarse_t = 0.0;
+          double fine_t = 0.0;
+          const bool coarse = sdf_march(folded_sdf, probe_ray, 1e-3, 100.0,
+                                        &coarse_t);
+          const bool cautious_hit =
+              sdf_march(cautious, probe_ray, 1e-3, 100.0, &fine_t);
+          ++checked;
+          if (coarse != cautious_hit) ++mismatches;
+        }
+    }
+    ok(mismatches * 100 <= checked,
+       "Menger: the fold offset leaves no holes at the default step");
+    Scene bad = folded;
+    bad.find_first("OslSdf")->channel("foldOffset") = flt(1.5);
+    EnginePlan bad_plan;
+    std::string bad_err;
+    ok(!build(bad, &bad_plan, &bad_err),
+       "Menger: a fold offset below 1.6 is refused");
+    bad.find_first("OslSdf")->channel("foldOffset") = flt(2.5);
+    bad_err.clear();
+    ok(!build(bad, &bad_plan, &bad_err),
+       "Menger: a fold offset above 2.4 is refused");
   }
 
   // ── quaternion Julia program ───────────────────────────────────────────
@@ -479,6 +665,8 @@ int main() {
 
   // ── quaternion Mandelbrot program ──────────────────────────────────────
   {
+    check_warps();
+
     Scene quat_scene = make_scene(2.0, kSdfQuaternionProgram, 10);
     auto* qs = quat_scene.find_first("OslSdf");
     qs->channel("juliaW") = flt(0.0);
@@ -599,6 +787,648 @@ int main() {
       ok(bp.error.find(channel) != std::string::npos,
          "Kleinian: an out-of-range row fails loudly");
     }
+  }
+
+  // ── the Apollonian gasket (program 12) ─────────────────────────────────
+  {
+    Scene apollo = make_scene(8.0, kSdfApollonianProgram, 12);
+    auto* item = apollo.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-2.0, -2.0, -2.0);
+    item->channel("boundsMax") = vec(2.0, 2.0, 2.0);
+    item->channel("juliaC") = vec(1.0, 1.0, 1.0);
+    item->channel("minRadius") = flt(0.01);
+    EnginePlan p;
+    std::string e;
+    ok(build(apollo, &p, &e), "Apollonian: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Apollonian: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfApollonianProgram,
+       "Apollonian: program reaches the plan");
+    ok(s.inversion_radius == 1.0 && s.similarity_scale == 2.0,
+       "Apollonian: inversion and similarity defaults reach the plan");
+    ok(s.min_radius == 0.01, "Apollonian: clamp radius reaches the plan");
+    // The tetrahedral fold must not be the Kleinian abs fold.
+    const Vec3 fold_probe{1.0, -1.0, 0.0};
+    ok(std::fabs(apollonian_distance(s, fold_probe) -
+                 kleinian_distance(s, fold_probe)) > 1e-9,
+       "Apollonian: the tetrahedral fold differs from the Kleinian fold");
+    // The centre line runs through a tunnel; this ray enters a chamber.
+    const Ray ray{{0.2, 0.1, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t),
+       "Apollonian: a chamber ray hits the shape");
+    ok(t > 2.5 && t < 3.5, "Apollonian: hit is near the front face");
+    const Vec3 pt = ray.o + ray.d * t;
+    const Vec3 n = sdf_normal(s, pt);
+    ok(std::fabs(n.len() - 1.0) < 1e-6, "Apollonian: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Apollonian: normal faces the camera ray");
+    check_image(apollo, "CPU Apollonian transport renders");
+    // The rows are validated as a set.
+    for (const char* channel : {"inversionRadius", "similarityScale"}) {
+      Scene bad = apollo;
+      bad.find_first("OslSdf")->channel(channel) = flt(0.0);
+      EnginePlan bp;
+      std::string be;
+      build_engine_plan(bad, "", &bp, &be);
+      ok(bp.error.find(channel) != std::string::npos,
+         "Apollonian: an out-of-range row fails loudly");
+    }
+  }
+
+  // ── the Koch snowflake prism (program 13) ─────────────────────────────
+  {
+    Scene koch = make_scene(8.0, kSdfKochProgram, 12);
+    auto* item = koch.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-1.5, -1.5, -1.5);
+    item->channel("boundsMax") = vec(1.5, 1.5, 1.5);
+    // Scale up so the snowflake covers a plausible part of the test frame.
+    item->channel("scale") = flt(3.0);
+    item->channel("halfThickness") = flt(0.25);
+    EnginePlan p;
+    std::string e;
+    ok(build(koch, &p, &e), "Koch: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Koch: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfKochProgram, "Koch: program reaches the plan");
+    ok(s.julia_c[0] == 0.25, "Koch: half-thickness reaches the plan");
+    // The cross-section is negative at the centre and positive outside; the
+    // slab rejects points beyond the prism's faces.
+    ok(koch_prism_distance(s, Vec3{0, 0, 0}) < 0.0,
+       "Koch: the centre is inside the snowflake");
+    ok(koch_prism_distance(s, Vec3{0, 0, 100}) > 0.0,
+       "Koch: points beyond the slab are outside");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t),
+       "Koch: center ray hits the prism");
+    ok(t > 2.5 && t < 4.0, "Koch: hit is in front of the camera");
+    const Vec3 pt = ray.o + ray.d * t;
+    const Vec3 n = sdf_normal(s, pt);
+    ok(std::fabs(n.len() - 1.0) < 1e-6, "Koch: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Koch: normal faces the camera ray");
+    // The slab edges are sharp; an off-axis ray inside the cross-section must
+    // still land at the default (0.9) step rather than fall through a hole.
+    const Ray edge{{0.4, 0.4, 4.0}, {0.0, 0.0, -1.0}};
+    double te = 0.0;
+    ok(sdf_march(s, edge, 1e-3, 1e30, &te),
+       "Koch: an off-axis ray inside the snowflake hits");
+    check_image(koch, "CPU Koch transport renders");
+    // The slab half-thickness is validated.
+    Scene bad = koch;
+    bad.find_first("OslSdf")->channel("halfThickness") = flt(0.0);
+    EnginePlan bp;
+    std::string be;
+    build_engine_plan(bad, "", &bp, &be);
+    ok(bp.error.find("halfThickness") != std::string::npos,
+       "Koch: a non-positive half-thickness fails loudly");
+  }
+
+  // ── the polyhedral KIFS (program 14) ───────────────────────────────────
+  {
+    struct Mode {
+      int number;
+      Vec3 offset;
+      const char* name;
+    } modes[] = {
+        {kSdfPolyhedronTetrahedron, {-1.8, -0.9, 0.0}, "tetrahedron"},
+        {kSdfPolyhedronOctahedron, {0.5, 1.0, 1.0}, "octahedron"},
+        {kSdfPolyhedronDodecahedron, {2.2, -1.1, 0.0}, "dodecahedron"},
+        {kSdfPolyhedronIcosahedron, {1.6, -0.8, -0.8}, "icosahedron"},
+    };
+    for (const Mode& mode : modes) {
+      Scene scene = make_scene(8.0, kSdfPolyhedralProgram, 10);
+      auto* item = scene.find_first("OslSdf");
+      item->channel("boundsMin") = vec(-2.0, -2.0, -2.0);
+      item->channel("boundsMax") = vec(2.0, 2.0, 2.0);
+      item->channel("foldScale") = flt(2.0);
+      item->channel("juliaC") =
+          vec(mode.offset.x, mode.offset.y, mode.offset.z);
+      item->channel("polyhedron") = integer(mode.number);
+      EnginePlan p;
+      std::string e;
+      ok(build(scene, &p, &e),
+         "Polyhedral: scene builds a plan (" + std::string(mode.name) + ")");
+      ok(p.sdfs.size() == 1, "Polyhedral: plan carries one SDF");
+      const PlanSdf& s = p.sdfs[0];
+      ok(s.program == kSdfPolyhedralProgram, "Polyhedral: program reaches the plan");
+      ok(s.polyhedron == mode.number, "Polyhedral: solid reaches the plan");
+      ok(s.fold_scale == 2.0, "Polyhedral: fold scale reaches the plan");
+      // A camera ray bundle must find the fractal: the attractor is spiky, so
+      // one center ray is not reliable for every solid.
+      int hits = 0;
+      for (int i = -4; i <= 4; ++i)
+        for (int j = -4; j <= 4; ++j) {
+          const Ray r{{0.22 * i, 0.22 * j, 4.0}, {0.0, 0.0, -1.0}};
+          double t = 0.0;
+          if (sdf_march(s, r, 1e-3, 1e30, &t)) ++hits;
+        }
+      ok(hits > 0,
+         "Polyhedral: camera rays hit the " + std::string(mode.name));
+      // The fold is only approximately conservative at chamber edges. At the
+      // default step it must find the same surface a cautious march does:
+      // compare hit masks over six axis views, allowing a small silhouette
+      // tolerance (the coarse-vs-fine probes measured under 0.2%).
+      PlanSdf fine = s;
+      fine.step_scale = 0.05;
+      fine.max_steps = 4000;
+      int checked = 0;
+      int mismatches = 0;
+      for (int axis = 0; axis < 6; ++axis) {
+        const Vec3 o = axis == 0   ? Vec3{0, 0, 5}
+                       : axis == 1 ? Vec3{0, 0, -5}
+                       : axis == 2 ? Vec3{5, 0, 0}
+                       : axis == 3 ? Vec3{-5, 0, 0}
+                       : axis == 4 ? Vec3{0, 5, 0}
+                                   : Vec3{0, -5, 0};
+        const Vec3 d = o * -0.2;
+        const Vec3 up = std::fabs(d.y) > 0.9 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+        const Vec3 right = cross(up, d).normalize();
+        const Vec3 u = cross(d, right).normalize();
+        for (int i = -20; i <= 20; ++i)
+          for (int j = -20; j <= 20; ++j) {
+            const Ray ray{o + right * (0.13 * i) + u * (0.13 * j), d};
+            double coarse_t = 0.0;
+            double fine_t = 0.0;
+            const bool coarse = sdf_march(s, ray, 1e-3, 100.0, &coarse_t);
+            const bool cautious = sdf_march(fine, ray, 1e-3, 100.0, &fine_t);
+            ++checked;
+            if (coarse != cautious) ++mismatches;
+          }
+      }
+      ok(mismatches * 100 <= checked,
+         "Polyhedral: the default step finds no holes (" +
+             std::string(mode.name) + ")");
+      // The surface normal at a hit is unit length and faces the camera.
+      for (int i = -4; i <= 4 && hits > 0; ++i) {
+        const Ray r{{0.22 * i, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+        double t = 0.0;
+        if (!sdf_march(s, r, 1e-3, 1e30, &t)) continue;
+        const Vec3 n = sdf_normal(s, r.o + r.d * t);
+        ok(std::fabs(n.len() - 1.0) < 1e-6,
+           "Polyhedral: normal is unit length");
+        ok(n.dot(r.d) < 0.0, "Polyhedral: normal faces the camera ray");
+        break;
+      }
+    }
+    // The fold scale must exceed 1 and stay within the catalogue's cap.
+    {
+      Scene bad = make_scene(8.0, kSdfPolyhedralProgram, 10);
+      bad.find_first("OslSdf")->channel("foldScale") = flt(1.0);
+      EnginePlan p;
+      std::string e;
+      build_engine_plan(bad, "", &p, &e);
+      ok(p.error.find("foldScale") != std::string::npos,
+         "Polyhedral: a scale of 1 fails loudly");
+    }
+    // An unknown solid is refused, not silently folded as a tetrahedron.
+    {
+      Scene bad = make_scene(8.0, kSdfPolyhedralProgram, 10);
+      bad.find_first("OslSdf")->channel("polyhedron") =
+          integer(kSdfPolyhedronCount);
+      EnginePlan p;
+      std::string e;
+      build_engine_plan(bad, "", &p, &e);
+      ok(p.error.find("polyhedron") != std::string::npos,
+         "Polyhedral: an unknown solid fails loudly");
+    }
+    Scene icon = make_scene(8.0, kSdfPolyhedralProgram, 10);
+    auto* icon_sdf = icon.find_first("OslSdf");
+    icon_sdf->channel("boundsMin") = vec(-2.0, -2.0, -2.0);
+    icon_sdf->channel("boundsMax") = vec(2.0, 2.0, 2.0);
+    icon_sdf->channel("foldScale") = flt(2.0);
+    icon_sdf->channel("juliaC") = vec(1.6, -0.8, -0.8);
+    icon_sdf->channel("polyhedron") = integer(kSdfPolyhedronIcosahedron);
+    check_image(icon, "CPU polyhedral KIFS transport renders");
+  }
+
+  // ── the true 3D Koch surface (program 15) ─────────────────────────────
+  {
+    Scene surface = make_scene(8.0, kSdfKochSurfaceProgram, 12);
+    auto* item = surface.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-0.9, -0.9, -0.9);
+    item->channel("boundsMax") = vec(0.9, 0.9, 0.9);
+    item->channel("halfThickness") = flt(0.05);
+    EnginePlan p;
+    std::string e;
+    ok(build(surface, &p, &e), "Koch surface: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Koch surface: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfKochSurfaceProgram,
+       "Koch surface: program reaches the plan");
+    ok(s.julia_c[0] == 0.05, "Koch surface: half-thickness reaches the plan");
+    // A vertex of the base triangle belongs to the attractor: the shell's
+    // signed distance is negative there, positive well away from the surface.
+    const double inv_sqrt3 = 1.0 / std::sqrt(3.0);
+    ok(koch_surface_distance(s, Vec3{inv_sqrt3, 0.0, 0.0}) < 0.0,
+       "Koch surface: a point on the attractor is inside the shell");
+    ok(koch_surface_distance(s, Vec3{0.0, 0.0, 10.0}) > 0.0,
+       "Koch surface: a distant point is outside the shell");
+    // Thickness is a real channel: it moves the shell's zero set without
+    // touching the glossy or any other program field.
+    Scene thick = surface;
+    thick.find_first("OslSdf")->channel("halfThickness") = flt(0.2);
+    EnginePlan tp;
+    std::string te;
+    ok(build(thick, &tp, &te), "Koch surface: thicker scene builds a plan");
+    const Vec3 probe{0.2, 0.2, 0.2};
+    ok(std::fabs(koch_surface_distance(tp.sdfs[0], probe) -
+                 koch_surface_distance(s, probe)) > 0.1,
+       "Koch surface: the shell's half-thickness changes the DE");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t), "Koch surface: center ray hits");
+    ok(t > 3.0 && t < 4.0, "Koch surface: hit is in front of the camera");
+    const Vec3 n = sdf_normal(s, ray.o + ray.d * t);
+    ok(std::fabs(n.len() - 1.0) < 1e-6,
+       "Koch surface: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Koch surface: normal faces the camera ray");
+    // The estimate is conservative: the default 0.9 step must find the same
+    // surface a cautious march does, from the front and from the side.
+    PlanSdf fine = s;
+    fine.step_scale = 0.1;
+    fine.max_steps = 2000;
+    int checked = 0;
+    int mismatches = 0;
+    for (int axis = 0; axis < 2; ++axis) {
+      const Vec3 o = axis == 0 ? Vec3{0, 0, 4} : Vec3{4, 0, 0};
+      const Vec3 d = o * -0.25;
+      const Vec3 right = cross(Vec3{0, 1, 0}, d).normalize();
+      const Vec3 u = cross(d, right).normalize();
+      for (int i = -10; i <= 10; ++i)
+        for (int j = -10; j <= 10; ++j) {
+          const Ray r{o + right * (0.09 * i) + u * (0.09 * j), d};
+          double tc = 0.0;
+          double tf = 0.0;
+          const bool coarse = sdf_march(s, r, 1e-3, 10.0, &tc);
+          const bool cautious = sdf_march(fine, r, 1e-3, 10.0, &tf);
+          ++checked;
+          if (coarse != cautious) ++mismatches;
+        }
+    }
+    ok(mismatches * 100 <= checked,
+       "Koch surface: the default step finds no holes");
+    check_image(surface, "CPU Koch surface transport renders");
+    // A non-positive thickness is refused by name, like the prism's slab.
+    Scene bad = surface;
+    bad.find_first("OslSdf")->channel("halfThickness") = flt(0.0);
+    EnginePlan bp;
+    std::string be;
+    build_engine_plan(bad, "", &bp, &be);
+    ok(bp.error.find("halfThickness") != std::string::npos,
+       "Koch surface: a non-positive half-thickness fails loudly");
+    Scene unknown = surface;
+    unknown.find_first("OslSdf")->channel("program") =
+        integer(kSdfPlanarReliefProgram + 1);
+    EnginePlan up;
+    std::string ue;
+    build_engine_plan(unknown, "", &up, &ue);
+    ok(up.error.find("not available") != std::string::npos,
+       "Koch surface: an unknown program fails loudly");
+  }
+
+  // ── the bicomplex Julia set (program 16) ───────────────────────────────
+  {
+    Scene julia = make_scene(2.0, kSdfBicomplexJuliaProgram, 12);
+    auto* item = julia.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-2.0, -2.0, -2.0);
+    item->channel("boundsMax") = vec(2.0, 2.0, 2.0);
+    // c = 0.4i; the whole four-part constant, with the slice in fixedRadius.
+    item->channel("juliaC") = vec(0.0, 0.4, 0.0);
+    item->channel("juliaW") = flt(0.0);
+    item->channel("fixedRadius") = flt(0.1);
+    item->channel("stepScale") = flt(0.6);
+    EnginePlan p;
+    std::string e;
+    ok(build(julia, &p, &e),
+       "Bicomplex Julia: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Bicomplex Julia: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfBicomplexJuliaProgram,
+       "Bicomplex Julia: program reaches the plan");
+    ok(s.julia_c[0] == 0.0 && s.julia_c[1] == 0.4 &&
+           s.julia_c[2] == 0.0 && s.julia_c[3] == 0.0,
+       "Bicomplex Julia: all four constant parts reach the plan");
+    ok(s.fixed_radius == 0.1,
+       "Bicomplex Julia: the slice reaches the plan");
+    ok(s.step_scale == 0.6, "Bicomplex Julia: step scale reaches the plan");
+    // The origin's orbit is bounded: it is inside the set, while a distant
+    // point is clearly outside.
+    ok(bicomplex_julia_distance(s, Vec3{0.0, 0.0, 0.0}) < 0.05,
+       "Bicomplex Julia: the origin is inside the set");
+    ok(bicomplex_julia_distance(s, Vec3{0.0, 0.0, 10.0}) > 1.0,
+       "Bicomplex Julia: a distant point is outside");
+    // The slice is real geometry: moving it changes the estimate.
+    PlanSdf other_slice = s;
+    other_slice.fixed_radius = 0.4;
+    const Vec3 probe{0.7, 0.3, 0.2};
+    ok(std::fabs(bicomplex_julia_distance(other_slice, probe) -
+                 bicomplex_julia_distance(s, probe)) > 0.1,
+       "Bicomplex Julia: the slice changes the DE");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t),
+       "Bicomplex Julia: center ray hits");
+    ok(t > 0.0 && t < 4.0,
+       "Bicomplex Julia: hit is in front of the camera");
+    const Vec3 n = sdf_normal(s, ray.o + ray.d * t);
+    ok(std::fabs(n.len() - 1.0) < 1e-6,
+       "Bicomplex Julia: normal is unit length");
+    ok(n.dot(ray.d) < 0.0,
+       "Bicomplex Julia: normal faces the camera ray");
+    ok(sdf_occluded(s, Ray{ray.o + ray.d * t + n * 0.1, n * -1.0}, 10.0),
+       "Bicomplex Julia: shadow ray toward the shape is blocked");
+    ok(!sdf_march(s, Ray{{0.0, 0.0, 4.0}, {0.0, 0.0, 1.0}}, 1e-3, 1e30, &t),
+       "Bicomplex Julia: a ray marching away misses");
+    ok(!sdf_march(s, Ray{{3.0, 0.0, 4.0}, {0.0, 0.0, -1.0}}, 1e-3, 1e30, &t),
+       "Bicomplex Julia: a ray outside the bounds misses");
+    // The estimate is conservative: the default 0.6 step must find the same
+    // surface a cautious march does.
+    PlanSdf fine = s;
+    fine.step_scale = 0.1;
+    fine.max_steps = 2000;
+    int checked = 0;
+    int mismatches = 0;
+    for (int axis = 0; axis < 2; ++axis) {
+      const Vec3 o = axis == 0 ? Vec3{0, 0, 4} : Vec3{4, 0, 0};
+      const Vec3 d = o * -0.25;
+      const Vec3 right = cross(Vec3{0, 1, 0}, d).normalize();
+      const Vec3 u = cross(d, right).normalize();
+      for (int i = -10; i <= 10; ++i)
+        for (int j = -10; j <= 10; ++j) {
+          const Ray r{o + right * (0.09 * i) + u * (0.09 * j), d};
+          double tc = 0.0;
+          double tf = 0.0;
+          const bool coarse = sdf_march(s, r, 1e-3, 10.0, &tc);
+          const bool cautious = sdf_march(fine, r, 1e-3, 10.0, &tf);
+          ++checked;
+          if (coarse != cautious) ++mismatches;
+        }
+    }
+    ok(mismatches * 100 <= checked,
+       "Bicomplex Julia: the default step finds no holes");
+    check_image(julia, "CPU Bicomplex Julia transport renders");
+    // A non-finite slice is refused by name.
+    Scene bad = julia;
+    bad.find_first("OslSdf")->channel("fixedRadius") = flt(std::nan(""));
+    EnginePlan bp;
+    std::string be;
+    build_engine_plan(bad, "", &bp, &be);
+    ok(bp.error.find("fixedRadius") != std::string::npos,
+       "Bicomplex Julia: a non-finite slice fails loudly");
+    Scene unknown = julia;
+    unknown.find_first("OslSdf")->channel("program") =
+        integer(kSdfPlanarReliefProgram + 1);
+    EnginePlan up;
+    std::string ue;
+    build_engine_plan(unknown, "", &up, &ue);
+    ok(up.error.find("not available") != std::string::npos,
+       "Bicomplex Julia: an unknown program fails loudly");
+  }
+
+  // ── the periodic surfaces (program 17) ─────────────────────────────────
+  {
+    Scene surface = make_scene(2.0, kSdfPeriodicSurfaceProgram, 10);
+    auto* item = surface.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-3.2, -3.2, -3.2);
+    item->channel("boundsMax") = vec(3.2, 3.2, 3.2);
+    item->channel("power") = flt(2.0);  // frequency
+    item->channel("halfThickness") = flt(0.1);
+    item->channel("stepScale") = flt(0.5);
+    EnginePlan p;
+    std::string e;
+    ok(build(surface, &p, &e), "Periodic surface: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Periodic surface: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfPeriodicSurfaceProgram,
+       "Periodic surface: program reaches the plan");
+    ok(s.variant == kSdfPeriodicGyroid,
+       "Periodic surface: the gyroid kind reaches the plan");
+    ok(s.power == 2.0, "Periodic surface: frequency reaches the plan");
+    ok(s.julia_c[0] == 0.1,
+       "Periodic surface: shell half-thickness reaches the plan");
+    // The gyroid passes through the origin; the shell's half-thickness makes
+    // it inside there, while a point far outside is clearly outside.
+    ok(periodic_surface_distance(s, Vec3{0.0, 0.0, 0.0}) < 0.0,
+       "Periodic surface: a point on the field is inside the shell");
+    ok(periodic_surface_distance(s, Vec3{0.0, 0.0, 10.0}) > 0.0,
+       "Periodic surface: a distant point is outside");
+    // The surface kind, frequency and thickness are all real channels.
+    PlanSdf schwarz = s;
+    schwarz.variant = kSdfPeriodicSchwarzP;
+    PlanSdf schwarz_d = s;
+    schwarz_d.variant = kSdfPeriodicSchwarzD;
+    PlanSdf faster = s;
+    faster.power = 4.0;
+    PlanSdf thicker = s;
+    thicker.julia_c[0] = 0.3;
+    const Vec3 probe{0.4, 0.3, 0.2};
+    ok(std::fabs(periodic_surface_distance(schwarz, probe) -
+                 periodic_surface_distance(s, probe)) > 0.02,
+       "Periodic surface: Schwarz P changes the DE");
+    ok(std::fabs(periodic_surface_distance(schwarz_d, probe) -
+                 periodic_surface_distance(s, probe)) > 0.02,
+       "Periodic surface: Schwarz D changes the DE");
+    ok(std::fabs(periodic_surface_distance(faster, probe) -
+                 periodic_surface_distance(s, probe)) > 0.02,
+       "Periodic surface: frequency changes the DE");
+    ok(std::fabs(periodic_surface_distance(thicker, probe) -
+                 periodic_surface_distance(s, probe)) > 0.1,
+       "Periodic surface: shell half-thickness changes the DE");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t), "Periodic surface: center ray hits");
+    ok(t > 0.0 && t < 4.0,
+       "Periodic surface: hit is in front of the camera");
+    const Vec3 n = sdf_normal(s, ray.o + ray.d * t);
+    ok(std::fabs(n.len() - 1.0) < 1e-6,
+       "Periodic surface: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Periodic surface: normal faces the camera ray");
+    // The estimate is only locally a bound. A plan asking for a full step is
+    // capped at half, and the capped march must find the same surface a
+    // cautious march does.
+    PlanSdf full = s;
+    full.step_scale = 1.0;
+    PlanSdf fine = s;
+    fine.step_scale = 0.1;
+    fine.max_steps = 2000;
+    int checked = 0;
+    int mismatches = 0;
+    for (int axis = 0; axis < 2; ++axis) {
+      const Vec3 o = axis == 0 ? Vec3{0, 0, 5} : Vec3{5, 0, 0};
+      const Vec3 d = o * -0.2;
+      const Vec3 right = cross(Vec3{0, 1, 0}, d).normalize();
+      const Vec3 u = cross(d, right).normalize();
+      for (int i = -10; i <= 10; ++i)
+        for (int j = -10; j <= 10; ++j) {
+          const Ray r{o + right * (0.12 * i) + u * (0.12 * j), d};
+          double tc = 0.0;
+          double tf = 0.0;
+          const bool coarse = sdf_march(full, r, 1e-3, 12.0, &tc);
+          const bool cautious = sdf_march(fine, r, 1e-3, 12.0, &tf);
+          ++checked;
+          if (coarse != cautious) ++mismatches;
+        }
+    }
+    ok(mismatches * 100 <= checked,
+       "Periodic surface: the capped step finds no holes");
+    check_image(surface, "CPU periodic-surface transport renders");
+    // A bad kind, frequency or thickness is refused by name.
+    Scene bad_kind = surface;
+    bad_kind.find_first("OslSdf")->channel("surfaceKind") = integer(3);
+    EnginePlan bk;
+    std::string bke;
+    build_engine_plan(bad_kind, "", &bk, &bke);
+    ok(bk.error.find("surfaceKind") != std::string::npos,
+       "Periodic surface: an unknown kind fails loudly");
+    Scene slow = surface;
+    slow.find_first("OslSdf")->channel("power") = flt(0.1);
+    EnginePlan sp;
+    std::string spe;
+    build_engine_plan(slow, "", &sp, &spe);
+    ok(sp.error.find("frequency") != std::string::npos,
+       "Periodic surface: a frequency below the range fails loudly");
+    Scene thin = surface;
+    thin.find_first("OslSdf")->channel("halfThickness") = flt(0.0);
+    EnginePlan tp;
+    std::string tpe;
+    build_engine_plan(thin, "", &tp, &tpe);
+    ok(tp.error.find("halfThickness") != std::string::npos,
+       "Periodic surface: a non-positive half-thickness fails loudly");
+    Scene unknown = surface;
+    unknown.find_first("OslSdf")->channel("program") = integer(kSdfPlanarReliefProgram + 1);
+    EnginePlan up;
+    std::string ue;
+    build_engine_plan(unknown, "", &up, &ue);
+    ok(up.error.find("not available") != std::string::npos,
+       "Periodic surface: an unknown program fails loudly");
+  }
+
+  // ── the planar escape-time reliefs (program 18) ────────────────────────
+  {
+    Scene planar = make_scene(2.0, kSdfPlanarReliefProgram, 32);
+    auto* item = planar.find_first("OslSdf");
+    item->channel("boundsMin") = vec(-2.5, -2.0, -0.3);
+    item->channel("boundsMax") = vec(1.5, 1.5, 0.3);
+    item->channel("halfThickness") = flt(0.15);
+    item->channel("stepScale") = flt(0.5);
+    EnginePlan p;
+    std::string e;
+    ok(build(planar, &p, &e), "Planar relief: scene builds a plan");
+    ok(p.sdfs.size() == 1, "Planar relief: plan carries one SDF");
+    const PlanSdf& s = p.sdfs[0];
+    ok(s.program == kSdfPlanarReliefProgram,
+       "Planar relief: program reaches the plan");
+    ok(s.variant == kSdfPlanarMandelbrot,
+       "Planar relief: the Mandelbrot kind reaches the plan");
+    ok(s.julia_c[0] == 0.15,
+       "Planar relief: slab half-thickness reaches the plan");
+    // The origin is inside the Mandelbrot set and the slab is around z = 0,
+    // so it is inside; far above the slab it is clearly outside.
+    ok(planar_relief_distance(s, Vec3{0.0, 0.0, 0.0}) < 0.0,
+       "Planar relief: the origin is inside the set and slab");
+    ok(planar_relief_distance(s, Vec3{0.0, 0.0, 10.0}) > 0.0,
+       "Planar relief: a distant point is outside");
+    // Every published set, the slab and the iteration cap are real channels.
+    PlanSdf ship = s;
+    ship.variant = kSdfPlanarBurningShip;
+    PlanSdf tricorn = s;
+    tricorn.variant = kSdfPlanarTricorn;
+    PlanSdf celtic = s;
+    celtic.variant = kSdfPlanarCeltic;
+    PlanSdf buffalo = s;
+    buffalo.variant = kSdfPlanarBuffalo;
+    PlanSdf thicker = s;
+    thicker.julia_c[0] = 0.3;
+    PlanSdf fewer = s;
+    fewer.iterations = 4;
+    // A point inside the slab where every set's own estimate differs from
+    // the Mandelbrot's.
+    const Vec3 probe{-0.975, -1.25, 0.0};
+    ok(std::fabs(planar_relief_distance(ship, probe) -
+                 planar_relief_distance(s, probe)) > 0.02,
+       "Planar relief: Burning Ship changes the DE");
+    ok(std::fabs(planar_relief_distance(tricorn, probe) -
+                 planar_relief_distance(s, probe)) > 0.02,
+       "Planar relief: Tricorn changes the DE");
+    ok(std::fabs(planar_relief_distance(celtic, probe) -
+                 planar_relief_distance(s, probe)) > 0.02,
+       "Planar relief: Celtic changes the DE");
+    ok(std::fabs(planar_relief_distance(buffalo, probe) -
+                 planar_relief_distance(s, probe)) > 0.02,
+       "Planar relief: Buffalo changes the DE");
+    // Just above the default slab, still inside the set: the thick slab
+    // reaches it, so the estimate drops by the extra thickness.
+    const Vec3 above{0.0, 0.0, 0.35};
+    ok(std::fabs(planar_relief_distance(thicker, above) -
+                 planar_relief_distance(s, above)) > 0.1,
+       "Planar relief: slab half-thickness changes the DE");
+    // Near the boundary the 4-iteration estimate and the 32-iteration one
+    // land on different sides of the interior floor.
+    const Vec3 boundary{-1.76, 0.0, 0.0};
+    ok(std::fabs(planar_relief_distance(fewer, boundary) -
+                 planar_relief_distance(s, boundary)) > 0.02,
+       "Planar relief: iterations change the DE");
+    const Ray ray{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    double t = 0.0;
+    ok(sdf_march(s, ray, 1e-3, 1e30, &t), "Planar relief: center ray hits");
+    ok(t > 0.0 && t < 4.0,
+       "Planar relief: hit is in front of the camera");
+    const Vec3 n = sdf_normal(s, ray.o + ray.d * t);
+    ok(std::fabs(n.len() - 1.0) < 1e-6,
+       "Planar relief: normal is unit length");
+    ok(n.dot(ray.d) < 0.0, "Planar relief: normal faces the camera ray");
+    // The interior sign is heuristic; a plan asking for a full step is
+    // capped at half, and the capped march must find the same surface a
+    // cautious march does.
+    PlanSdf full = s;
+    full.step_scale = 1.0;
+    PlanSdf fine = s;
+    fine.step_scale = 0.1;
+    fine.max_steps = 2000;
+    int checked = 0;
+    int mismatches = 0;
+    for (int axis = 0; axis < 2; ++axis) {
+      const Vec3 o = axis == 0 ? Vec3{0, 0, 5} : Vec3{5, 0, 0};
+      const Vec3 d = o * -0.2;
+      const Vec3 right = cross(Vec3{0, 1, 0}, d).normalize();
+      const Vec3 u = cross(d, right).normalize();
+      for (int i = -10; i <= 10; ++i)
+        for (int j = -10; j <= 10; ++j) {
+          const Ray r{o + right * (0.12 * i) + u * (0.12 * j), d};
+          double tc = 0.0;
+          double tf = 0.0;
+          const bool coarse = sdf_march(full, r, 1e-3, 12.0, &tc);
+          const bool cautious = sdf_march(fine, r, 1e-3, 12.0, &tf);
+          ++checked;
+          if (coarse != cautious) ++mismatches;
+        }
+    }
+    ok(mismatches * 100 <= checked,
+       "Planar relief: the capped step finds no holes");
+    check_image(planar, "CPU planar-relief transport renders");
+    // A bad kind, a non-positive thickness or an unknown program is
+    // refused by name.
+    Scene bad_kind = planar;
+    bad_kind.find_first("OslSdf")->channel("planarKind") = integer(5);
+    EnginePlan bk;
+    std::string bke;
+    build_engine_plan(bad_kind, "", &bk, &bke);
+    ok(bk.error.find("planarKind") != std::string::npos,
+       "Planar relief: an unknown kind fails loudly");
+    Scene thin = planar;
+    thin.find_first("OslSdf")->channel("halfThickness") = flt(0.0);
+    EnginePlan tp;
+    std::string tpe;
+    build_engine_plan(thin, "", &tp, &tpe);
+    ok(tp.error.find("halfThickness") != std::string::npos,
+       "Planar relief: a non-positive half-thickness fails loudly");
+    Scene unknown = planar;
+    unknown.find_first("OslSdf")->channel("program") = integer(kSdfPlanarReliefProgram + 1);
+    EnginePlan up;
+    std::string ue;
+    build_engine_plan(unknown, "", &up, &ue);
+    ok(up.error.find("not available") != std::string::npos,
+       "Planar relief: an unknown program fails loudly");
   }
 
   // ── transport image ────────────────────────────────────────────────────

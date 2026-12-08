@@ -274,6 +274,10 @@ fn exports_list_what_openpbr_cannot_hold() {
     m.more.rounded_edge_width = 0.01;
     let (_, losses) = from_material(&m);
     assert_eq!(losses.len(), 3, "{losses:?}");
+    // A non-default roundness is a second thing OpenPBR cannot hold.
+    m.more.rounded_edge_roundness = 0.4;
+    let (_, losses) = from_material(&m);
+    assert_eq!(losses.len(), 4, "{losses:?}");
 }
 
 #[test]

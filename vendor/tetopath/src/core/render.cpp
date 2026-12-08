@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -852,6 +853,139 @@ std::vector<std::string> split_names(const std::string& text) {
   return out;
 }
 
+// One token list for the warp string and its fields. Whitespace around a
+// token is ignored; an empty token is kept so `v1;;` is an error, not a
+// silent gap.
+std::vector<std::string> split_tokens(const std::string& text, char sep) {
+  std::vector<std::string> out;
+  size_t begin = 0;
+  while (begin <= text.size()) {
+    size_t end = text.find(sep, begin);
+    if (end == std::string::npos) end = text.size();
+    size_t a = begin, b = end;
+    while (a < b && std::isspace(static_cast<unsigned char>(text[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(text[b - 1]))) --b;
+    out.push_back(text.substr(a, b - a));
+    if (end == text.size()) break;
+    begin = end + 1;
+  }
+  return out;
+}
+
+bool parse_warp_axis(const std::string& text, int* axis) {
+  if (text == "x") *axis = kWarpAxisX;
+  else if (text == "y") *axis = kWarpAxisY;
+  else if (text == "z") *axis = kWarpAxisZ;
+  else if (text == "xy") *axis = kWarpAxisXY;
+  else if (text == "xz") *axis = kWarpAxisXZ;
+  else if (text == "yz") *axis = kWarpAxisYZ;
+  else if (text == "xyz") *axis = kWarpAxisXYZ;
+  else return false;
+  return true;
+}
+
+bool parse_warp_number(const std::string& text, double* value) {
+  if (text.empty()) return false;
+  char* end = nullptr;
+  errno = 0;
+  const double parsed = std::strtod(text.c_str(), &end);
+  if (errno != 0 || end == text.c_str() || *end != '\0' ||
+      !std::isfinite(parsed)) {
+    return false;
+  }
+  *value = parsed;
+  return true;
+}
+
+// `warps` is a versioned, ordered stack: `v1;mirror:xy;rotate:z:30;...`.
+// The plan keeps the parsed list; the arithmetic lives in osl_sdf.h. Angles
+// are authored in degrees and stored in radians, matching boxRotationAngle.
+bool parse_sdf_warps(const std::string& text, const std::string& item_name,
+                     std::vector<PlanWarp>* out, std::string* err) {
+  out->clear();
+  if (text.empty()) return true;
+  const std::vector<std::string> tokens = split_tokens(text, ';');
+  if (tokens.empty() || tokens[0] != "v1") {
+    *err = "OslSdf '" + item_name +
+           "'.warps: expected a versioned stack starting with 'v1'";
+    return false;
+  }
+  for (size_t i = 1; i < tokens.size(); ++i) {
+    const std::string& token = tokens[i];
+    const std::string where =
+        "OslSdf '" + item_name + "'.warps: bad token '" + token + "'";
+    if (token.empty()) {
+      *err = where + " (empty token)";
+      return false;
+    }
+    const std::vector<std::string> parts = split_tokens(token, ':');
+    PlanWarp w;
+    const std::string& kind = parts[0];
+    auto fail_token = [&](const std::string& why) {
+      *err = where + " (" + why + ")";
+      return false;
+    };
+    if (kind == "mirror") {
+      w.kind = kWarpMirror;
+      if (parts.size() != 2) return fail_token("expected mirror:<axis>");
+      if (!parse_warp_axis(parts[1], &w.axis))
+        return fail_token("axis must be x, y, z, xy, xz, yz or xyz");
+    } else if (kind == "rotate" || kind == "twist" || kind == "bend" ||
+               kind == "repeat") {
+      if (kind == "rotate") w.kind = kWarpRotate;
+      if (kind == "twist") w.kind = kWarpTwist;
+      if (kind == "bend") w.kind = kWarpBend;
+      if (kind == "repeat") w.kind = kWarpRepeat;
+      if (parts.size() != 3)
+        return fail_token("expected " + kind + ":<axis>:<amount>");
+      if (!parse_warp_axis(parts[1], &w.axis))
+        return fail_token("axis must be x, y, z, xy, xz, yz or xyz");
+      if (!parse_warp_number(parts[2], &w.amount))
+        return fail_token("amount must be a finite number");
+      if ((w.kind == kWarpRotate || w.kind == kWarpTwist))
+        w.amount *= M_PI / 180.0;
+      if (w.kind == kWarpBend && !(w.amount > 0.0))
+        return fail_token("bend radius must be greater than 0");
+      if (w.kind == kWarpRepeat && !(w.amount > 0.0))
+        return fail_token("repeat spacing must be greater than 0");
+    } else if (kind == "scale") {
+      w.kind = kWarpScale;
+      if (parts.size() != 2) return fail_token("expected scale:<factor>");
+      if (!parse_warp_number(parts[1], &w.amount))
+        return fail_token("factor must be a finite number");
+      if (!(w.amount > 0.0))
+        return fail_token("factor must be greater than 0");
+    } else if (kind == "box") {
+      w.kind = kWarpBoxFold;
+      if (parts.size() != 2) return fail_token("expected box:<limit>");
+      if (!parse_warp_number(parts[1], &w.amount))
+        return fail_token("limit must be a finite number");
+      if (!(w.amount > 0.0))
+        return fail_token("limit must be greater than 0");
+    } else if (kind == "sphere") {
+      w.kind = kWarpSphereFold;
+      if (parts.size() != 3)
+        return fail_token("expected sphere:<min radius>:<fixed radius>");
+      if (!parse_warp_number(parts[1], &w.amount) ||
+          !parse_warp_number(parts[2], &w.amount2))
+        return fail_token("radii must be finite numbers");
+      if (!(w.amount > 0.0) || !(w.amount2 > w.amount))
+        return fail_token("radii must satisfy 0 < min < fixed");
+    } else {
+      return fail_token("kind must be mirror, rotate, scale, box, sphere, "
+                        "twist, bend or repeat");
+    }
+    if (out->size() >= size_t(kSdfMaxWarps)) {
+      *err = "OslSdf '" + item_name + "'.warps: at most " +
+             std::to_string(kSdfMaxWarps) + " warps";
+      return false;
+    }
+    out->push_back(w);
+  }
+  return true;
+}
+
+
 bool name_in_list(const std::vector<std::string>& names, const std::string& object,
                   const std::string& collection) {
   for (const auto& n : names)
@@ -1583,7 +1717,9 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
              " is not available (built-in programs: 0 Mandelbulb, 1 Menger "
              "sponge, 2 Julia, 3 Mandelbox, 4 Quaternion, 5 Sierpinski, "
              "6 Bulb Julia, 7 Burning Ship, 8 Mandelbar, 9 Celtic, "
-             "10 Bicomplex, 11 Kleinian)");
+             "10 Bicomplex, 11 Kleinian, 12 Apollonian, 13 Koch, "
+             "14 Polyhedral KIFS, 15 Koch Surface, 16 Bicomplex Julia, "
+             "17 Periodic Surface, 18 Planar Relief)");
         return;
       }
       sdf.bounds_min = s.eval_vec3(it, "boundsMin", sdf.bounds_min);
@@ -1642,6 +1778,21 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       sdf.julia_c[1] = julia.y;
       sdf.julia_c[2] = julia.z;
       sdf.julia_c[3] = s.eval_float(it, "juliaW", sdf.julia_c[3]);
+      // The Koch prism keeps its slab half-thickness in julia_c[0] and the
+      // Koch surface its shell half-thickness there (neither program uses
+      // the slot otherwise); the dedicated channel wins over the generic
+      // juliaC colour the packet also sends. The Menger sponge does the same
+      // with its fold period (the catalogue's "fold offset"); an older plan
+      // without the channel keeps the classic 2.
+      if (sdf.program == kSdfKochProgram ||
+          sdf.program == kSdfKochSurfaceProgram ||
+          sdf.program == kSdfPeriodicSurfaceProgram ||
+          sdf.program == kSdfPlanarReliefProgram) {
+        sdf.julia_c[0] =
+            s.eval_float(it, "halfThickness", sdf.julia_c[0]);
+      } else if (sdf.program == kSdfMengerProgram) {
+        sdf.julia_c[0] = s.eval_float(it, "foldOffset", 2.0);
+      }
       sdf.fold_scale = s.eval_float(it, "foldScale", sdf.fold_scale);
       sdf.min_radius = s.eval_float(it, "minRadius", sdf.min_radius);
       sdf.fixed_radius = s.eval_float(it, "fixedRadius", sdf.fixed_radius);
@@ -1658,6 +1809,43 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         return;
       }
       sdf.variant = int(variant);
+      // The periodic surfaces reuse the variant lane for their surface kind
+      // (gyroid, Schwarz P/D), a program-specific channel so the quaternion
+      // `variant` stays its own thing in the packet.
+      if (sdf.program == kSdfPeriodicSurfaceProgram) {
+        const long long surface =
+            s.eval_int(it, "surfaceKind", kSdfPeriodicGyroid);
+        if (surface < 0 || surface >= kSdfPeriodicSurfaceCount) {
+          fail("OslSdf '" + it.name + "'.surfaceKind: expected 0.." +
+               std::to_string(kSdfPeriodicSurfaceCount - 1) +
+               " (0 gyroid, 1 Schwarz P, 2 Schwarz D)");
+          return;
+        }
+        sdf.variant = int(surface);
+      }
+      // The planar reliefs reuse the same lane for their set (Mandelbrot,
+      // Burning Ship, Tricorn, Celtic, Buffalo), again a program-specific
+      // channel so the quaternion `variant` stays its own thing.
+      if (sdf.program == kSdfPlanarReliefProgram) {
+        const long long planar =
+            s.eval_int(it, "planarKind", kSdfPlanarMandelbrot);
+        if (planar < 0 || planar >= kSdfPlanarCount) {
+          fail("OslSdf '" + it.name + "'.planarKind: expected 0.." +
+               std::to_string(kSdfPlanarCount - 1) +
+               " (0 Mandelbrot, 1 Burning Ship, 2 Tricorn, 3 Celtic, "
+               "4 Buffalo)");
+          return;
+        }
+        sdf.variant = int(planar);
+      }
+      const long long polyhedron =
+          s.eval_int(it, "polyhedron", sdf.polyhedron);
+      if (polyhedron < 0 || polyhedron >= kSdfPolyhedronCount) {
+        fail("OslSdf '" + it.name + "'.polyhedron: expected 0.." +
+             std::to_string(kSdfPolyhedronCount - 1));
+        return;
+      }
+      sdf.polyhedron = int(polyhedron);
       // The Mandelbox's optional per-iteration rotation rides julia_c, which
       // the program does not otherwise use: xyz is the axis, w the angle in
       // radians. `boxRotation` carries the axis and `boxRotationAngle` the
@@ -1672,12 +1860,47 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         sdf.julia_c[2] = box_axis.z;
         sdf.julia_c[3] = box_angle;
       }
+      // Phase G / S1: the optional domain warp stack, in application order.
+      if (!parse_sdf_warps(s.eval_string(it, "warps", ""), it.name,
+                           &sdf.warps, &d.error)) {
+        if (err) *err = d.error;
+        return;
+      }
       if (!(sdf.step_scale >= kSdfStepScaleMin &&
             sdf.step_scale <= kSdfStepScaleMax)) {
         fail("OslSdf '" + it.name +
              "'.stepScale: expected 0.1..1 (a fraction of the distance "
              "estimate)");
         return;
+      }
+      if (sdf.program == kSdfMengerProgram) {
+        if (!std::isfinite(sdf.julia_c[0]) ||
+            sdf.julia_c[0] < kSdfMengerFoldOffsetMin ||
+            sdf.julia_c[0] > kSdfMengerFoldOffsetMax) {
+          fail("OslSdf '" + it.name + "'.foldOffset: expected 1.6..2.4");
+          return;
+        }
+      }
+      if (sdf.program == kSdfPeriodicSurfaceProgram) {
+        // The frequency rides `power`; the shell half-thickness `julia_c[0]`.
+        if (!(sdf.power >= kSdfPeriodicFrequencyMin &&
+              sdf.power <= kSdfPeriodicFrequencyMax)) {
+          fail("OslSdf '" + it.name +
+               "'.frequency: expected 0.25..8 for the periodic surface");
+          return;
+        }
+        if (!std::isfinite(sdf.julia_c[0]) || !(sdf.julia_c[0] > 0.0)) {
+          fail("OslSdf '" + it.name + "'.halfThickness: expected > 0");
+          return;
+        }
+      }
+      if (sdf.program == kSdfPlanarReliefProgram) {
+        // The slab half-thickness rides julia_c[0]; iterations and bailout
+        // already passed their generic checks above.
+        if (!std::isfinite(sdf.julia_c[0]) || !(sdf.julia_c[0] > 0.0)) {
+          fail("OslSdf '" + it.name + "'.halfThickness: expected > 0");
+          return;
+        }
       }
       if (sdf.program == kSdfJuliaProgram ||
           sdf.program == kSdfQuaternionProgram) {
@@ -1705,6 +1928,20 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
           !std::isfinite(sdf.julia_c[3])) {
         fail("OslSdf '" + it.name + "'.juliaW: expected a finite slice");
         return;
+      }
+      if (sdf.program == kSdfBicomplexJuliaProgram) {
+        // The bicomplex Julia's slice rides `fixedRadius`, which the program
+        // does not otherwise use; `julia_c` is its full four-part constant.
+        if (!std::isfinite(sdf.fixed_radius)) {
+          fail("OslSdf '" + it.name + "'.fixedRadius: expected a finite slice");
+          return;
+        }
+        for (double v : sdf.julia_c) {
+          if (!std::isfinite(v)) {
+            fail("OslSdf '" + it.name + "'.juliaC: expected finite numbers");
+            return;
+          }
+        }
       }
       if (sdf.program == kSdfJuliaProgram) {
         for (double v : sdf.julia_c) {
@@ -1745,7 +1982,8 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
           }
         }
       }
-      if (sdf.program == kSdfKleinianProgram) {
+      if (sdf.program == kSdfKleinianProgram ||
+          sdf.program == kSdfApollonianProgram) {
         if (!(sdf.inversion_radius > 0.0)) {
           fail("OslSdf '" + it.name + "'.inversionRadius: expected > 0");
           return;
@@ -1756,6 +1994,27 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         }
         if (!(sdf.min_radius > 0.0)) {
           fail("OslSdf '" + it.name + "'.minRadius: expected > 0");
+          return;
+        }
+        if (!std::isfinite(sdf.julia_c[0]) ||
+            !std::isfinite(sdf.julia_c[1]) ||
+            !std::isfinite(sdf.julia_c[2])) {
+          fail("OslSdf '" + it.name + "'.juliaC: expected finite numbers");
+          return;
+        }
+      }
+      if (sdf.program == kSdfKochProgram ||
+          sdf.program == kSdfKochSurfaceProgram) {
+        if (!std::isfinite(sdf.julia_c[0]) || !(sdf.julia_c[0] > 0.0)) {
+          fail("OslSdf '" + it.name + "'.halfThickness: expected > 0");
+          return;
+        }
+      }
+      if (sdf.program == kSdfPolyhedralProgram) {
+        if (!(sdf.fold_scale > kSdfKifsScaleMin) ||
+            !(sdf.fold_scale <= kSdfKifsScaleMax)) {
+          fail("OslSdf '" + it.name +
+               "'.foldScale: expected > 1 and <= 4 for the polyhedral KIFS");
           return;
         }
         if (!std::isfinite(sdf.julia_c[0]) ||
@@ -2360,6 +2619,15 @@ double schlick_f0(double ior) {
   return r * r;
 }
 
+// A transmissive surface derives its dielectric F0 from the interior IOR
+// instead of the specular amount; Specular Tint colours that F0 the same way
+// it colours the constant path.
+Vec3 dielectric_f0_colored(const PlanMaterial& mat) {
+  const double f0 = schlick_f0(mat.ior);
+  return Vec3{f0 * mat.specular_color.x, f0 * mat.specular_color.y,
+              f0 * mat.specular_color.z};
+}
+
 // x^5 without a libm call: the Schlick term is on every shaded hit.
 inline double pow5(double x) {
   const double x2 = x * x;
@@ -2436,6 +2704,15 @@ Vec3 sky_color(const Vec3& dir, const Vec3& sky, const Vec3& ground) {
   return sky * up + ground * (1.0 - up);
 }
 
+// Oren-Nayar's sigma (docs/architecture/10 §4). The channel has its own
+// roughness; -1 means it was not authored, and the model keeps the historical
+// fallback to the glossy roughness so older scenes are unchanged.
+static double effective_diffuse_roughness(const PlanMaterial& material,
+                                          double glossy_roughness) {
+  return material.diffuse_roughness >= 0.0 ? material.diffuse_roughness
+                                           : glossy_roughness;
+}
+
 // GGX specular (Smith-Schlick style proxy) for glossy lobe; diffuse is either
 // Lambert or Oren-Nayar (Phase B2a, docs/architecture/10 §4; the standard
 // A+B simplification, tetopath's own sigma mapping). Roughness and F0 arrive per
@@ -2447,10 +2724,10 @@ Vec3 sky_color(const Vec3& dir, const Vec3& sky, const Vec3& ground) {
 // darkening scales every underlying layer.
 Vec3 sun_brdf(const Vec3& n, const Vec3& l, const Vec3& v, MaterialModel model,
               double metalness, const Vec3& albedo, double roughness,
-              double specular, double diffuse_scale, int diffuse_model,
-              const Vec3& sheen_color, double sheen, double sheen_roughness,
-              double coat, double coat_roughness, double coat_ior,
-              double coat_darkening, const Vec3& coat_n) {
+              const Vec3& specular, double diffuse_scale, int diffuse_model,
+              double diffuse_roughness, const Vec3& sheen_color, double sheen,
+              double sheen_roughness, double coat, double coat_roughness,
+              double coat_ior, double coat_darkening, const Vec3& coat_n) {
   const double ndl = std::max(0.0, n.dot(l));
   if (ndl <= 0) return {0, 0, 0};
   const double ndv = std::max(0.0, std::min(1.0, n.dot(v)));
@@ -2473,10 +2750,10 @@ Vec3 sun_brdf(const Vec3& n, const Vec3& l, const Vec3& v, MaterialModel model,
   Vec3 base{0, 0, 0};
   if (model != kMaterialMetal) {
     const Vec3 diffuse_albedo = albedo * (1.0 - metal);
-    if (diffuse_model == 1 && roughness > 0.0) {
-      // Oren-Nayar: sigma = roughness * pi/2; the geometric term stays in its
-      // stable algebraic form (denominator > 0 because ndl > 0 above).
-      const double sigma = roughness * (M_PI / 2.0);
+    if (diffuse_model == 1 && diffuse_roughness > 0.0) {
+      // Oren-Nayar: sigma = diffuse_roughness * pi/2; the geometric term stays
+      // in its stable algebraic form (denominator > 0 because ndl > 0 above).
+      const double sigma = diffuse_roughness * (M_PI / 2.0);
       const double sigma2 = sigma * sigma;
       const double A = 1.0 - sigma2 / (2.0 * (sigma2 + 0.33));
       const double B = 0.45 * sigma2 / (sigma2 + 0.09);
@@ -2521,7 +2798,7 @@ Vec3 sun_brdf(const Vec3& n, const Vec3& l, const Vec3& v, MaterialModel model,
     double G = 2.0 * ndh / (vdh + a2 * (1.0 - vdh * vdh) + 1e-9);  // schlick-proxy
     Vec3 F0 = model == kMaterialMetal
                   ? albedo
-                  : Vec3{specular, specular, specular};
+                  : specular;
     if (model == kMaterialSpecular && metal > 0.0) {
       F0 = F0 + (albedo - F0) * metal;
     }
@@ -2570,12 +2847,14 @@ Vec3 sun_brdf(const Vec3& n, const Vec3& l, const Vec3& v, MaterialModel model,
 // use the same formulas as `sun_brdf`; only the weighting differs.
 void direct_brdf_parts(const Vec3& n, const Vec3& l, const Vec3& v,
                        MaterialModel model, double metalness,
-                       const Vec3& albedo, double roughness, double specular,
-                       double diffuse_scale, int diffuse_model,
-                       const Vec3& sheen_color, double sheen,
-                       double sheen_roughness, double coat, double coat_roughness,
-                       double coat_ior, double coat_darkening,
-                       const Vec3& coat_n, Vec3* diffuse, Vec3* specular_out) {
+                       const Vec3& albedo, double roughness,
+                       const Vec3& specular, double diffuse_scale,
+                       int diffuse_model,
+                       double diffuse_roughness, const Vec3& sheen_color,
+                       double sheen, double sheen_roughness, double coat,
+                       double coat_roughness, double coat_ior,
+                       double coat_darkening, const Vec3& coat_n, Vec3* diffuse,
+                       Vec3* specular_out) {
   Vec3 diff{0, 0, 0}, spec{0, 0, 0};
   const double ndl = std::max(0.0, n.dot(l));
   if (ndl > 0.0) {
@@ -2586,8 +2865,8 @@ void direct_brdf_parts(const Vec3& n, const Vec3& l, const Vec3& v,
                              : std::max(0.0, std::min(1.0, metalness));
     if (model != kMaterialMetal) {
       const Vec3 diffuse_albedo = albedo * (1.0 - metal);
-      if (diffuse_model == 1 && roughness > 0.0) {
-        const double sigma = roughness * (M_PI / 2.0);
+      if (diffuse_model == 1 && diffuse_roughness > 0.0) {
+        const double sigma = diffuse_roughness * (M_PI / 2.0);
         const double sigma2 = sigma * sigma;
         const double A = 1.0 - sigma2 / (2.0 * (sigma2 + 0.33));
         const double B = 0.45 * sigma2 / (sigma2 + 0.09);
@@ -2619,7 +2898,7 @@ void direct_brdf_parts(const Vec3& n, const Vec3& l, const Vec3& v,
                          (vdh + a2 * (1.0 - vdh * vdh) + 1e-9);
         Vec3 F0 = model == kMaterialMetal
                       ? albedo
-                      : Vec3{specular, specular, specular};
+                      : specular;
         if (model == kMaterialSpecular && metal > 0.0) {
           F0 = F0 + (albedo - F0) * metal;
         }
@@ -3152,13 +3431,13 @@ struct CausticMap {
 // exact and the flux normalization in §4.1 is the one the map uses.
 constexpr double kCausticEnvironmentFraction = 0.25;
 
-bool caustic_receiver(const PlanMaterial& m, double roughness) {
+bool caustic_receiver(const PlanMaterial& m, double diffuse_roughness) {
   // Exactly the OV3 `use_mis` set: a Lambert receiver with no coat/sheen and
   // no transmission. The gather evaluates only albedo/pi, so widening this
   // without widening the BRDF would be a silent bias.
   return m.model == kMaterialDiffuse &&
-         (m.diffuse_model == 0 || !(roughness > 0.0)) && !is_transmissive(m) &&
-         m.sheen <= 0.0 && m.coat <= 0.0;
+         (m.diffuse_model == 0 || !(diffuse_roughness > 0.0)) &&
+         !is_transmissive(m) && m.sheen <= 0.0 && m.coat <= 0.0;
 }
 
 uint32_t caustic_hash(int x, int y, int z) {
@@ -3566,10 +3845,12 @@ CausticMap build_caustic_map(const EnginePlan& d,
       if (mat.model != kMaterialDiffuse) break;
       const double roughness = eval_material_roughness(
           mat, best.object_p, best.uv, &d.images);
+      const double diffuse_roughness =
+          effective_diffuse_roughness(mat, roughness);
       const bool emissive =
           light_luminance(mat.emission_color * mat.emission_weight) > 0.0;
       if (inside < 0 && specular_events > 0 &&
-          caustic_receiver(mat, roughness) && !emissive) {
+          caustic_receiver(mat, diffuse_roughness) && !emissive) {
         map.photons.push_back(CausticPhoton{best.p, flux, inside_band});
       }
       break;
@@ -4144,8 +4425,13 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
         if (b == 0) aov_albedo = albedo;
         const double roughness =
             eval_material_roughness(mat, best.object_p, best.uv, &d.images);
+        const double diffuse_roughness =
+            effective_diffuse_roughness(mat, roughness);
         const double specular =
             eval_material_specular(mat, best.object_p, best.uv, &d.images);
+        // Specular Tint colours the dielectric F0 (tetopath's specularColor).
+        const Vec3 specular_f0 =
+            Vec3{specular, specular, specular} * mat.specular_color;
         // Phase H round edges (docs/architecture/12 §3): near a crease,
         // bend the shading normal toward the two-face bisector. This is a
         // shading-only effect; positions and the AOV geometric normal do
@@ -4190,7 +4476,7 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
         // there too.
         const bool use_mis =
             mat.model == kMaterialDiffuse &&
-            (mat.diffuse_model == 0 || !(roughness > 0.0)) &&
+            (mat.diffuse_model == 0 || !(diffuse_roughness > 0.0)) &&
             !is_transmissive(mat) && mat.sheen <= 0.0 && mat.coat <= 0.0 &&
             mis_ok;
         const Vec3 emitted = mat.emission_color * mat.emission_weight;
@@ -4272,16 +4558,18 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
                          ? 1.0
                          : light_visibility(d, Ray{bias, l_dir}, 1e30));
           if (sun_vis > 0.0) {
-            const double f0 = is_transmissive(mat) ? schlick_f0(mat.ior)
-                                                   : specular;
+            const Vec3 f0 = is_transmissive(mat)
+                                ? dielectric_f0_colored(mat)
+                                : specular_f0;
             const double diffuse_scale =
                 is_transmissive(mat) ? (1.0 - mat.transmission) : 1.0;
             const Vec3 sun = through *
                             sun_brdf(brdf_n, l_dir, (r.d * -1.0), mat.model,
                                      mat.metalness, albedo, roughness, f0,
                                      diffuse_scale,
-                                     mat.diffuse_model, mat.sheen_color,
-                                     mat.sheen, mat.sheen_roughness,
+                                     mat.diffuse_model, diffuse_roughness,
+                                     mat.sheen_color, mat.sheen,
+                                     mat.sheen_roughness,
                                      mat.coat, mat.coat_roughness,
                                      mat.coat_ior, mat.coat_darkening,
                                      coat_n) *
@@ -4405,12 +4693,14 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
                 direct_brdf_parts(
                     brdf_n, ls.wi, (r.d * -1.0), mat.model, mat.metalness,
                     albedo, roughness,
-                    is_transmissive(mat) ? schlick_f0(mat.ior) : specular,
+                    is_transmissive(mat)
+                        ? dielectric_f0_colored(mat)
+                        : specular_f0,
                     is_transmissive(mat) ? (1.0 - mat.transmission) : 1.0,
-                    mat.diffuse_model, mat.sheen_color, mat.sheen,
-                    mat.sheen_roughness, mat.coat, mat.coat_roughness,
-                    mat.coat_ior, mat.coat_darkening, coat_n, &diff_part,
-                    &spec_part);
+                    mat.diffuse_model, diffuse_roughness, mat.sheen_color,
+                    mat.sheen, mat.sheen_roughness, mat.coat,
+                    mat.coat_roughness, mat.coat_ior, mat.coat_darkening,
+                    coat_n, &diff_part, &spec_part);
                 const Vec3 brdf =
                     kind == 1 ? diff_part + spec_part
                               : diff_part * light.diffuse_weight +
@@ -4456,12 +4746,14 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
               direct_brdf_parts(
                   brdf_n, wi, (r.d * -1.0), mat.model, mat.metalness, albedo,
                   roughness,
-                  is_transmissive(mat) ? schlick_f0(mat.ior) : specular,
+                  is_transmissive(mat)
+                      ? dielectric_f0_colored(mat)
+                      : specular_f0,
                   is_transmissive(mat) ? (1.0 - mat.transmission) : 1.0,
-                  mat.diffuse_model, mat.sheen_color, mat.sheen,
-                  mat.sheen_roughness, mat.coat, mat.coat_roughness,
-                  mat.coat_ior, mat.coat_darkening, coat_n, &diff_part,
-                  &spec_part);
+                  mat.diffuse_model, diffuse_roughness, mat.sheen_color,
+                  mat.sheen, mat.sheen_roughness, mat.coat,
+                  mat.coat_roughness, mat.coat_ior, mat.coat_darkening,
+                  coat_n, &diff_part, &spec_part);
               const Vec3 brdf = diff_part + spec_part;
               const bool mis_weight = use_mis && direct_mode == 2;
               const double p_bsdf =

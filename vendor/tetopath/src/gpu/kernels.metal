@@ -13,6 +13,24 @@ using namespace metal;
 using namespace metal::raytracing;
 
 #define TETOPATH_PI 3.14159265358979323846f
+// Phase G / S1: the fixed warp stack in `OslSdf.warp`; one float4 per warp
+// (kind, axis code, amount, amount2). The host parser caps a plan at 16.
+#define TETOPATH_MAX_SDF_WARPS 16
+#define TETOPATH_WARP_MIRROR 0
+#define TETOPATH_WARP_ROTATE 1
+#define TETOPATH_WARP_SCALE 2
+#define TETOPATH_WARP_BOX 3
+#define TETOPATH_WARP_SPHERE 4
+#define TETOPATH_WARP_TWIST 5
+#define TETOPATH_WARP_BEND 6
+#define TETOPATH_WARP_REPEAT 7
+#define TETOPATH_WARP_AXIS_X 0
+#define TETOPATH_WARP_AXIS_Y 1
+#define TETOPATH_WARP_AXIS_Z 2
+#define TETOPATH_WARP_AXIS_XY 3
+#define TETOPATH_WARP_AXIS_XZ 4
+#define TETOPATH_WARP_AXIS_YZ 5
+#define TETOPATH_WARP_AXIS_XYZ 6
 // OV4b: the hardware image array size, shared with
 // shader_contract.h::kMaxImageTextures. shader_contract_smoke parses this
 // define; a plan with more images is a loud host error, never a truncation.
@@ -63,19 +81,25 @@ struct Plane {
 // Mandelbulb, 1 the Menger sponge, 2 the quaternion Julia set, 3 the
 // Mandelbox, 4 the quaternion Mandelbrot, 5 the Sierpinski tetrahedron,
 // 6 the Mandelbulb Julia, 7 the Burning Ship, 8 the Mandelbar, 9 the
-// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set.
-// `meta.w` selects the distance estimator; animation updates the uniforms
-// with setBytes and never recompiles.
+// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set,
+// 12 the Apollonian gasket, 13 the Koch snowflake prism, 14 the
+// polyhedral KIFS, 15 the true 3D Koch surface, 16 the bicomplex Julia set,
+// 17 the periodic surfaces (gyroid, Schwarz P/D) and 18 the planar
+// escape-time reliefs (Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo).
+// `meta.w` selects the
+// distance estimator; animation updates the uniforms with setBytes and never
+// recompiles.
 struct OslSdf {
   float4 bounds_min;   // xyz
   float4 bounds_max;   // xyz
   float4 center_scale; // xyz center, w scale
-  float4 params;       // x power, y bailout, z epsilon, w max_distance
-  float4 params2;      // x fold scale, y min radius, z fixed radius, w step scale
-  float4 julia_c;      // xyzw quaternion Julia constant / Kleinian offset xyz
+  float4 params;       // x power (or periodic-surface frequency), y bailout, z epsilon, w max_distance
+  float4 params2;      // x fold scale, y min radius, z fixed radius (or the bicomplex Julia slice), w step scale
+  float4 julia_c;      // quaternion constant / Kleinian+Apollonian+polyhedral offset / Koch+periodic+planar half-thickness x
   int4 meta;           // x iterations, y max_steps, z material, w program
   float4 params3;      // x inversion radius, y similarity scale, z min radius, w Mandelbox box limit
-  int4 meta2;          // x quaternion variant, y Mandelbox rotation on, zw reserved
+  int4 meta2;          // x quaternion variant (or periodic-surface/planar kind), y Mandelbox rotation on, z warp count, w polyhedral fold mode
+  float4 warp[TETOPATH_MAX_SDF_WARPS];  // Phase G: kind, axis code, amount, amount2
 };
 
 // OV1 compact geometry split (docs/design/34 §4 OV1): traversal reads only the
@@ -141,7 +165,9 @@ struct Material {
                       // w sheen roughness (B2b)
   float4 sheen;       // rgb sheen color, w sheen weight (B2b)
   float4 coat;        // x roughness, y ior, z darkening, w weight (B2b)
-  float4 surface;     // x round edges radius, y roundness, z/w reserved
+  float4 surface;     // x round edges radius, y roundness,
+                      // z diffuse roughness (-1 = glossy fallback),
+                      // w metalness (MaterialX mix; 0 legacy)
   float4 emission;    // rgb emitted radiance, w weight (N2/OV3)
   float4 detail;      // x bump strength, y normal scale,
                       // z coat bump strength, w coat normal scale (B3)
@@ -832,7 +858,7 @@ struct PhotonVote {
 // means the two struct definitions drifted.
 static_assert(sizeof(Sphere) == 32, "Sphere layout");
 static_assert(sizeof(Plane) == 16, "Plane layout");
-static_assert(sizeof(OslSdf) == 144, "OslSdf layout");
+static_assert(sizeof(OslSdf) == 400, "OslSdf layout");
 static_assert(sizeof(TriGeom) == 48, "TriGeom layout");
 static_assert(sizeof(TriShade) == 128, "TriShade layout");
 static_assert(sizeof(Texture) == 160, "Texture layout");
@@ -1096,7 +1122,8 @@ inline float sdf_mandelbulb_distance(const OslSdf s, const float3 p) {
 
 // Menger sponge distance estimator: the unit cube cut by the three
 // orthogonal square tunnels at every scale. `meta.x` is the recursion depth;
-// power and bailout are Mandelbulb-only. Mirrors menger_sponge_distance().
+// `julia_c.x` is the fold period (2 is the classic sponge); power and
+// bailout are Mandelbulb-only. Mirrors menger_sponge_distance().
 inline float sdf_menger_distance(const OslSdf s, const float3 p) {
   const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
   const float3 local = (p - s.center_scale.xyz) / scale;
@@ -1104,14 +1131,19 @@ inline float sdf_menger_distance(const OslSdf s, const float3 p) {
   const float d_box =
       length(max(q, float3(0.0f))) + min(max(q.x, max(q.y, q.z)), 0.0f);
   float d = d_box;
+  // 1.6..2.4 is the hole-free span at the 0.9 step; an unset older plan
+  // keeps the classic 2.
+  const float period = (s.julia_c.x >= 1.6f && s.julia_c.x <= 2.4f)
+                           ? s.julia_c.x
+                           : 2.0f;
+  const float half_period = period * 0.5f;
   float fold = 1.0f;
   const int iterations = clamp(s.meta.x, 1, 64);
   for (int m = 0; m < iterations; ++m) {
     const float3 scaled = local * fold;
-    // GLSL-style mod(x, 2) - 1, which stays periodic for negative
-    // coordinates too; `fmod` would keep the sign instead.
-    const float3 a =
-        scaled - 2.0f * floor(scaled * 0.5f) - float3(1.0f);
+    // GLSL-style mod(x, period) centred on zero, which stays periodic for
+    // negative coordinates too; `fmod` would keep the sign instead.
+    const float3 a = scaled - period * floor(scaled / period) - float3(half_period);
     fold *= 3.0f;
     const float3 r = fabs(float3(1.0f) - 3.0f * fabs(a));
     const float da = max(r.x, r.y);
@@ -1361,6 +1393,43 @@ inline float sdf_bicomplex_distance(const OslSdf s, const float3 p) {
   return max(0.0f, estimate) * scale;
 }
 
+// Bicomplex Julia distance estimator (program 16): the bicomplex square with
+// a fixed c = julia_c, starting from (x, y, z, slice). The slice rides
+// `params2.z` (the Fixed Radius slot, which the program does not otherwise
+// use). The constant does not move, so there is no Mandelbrot +1 term.
+// Mirrors bicomplex_julia_distance().
+inline float sdf_bicomplex_julia_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  const float3 local = (p - s.center_scale.xyz) / scale;
+  float a = local.x;
+  float b = local.y;
+  float c = local.z;
+  float d = isfinite(s.params2.z) ? s.params2.z : 0.0f;
+  const float ca = s.julia_c.x;
+  const float cb = s.julia_c.y;
+  const float cc = s.julia_c.z;
+  const float cd = s.julia_c.w;
+  float dr = 1.0f;
+  float r = sqrt(a * a + b * b + c * c + d * d);
+  const int iterations = clamp(s.meta.x, 1, 64);
+  const float bailout = max(s.params.y, 1e-9f);
+  for (int i = 0; i < iterations && r < bailout; ++i) {
+    if (r < 1e-12f) break;
+    dr = 2.0f * r * dr;
+    const float a2 = a * a - b * b - c * c + d * d;
+    const float b2 = 2.0f * a * b - 2.0f * c * d;
+    const float c2 = 2.0f * a * c - 2.0f * b * d;
+    const float d2 = 2.0f * a * d + 2.0f * b * c;
+    a = a2 + ca;
+    b = b2 + cb;
+    c = c2 + cc;
+    d = d2 + cd;
+    r = sqrt(a * a + b * b + c * c + d * d);
+  }
+  const float estimate = 0.5f * log(max(r, 1e-9f)) * r / max(dr, 1e-12f);
+  return max(0.0f, estimate) * scale;
+}
+
 // Sierpinski tetrahedron distance estimator (program 5): the tetrahedral
 // mirrors x+y=0, x+z=0 and y+z=0 fold into the chamber nearest (1,1,1), then
 // the scale-2 step inverts the four corner maps. Mirrors
@@ -1423,12 +1492,332 @@ inline float sdf_kleinian_distance(const OslSdf s, const float3 p) {
   return length(z) / max(dr, 1e-12f) * scale;
 }
 
+// Apollonian gasket distance estimator (program 12). Mirrors
+// apollonian_distance() in osl_sdf.h: the tetrahedral mirror swaps followed
+// by the shared sphere inversion and similarity. `params3.x` is the inversion
+// radius, `params3.y` the similarity scale, `params3.z` the inversion clamp
+// radius, and `julia_c.xyz` the offset.
+inline float sdf_apollonian_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  float3 z = (p - s.center_scale.xyz) / scale;
+  const float r = max(s.params3.x, 1e-9f);
+  const float r2 = r * r;
+  const float sim = max(s.params3.y, 1e-9f);
+  const float min_r = max(s.params3.z, 1e-9f);
+  const float min_r2 = min_r * min_r;
+  const float3 offset = s.julia_c.xyz;
+  float dr = 1.0f;
+  const int iterations = clamp(s.meta.x, 1, 64);
+  for (int i = 0; i < iterations; ++i) {
+    if (z.x + z.y < 0.0f) {
+      const float x = -z.y;
+      z.y = -z.x;
+      z.x = x;
+    }
+    if (z.x + z.z < 0.0f) {
+      const float x = -z.z;
+      z.z = -z.x;
+      z.x = x;
+    }
+    if (z.y + z.z < 0.0f) {
+      const float y = -z.z;
+      z.z = -z.y;
+      z.y = y;
+    }
+    const float z2 = max(dot(z, z), min_r2);
+    const float k = r2 / z2;
+    z = z * k;
+    z = z * sim - offset;
+    dr *= sim * k;
+    if (!isfinite(dr) || dr > 1e30f) {
+      dr = 1e30f;
+      break;
+    }
+    if (dot(z, z) > 1e12f) break;
+  }
+  return length(z) / max(dr, 1e-12f) * scale;
+}
+
+// Koch snowflake prism distance estimator (program 13). Mirrors
+// koch_prism_distance() in osl_sdf.h: the published fold-based 2D Koch SDF
+// divided by the 3x safety scale, extruded along z. `julia_c.x` is the slab
+// half-thickness.
+inline float sdf_koch_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  const float3 q = (p - s.center_scale.xyz) / scale;
+  const float slab_half = max(s.julia_c.x, 1e-6f);
+  const float r3 = sqrt(3.0f);
+  float x = fabs(3.0f * q.x);
+  float y = fabs(3.0f * q.y);
+  {
+    const float nx = x - r3 * y;
+    const float ny = y + r3 * x;
+    x = nx;
+    y = ny;
+  }
+  y -= 1.0f;
+  float w = 0.5f;
+  const int iterations = clamp(s.meta.x, 1, 64);
+  for (int i = 0; i < iterations; ++i) {
+    const float ax = fabs(x);
+    const float mx = 0.5f * (r3 * y - 3.0f * ax);
+    const float my = 0.5f * (3.0f * y + r3 * ax);
+    x = -0.5f * r3 - mx;
+    y = 1.5f - my;
+    w /= r3;
+  }
+  const float ex = fabs(x) - r3;
+  const float edge = max(0.0f, ex);
+  const float cross = (y < 0.0f ? -1.0f : 1.0f) * sqrt(y * y + edge * edge) *
+                      w / 3.0f;
+  const float slab = fabs(q.z) - slab_half;
+  return max(cross, slab) * scale;
+}
+
+// True 3D Koch surface (program 15). Mirrors koch_surface_distance() in
+// osl_sdf.h: the tetrahedral mirror fold sends a point on the attractor to
+// the piece at v0, whose base triangle is x,y,z >= 0 with x+y+z = 1/sqrt(3).
+// Peeling the half-scale map back with z -> 2z - v0 divides the distance by
+// 2 each level; the minimum over levels and the 0.5 safety factor keep the
+// estimate conservative at the standard 0.9 step. julia_c.x is the shell's
+// half-thickness.
+inline float sdf_koch_surface_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  const float3 q = (p - s.center_scale.xyz) / scale;
+  const float shell_half = max(s.julia_c.x, 1e-6f);
+  const float inv_sqrt3 = 1.0f / sqrt(3.0f);
+  const float3 v0 = float3(inv_sqrt3);
+  float3 z = q;
+  float dr = 1.0f;
+  float best = 1e30f;
+  const int iterations = clamp(s.meta.x, 1, 64);
+  for (int i = 0; i < iterations; ++i) {
+    if (z.x + z.y < 0.0f) {
+      const float x = -z.y;
+      z.y = -z.x;
+      z.x = x;
+    }
+    if (z.x + z.z < 0.0f) {
+      const float x = -z.z;
+      z.z = -z.x;
+      z.x = x;
+    }
+    if (z.y + z.z < 0.0f) {
+      const float y = -z.z;
+      z.z = -z.y;
+      z.y = y;
+    }
+    const float t = (z.x + z.y + z.z) * inv_sqrt3 - 1.0f / 3.0f;
+    const float3 projected = z - t * v0;
+    const float lateral = max(max(0.0f, -projected.x),
+                              max(-projected.y, -projected.z)) *
+                          sqrt(1.5f);
+    best = min(best, sqrt(t * t + lateral * lateral) / dr);
+    z = z * 2.0f - v0;
+    dr *= 2.0f;
+    if (!isfinite(z.x) || !isfinite(z.y) || !isfinite(z.z) || dr > 1e30f)
+      break;
+  }
+  return (best * 0.5f - shell_half) * scale;
+}
+
+// Polyhedral KIFS distance estimator (program 14). Mirrors
+// polyhedral_kifs_distance() in osl_sdf.h: reflect across the face planes of
+// the chosen solid, then scale and offset. A plane and its negative cut the
+// same plane, so the table keeps one of each antipodal pair: tetrahedron 4,
+// octahedron 4, dodecahedron 6, icosahedron 10. `meta2.w` is the fold mode,
+// `params2.x` the scale step and `julia_c.xyz` the offset.
+inline int sdf_polyhedron_planes(const int mode, thread float3* planes) {
+  constexpr float kPhi = 1.618033988749895f;
+  const float inv_sqrt3 = 1.0f / sqrt(3.0f);
+  const float inv_dodeca = 1.0f / sqrt(1.0f + kPhi * kPhi);
+  if (mode == 1) {  // octahedron
+    planes[0] = float3(1.0f, 1.0f, 1.0f) * inv_sqrt3;
+    planes[1] = float3(1.0f, 1.0f, -1.0f) * inv_sqrt3;
+    planes[2] = float3(1.0f, -1.0f, 1.0f) * inv_sqrt3;
+    planes[3] = float3(-1.0f, 1.0f, 1.0f) * inv_sqrt3;
+    return 4;
+  }
+  if (mode == 2) {  // dodecahedron
+    planes[0] = float3(0.0f, 1.0f, kPhi) * inv_dodeca;
+    planes[1] = float3(0.0f, 1.0f, -kPhi) * inv_dodeca;
+    planes[2] = float3(1.0f, kPhi, 0.0f) * inv_dodeca;
+    planes[3] = float3(1.0f, -kPhi, 0.0f) * inv_dodeca;
+    planes[4] = float3(kPhi, 0.0f, 1.0f) * inv_dodeca;
+    planes[5] = float3(kPhi, 0.0f, -1.0f) * inv_dodeca;
+    return 6;
+  }
+  if (mode == 3) {  // icosahedron
+    planes[0] = float3(1.0f, 1.0f, 1.0f) * inv_sqrt3;
+    planes[1] = float3(1.0f, 1.0f, -1.0f) * inv_sqrt3;
+    planes[2] = float3(1.0f, -1.0f, 1.0f) * inv_sqrt3;
+    planes[3] = float3(-1.0f, 1.0f, 1.0f) * inv_sqrt3;
+    planes[4] = float3(0.0f, 1.0f / kPhi, kPhi) * inv_sqrt3;
+    planes[5] = float3(0.0f, 1.0f / kPhi, -kPhi) * inv_sqrt3;
+    planes[6] = float3(1.0f / kPhi, kPhi, 0.0f) * inv_sqrt3;
+    planes[7] = float3(1.0f / kPhi, -kPhi, 0.0f) * inv_sqrt3;
+    planes[8] = float3(kPhi, 0.0f, 1.0f / kPhi) * inv_sqrt3;
+    planes[9] = float3(kPhi, 0.0f, -1.0f / kPhi) * inv_sqrt3;
+    return 10;
+  }
+  planes[0] = float3(1.0f, 1.0f, 1.0f) * inv_sqrt3;
+  planes[1] = float3(1.0f, -1.0f, -1.0f) * inv_sqrt3;
+  planes[2] = float3(-1.0f, 1.0f, -1.0f) * inv_sqrt3;
+  planes[3] = float3(-1.0f, -1.0f, 1.0f) * inv_sqrt3;
+  return 4;
+}
+
+inline float sdf_polyhedral_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  float3 z = (p - s.center_scale.xyz) / scale;
+  const float3 offset = s.julia_c.xyz;
+  float3 planes[10];
+  const int plane_count = sdf_polyhedron_planes(s.meta2.w, planes);
+  const int iterations = clamp(s.meta.x, 1, 64);
+  const float step = s.params2.x;
+  float fold = 1.0f;
+  for (int i = 0; i < iterations; ++i) {
+    for (int j = 0; j < plane_count; ++j) {
+      const float d = dot(z, planes[j]);
+      if (d < 0.0f) z = z - planes[j] * (2.0f * d);
+    }
+    z = z * step - offset;
+    fold *= step;
+  }
+  return length(z) / max(fabs(fold), 1e-12f) * scale;
+}
+
+// Periodic minimal surfaces (program 17): gyroid, Schwarz P and Schwarz D.
+// Mirrors periodic_surface_distance() in osl_sdf.h. `params.x` is the
+// frequency and `julia_c.x` the shell's half-thickness; `meta2.x` selects the
+// surface (0 gyroid, 1 Schwarz P, 2 Schwarz D).
+inline float sdf_periodic_surface_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  const float3 q = (p - s.center_scale.xyz) / scale;
+  const float frequency = s.params.x > 0.0f ? s.params.x : 1.0f;
+  const float x = q.x * frequency;
+  const float y = q.y * frequency;
+  const float z = q.z * frequency;
+  const float sx = sin(x), cx = cos(x);
+  const float sy = sin(y), cy = cos(y);
+  const float sz = sin(z), cz = cos(z);
+  float g = 0.0f;
+  float3 grad = float3(0.0f);
+  if (s.meta2.x == 1) {
+    // cos x + cos y + cos z.
+    g = cx + cy + cz;
+    grad = float3(-sx, -sy, -sz);
+  } else if (s.meta2.x == 2) {
+    // cos x cos y cos z - sin x sin y sin z.
+    g = cx * cy * cz - sx * sy * sz;
+    grad = float3(-sx * cy * cz - cx * sy * sz,
+                  -cx * sy * cz - sx * cy * sz,
+                  -cx * cy * sz - sx * sy * cz);
+  } else {
+    // sin x cos y + sin y cos z + sin z cos x.
+    g = sx * cy + sy * cz + sz * cx;
+    grad = float3(cx * cy - sz * sx, -sx * sy + cy * cz, -sy * sz + cz * cx);
+  }
+  const float grad_len = length(grad) * frequency;
+  const float distance = fabs(g) / max(grad_len, 1e-9f);
+  const float shell = max(1e-6f, s.julia_c.x);
+  return (distance - shell) * scale;
+}
+
+// Planar escape-time reliefs (program 18): a 2D set in (x, y) extruded into a
+// slab along z. Mirrors planar_relief_distance() in osl_sdf.h. `meta2.x`
+// selects the set (0 Mandelbrot, 1 Burning Ship, 2 Tricorn, 3 Celtic,
+// 4 Buffalo) and `julia_c.x` is the slab half-thickness.
+inline float sdf_planar_relief_distance(const OslSdf s, const float3 p) {
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  const float3 q = (p - s.center_scale.xyz) / scale;
+  const float cx = q.x;
+  const float cy = q.y;
+  float zx = 0.0f, zy = 0.0f;
+  float dx = 0.0f, dy = 0.0f;
+  float r2 = 0.0f;
+  const float bailout = max(1e-9f, s.params.y);
+  const float bailout2 = bailout * bailout;
+  const int iterations = clamp(s.meta.x, 1, 64);
+  const int kind = s.meta2.x;
+  for (int i = 0; i < iterations; ++i) {
+    if (r2 > bailout2) break;
+    float nx = 0.0f, ny = 0.0f;
+    float ndx = 0.0f, ndy = 0.0f;
+    if (kind == 1) {
+      // Burning Ship: (|Re z| + i |Im z|)^2 + c.
+      const float ax = fabs(zx), ay = fabs(zy);
+      const float sx = zx < 0.0f ? -1.0f : 1.0f;
+      const float sy = zy < 0.0f ? -1.0f : 1.0f;
+      const float adx = sx * dx, ady = sy * dy;
+      nx = ax * ax - ay * ay + cx;
+      ny = 2.0f * ax * ay + cy;
+      ndx = 2.0f * (ax * adx - ay * ady) + 1.0f;
+      ndy = 2.0f * (ax * ady + ay * adx);
+    } else if (kind == 2) {
+      // Tricorn: conj(z)^2 + c.
+      nx = zx * zx - zy * zy + cx;
+      ny = -2.0f * zx * zy + cy;
+      ndx = 2.0f * (zx * dx - zy * dy) + 1.0f;
+      ndy = -2.0f * (zx * dy + zy * dx);
+    } else if (kind == 3) {
+      // Celtic: (|Re(z^2)| + i Im(z^2)) + c.
+      const float wx = zx * zx - zy * zy;
+      const float wy = 2.0f * zx * zy;
+      const float dwx = 2.0f * (zx * dx - zy * dy);
+      const float dwy = 2.0f * (zx * dy + zy * dx);
+      const float sw = wx < 0.0f ? -1.0f : 1.0f;
+      nx = fabs(wx) + cx;
+      ny = wy + cy;
+      ndx = sw * dwx + 1.0f;
+      ndy = dwy;
+    } else if (kind == 4) {
+      // Buffalo: (|Re z| - i |Im z|)^2 + c.
+      const float ax = fabs(zx), ay = -fabs(zy);
+      const float sx = zx < 0.0f ? -1.0f : 1.0f;
+      const float sy = zy < 0.0f ? -1.0f : 1.0f;
+      const float adx = sx * dx, ady = -sy * dy;
+      nx = ax * ax - ay * ay + cx;
+      ny = 2.0f * ax * ay + cy;
+      ndx = 2.0f * (ax * adx - ay * ady) + 1.0f;
+      ndy = 2.0f * (ax * ady + ay * adx);
+    } else {
+      // Mandelbrot: z^2 + c.
+      nx = zx * zx - zy * zy + cx;
+      ny = 2.0f * zx * zy + cy;
+      ndx = 2.0f * (zx * dx - zy * dy) + 1.0f;
+      ndy = 2.0f * (zx * dy + zy * dx);
+    }
+    zx = nx;
+    zy = ny;
+    dx = ndx;
+    dy = ndy;
+    r2 = zx * zx + zy * zy;
+  }
+  const float r = sqrt(r2);
+  const float rr = max(r, 1.0f);
+  const float dlen = sqrt(dx * dx + dy * dy);
+  const float estimate =
+      0.5f * log(rr) * rr / max(dlen, 1e-9f);
+  const bool escaped = r2 > bailout2;
+  const float d2 = escaped ? estimate : -max(estimate, 1e-4f);
+  const float shell = max(1e-6f, s.julia_c.x);
+  const float slab = fabs(q.z) - shell;
+  const float d = (d2 > 0.0f && slab > 0.0f)
+                      ? sqrt(d2 * d2 + slab * slab)
+                      : max(d2, slab);
+  return d * scale;
+}
+
 // One dispatch for every built-in program: meta.w 0 is the Mandelbulb,
 // 1 the Menger sponge, 2 the quaternion Julia, 3 the Mandelbox, 4 the
 // quaternion Mandelbrot, 5 the Sierpinski tetrahedron, 6 the Mandelbulb
 // Julia, 7 the triplex Burning Ship, 8 the triplex Mandelbar, 9 the triplex
-// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set. The plan
-// reader refuses anything else.
+// Celtic, 10 the bicomplex Mandelbrot, 11 the Kleinian limit set, 12 the
+// Apollonian gasket, 13 the Koch snowflake prism, 14 the polyhedral KIFS,
+// 15 the true 3D Koch surface, 16 the bicomplex Julia, 17 the periodic
+// surfaces and 18 the planar escape-time reliefs.
+// The plan reader refuses anything else.
 inline float sdf_program_distance(const OslSdf s, const float3 p) {
   if (s.meta.w == 1) return sdf_menger_distance(s, p);
   if (s.meta.w == 2) return sdf_julia_distance(s, p);
@@ -1441,7 +1830,109 @@ inline float sdf_program_distance(const OslSdf s, const float3 p) {
   if (s.meta.w == 9) return sdf_celtic_distance(s, p);
   if (s.meta.w == 10) return sdf_bicomplex_distance(s, p);
   if (s.meta.w == 11) return sdf_kleinian_distance(s, p);
+  if (s.meta.w == 12) return sdf_apollonian_distance(s, p);
+  if (s.meta.w == 13) return sdf_koch_distance(s, p);
+  if (s.meta.w == 14) return sdf_polyhedral_distance(s, p);
+  if (s.meta.w == 15) return sdf_koch_surface_distance(s, p);
+  if (s.meta.w == 16) return sdf_bicomplex_julia_distance(s, p);
+  if (s.meta.w == 17) return sdf_periodic_surface_distance(s, p);
+  if (s.meta.w == 18) return sdf_planar_relief_distance(s, p);
   return sdf_mandelbulb_distance(s, p);
+}
+
+// Warp axis code -> direction. Mirrors sdf_warp_axis() in osl_sdf.h.
+inline float3 sdf_warp_axis(const int code) {
+  if (code == TETOPATH_WARP_AXIS_X) return float3(1.0f, 0.0f, 0.0f);
+  if (code == TETOPATH_WARP_AXIS_Y) return float3(0.0f, 1.0f, 0.0f);
+  if (code == TETOPATH_WARP_AXIS_Z) return float3(0.0f, 0.0f, 1.0f);
+  if (code == TETOPATH_WARP_AXIS_XY) return normalize(float3(1.0f, 1.0f, 0.0f));
+  if (code == TETOPATH_WARP_AXIS_XZ) return normalize(float3(1.0f, 0.0f, 1.0f));
+  if (code == TETOPATH_WARP_AXIS_YZ) return normalize(float3(0.0f, 1.0f, 1.0f));
+  return normalize(float3(1.0f, 1.0f, 1.0f));
+}
+
+// Warp axis code -> component mask for mirror/repeat. Mirrors
+// sdf_warp_mask() in osl_sdf.h.
+inline float3 sdf_warp_mask(const int code) {
+  if (code == TETOPATH_WARP_AXIS_X) return float3(1.0f, 0.0f, 0.0f);
+  if (code == TETOPATH_WARP_AXIS_Y) return float3(0.0f, 1.0f, 0.0f);
+  if (code == TETOPATH_WARP_AXIS_Z) return float3(0.0f, 0.0f, 1.0f);
+  if (code == TETOPATH_WARP_AXIS_XY) return float3(1.0f, 1.0f, 0.0f);
+  if (code == TETOPATH_WARP_AXIS_XZ) return float3(1.0f, 0.0f, 1.0f);
+  if (code == TETOPATH_WARP_AXIS_YZ) return float3(0.0f, 1.0f, 1.0f);
+  return float3(1.0f, 1.0f, 1.0f);
+}
+
+// Phase G / S1: apply the fixed warp stack to a local query point in order.
+// `de_scale` accumulates the distance factor back to unwarped space; a warp
+// that magnifies the point by k contributes 1/k. Mirrors sdf_apply_warps()
+// in osl_sdf.h, including the order and the box/sphere folds.
+inline float3 sdf_apply_warps(const OslSdf s, float3 q,
+                              thread float &de_scale) {
+  const int count = clamp(s.meta2.z, 0, TETOPATH_MAX_SDF_WARPS);
+  for (int i = 0; i < count; ++i) {
+    const float4 w = s.warp[i];
+    const int kind = int(round(w.x));
+    const int axis = int(round(w.y));
+    if (kind == TETOPATH_WARP_MIRROR) {
+      const float3 mask = sdf_warp_mask(axis);
+      if (mask.x > 0.5f) q.x = fabs(q.x);
+      if (mask.y > 0.5f) q.y = fabs(q.y);
+      if (mask.z > 0.5f) q.z = fabs(q.z);
+    } else if (kind == TETOPATH_WARP_ROTATE) {
+      q = sdf_rotate_axis(q, sdf_warp_axis(axis), w.z);
+    } else if (kind == TETOPATH_WARP_SCALE) {
+      const float factor = w.z > 0.0f ? w.z : 1.0f;
+      q /= factor;
+      de_scale *= factor;
+    } else if (kind == TETOPATH_WARP_BOX) {
+      const float limit = w.z > 0.0f ? w.z : 1.0f;
+      q = clamp(q, float3(-limit), float3(limit)) * 2.0f - q;
+    } else if (kind == TETOPATH_WARP_SPHERE) {
+      const float min_radius = w.z > 0.0f ? w.z : 1.0f;
+      const float fixed_radius =
+          w.w > min_radius ? w.w : min_radius + 1.0f;
+      const float min2 = min_radius * min_radius;
+      const float fixed2 = fixed_radius * fixed_radius;
+      const float r2 = dot(q, q);
+      float k = 1.0f;
+      if (r2 < min2) {
+        k = fixed2 / max(min2, 1e-12f);
+      } else if (r2 < fixed2) {
+        k = fixed2 / max(r2, 1e-12f);
+      }
+      q *= k;
+      de_scale /= k;
+    } else if (kind == TETOPATH_WARP_TWIST) {
+      const float3 a = sdf_warp_axis(axis);
+      q = sdf_rotate_axis(q, a, w.z * dot(q, a));
+    } else if (kind == TETOPATH_WARP_BEND) {
+      const float3 a = sdf_warp_axis(axis);
+      const float radius = w.z > 0.0f ? w.z : 1.0f;
+      const float along = dot(q, a);
+      const float3 across = q - a * along;
+      q = a * along + sdf_rotate_axis(across, a, along / radius);
+    } else if (kind == TETOPATH_WARP_REPEAT) {
+      const float3 mask = sdf_warp_mask(axis);
+      const float spacing = w.z > 0.0f ? w.z : 1.0f;
+      if (mask.x > 0.5f) q.x -= spacing * round(q.x / spacing);
+      if (mask.y > 0.5f) q.y -= spacing * round(q.y / spacing);
+      if (mask.z > 0.5f) q.z -= spacing * round(q.z / spacing);
+    }
+  }
+  return q;
+}
+
+// The program's DE behind the optional warp stack. A plan with no warps takes
+// the old path exactly. Mirrors sdf_shape_distance() in osl_sdf.h.
+inline float sdf_shape_distance(const OslSdf s, const float3 p) {
+  if (s.meta2.z <= 0) return sdf_program_distance(s, p);
+  const float scale = s.center_scale.w > 0.0f ? s.center_scale.w : 1.0f;
+  float3 local = (p - s.center_scale.xyz) / scale;
+  float de_scale = 1.0f;
+  local = sdf_apply_warps(s, local, de_scale);
+  const float3 warped = s.center_scale.xyz + local * scale;
+  return sdf_program_distance(s, warped) * de_scale;
 }
 
 // Slab test against the shape's bound box; returns the ray interval. Unrolled
@@ -1521,11 +2012,15 @@ inline int sdf_march(const OslSdf s, const Ray r, const float t_min,
   // The non-standard quaternion steps are not holomorphic; cap their step.
   if ((s.meta.w == 2 || s.meta.w == 4) && s.meta2.x != 0)
     step = min(step, 0.75f);
+  // The periodic-surface estimate is only a local bound; cap its step too.
+  if (s.meta.w == 17) step = min(step, 0.5f);
+  // The planar relief's interior sign is heuristic, so cap its step too.
+  if (s.meta.w == 18) step = min(step, 0.5f);
   const int steps = clamp(s.meta.y, 1, 4096);
   float t = start;
   for (int i = 0; i < steps; ++i) {
     const float3 p = r.o + r.d * t;
-    const float dist = sdf_program_distance(s, p);
+    const float dist = sdf_shape_distance(s, p);
     if (dist < epsilon * max(1.0f, t)) {
       t_hit = t;
       return 1;
@@ -1543,10 +2038,10 @@ inline float3 sdf_normal(const OslSdf s, const float3 p) {
   const float3 k1 = float3(-1.0f, -1.0f, 1.0f);
   const float3 k2 = float3(-1.0f, 1.0f, -1.0f);
   const float3 k3 = float3(1.0f, 1.0f, 1.0f);
-  const float3 n = k0 * sdf_program_distance(s, p + k0 * h) +
-                   k1 * sdf_program_distance(s, p + k1 * h) +
-                   k2 * sdf_program_distance(s, p + k2 * h) +
-                   k3 * sdf_program_distance(s, p + k3 * h);
+  const float3 n = k0 * sdf_shape_distance(s, p + k0 * h) +
+                   k1 * sdf_shape_distance(s, p + k1 * h) +
+                   k2 * sdf_shape_distance(s, p + k2 * h) +
+                   k3 * sdf_shape_distance(s, p + k3 * h);
   const float len = length(n);
   return len > 1e-12f ? n / len : float3(0.0f, 1.0f, 0.0f);
 }
@@ -2617,15 +3112,20 @@ inline float3 eval_shading_normal(
 }
 
 inline float3 sun_brdf(const float3 n, const float3 l, const float3 v,
-                       int model, const float3 albedo, float roughness,
-                       float specular, float diffuse_scale,
-                       int diffuse_model, const float3 sheen_color, float sheen,
+                       int model, float metalness, const float3 albedo,
+                       float roughness,
+                       const float3 specular, float diffuse_scale,
+                       int diffuse_model, float diffuse_roughness,
+                       const float3 sheen_color, float sheen,
                        float sheen_roughness, float coat, float coat_roughness,
                        float coat_ior, float coat_darkening,
                        const float3 coat_n) {
   const float ndl = max(0.0f, dot(n, l));
   if (ndl <= 0.0f) return float3(0.0f);
   const float ndv = clamp(dot(n, v), 0.0f, 1.0f);
+  // MaterialX metalness blends a dielectric and a metal lobe. Legacy
+  // Diffuse/Metal materials keep metalness 0 and are bit-for-bit unchanged.
+  const float metal = model == 1 ? 1.0f : clamp(metalness, 0.0f, 1.0f);
   // Coat darkening: linear attenuation of the layers under the coat. Exactly
   // 1.0 at the default coat = 0 (docs/architecture/11 §4).
   const float base_scale = 1.0f - coat * coat_darkening;
@@ -2638,10 +3138,11 @@ inline float3 sun_brdf(const float3 n, const float3 l, const float3 v,
 
   float3 base = float3(0.0f);
   if (model != 1) {
-    if (diffuse_model == 1 && roughness > 0.0f) {
+    const float3 diffuse_albedo = albedo * (1.0f - metal);
+    if (diffuse_model == 1 && diffuse_roughness > 0.0f) {
       // Oren-Nayar (Phase B2a, docs/architecture/10 §4): the standard A+B
       // simplification with tetopath's sigma mapping, mirrored from the CPU.
-      const float sigma = roughness * (TETOPATH_PI / 2.0f);
+      const float sigma = diffuse_roughness * (TETOPATH_PI / 2.0f);
       const float sigma2 = sigma * sigma;
       const float A = 1.0f - sigma2 / (2.0f * (sigma2 + 0.33f));
       const float B = 0.45f * sigma2 / (sigma2 + 0.09f);
@@ -2655,16 +3156,16 @@ inline float3 sun_brdf(const float3 n, const float3 l, const float3 v,
               : 0.0f;
       const float sin_tan = sqrt(1.0f - ndl * ndl) *
                             sqrt(1.0f - ndv * ndv) / max(ndl, ndv);
-      base = albedo * (1.0f / TETOPATH_PI) * (A + B * cos_phi * sin_tan) * ndl *
-             diffuse_scale;
+      base = diffuse_albedo * (1.0f / TETOPATH_PI) *
+             (A + B * cos_phi * sin_tan) * ndl * diffuse_scale;
     } else {
-      base = albedo * (ndl / TETOPATH_PI) * diffuse_scale;
+      base = diffuse_albedo * (ndl / TETOPATH_PI) * diffuse_scale;
     }
   }
 
   // The base specular lobe and the coat share the same half vector when the
   // coat normal is unperturbed (the default). A mapped coat has its own terms.
-  const bool has_spec = model != 0;
+  const bool has_spec = model != 0 || metal > 0.0f;
   const bool has_coat = coat > 0.0f;
   const bool coat_same =
       coat_n.x == n.x && coat_n.y == n.y && coat_n.z == n.z;
@@ -2682,7 +3183,10 @@ inline float3 sun_brdf(const float3 n, const float3 l, const float3 v,
     float dt = (ndh * ndh) * (a2 - 1.0f) + 1.0f;
     float D = a2 / (TETOPATH_PI * dt * dt);
     float G = 2.0f * ndh / (vdh + a2 * (1.0f - vdh * vdh) + 1e-9f);
-    float3 F0 = model == 1 ? albedo : float3(specular);
+    float3 F0 = model == 1 ? albedo : specular;
+    if (model == 2 && metal > 0.0f) {
+      F0 = F0 + (albedo - F0) * metal;
+    }
     float3 F = F0 + (float3(1.0f) - F0) * pow5(1.0f - vdh);
     base += F * (D * G * ndl);
   }
@@ -2727,10 +3231,12 @@ inline float3 sun_brdf(const float3 n, const float3 l, const float3 v,
 // Diffuse/specular separated BRDF for the lighting lab. Mirrors
 // direct_brdf_parts in src/core/render.cpp.
 inline void direct_brdf_parts(const float3 n, const float3 l, const float3 v,
-                              int model, const float3 albedo, float roughness,
-                              float specular, float diffuse_scale,
-                              int diffuse_model, const float3 sheen_color,
-                              float sheen, float sheen_roughness, float coat,
+                              int model, float metalness, const float3 albedo,
+                              float roughness,
+                              const float3 specular, float diffuse_scale,
+                              int diffuse_model, float diffuse_roughness,
+                              const float3 sheen_color, float sheen,
+                              float sheen_roughness, float coat,
                               float coat_roughness, float coat_ior,
                               float coat_darkening, const float3 coat_n,
                               thread float3 &diffuse,
@@ -2741,9 +3247,11 @@ inline void direct_brdf_parts(const float3 n, const float3 l, const float3 v,
   if (ndl > 0.0f) {
     const float ndv = max(0.0f, min(1.0f, dot(n, v)));
     const float base_scale = 1.0f - coat * coat_darkening;
+    const float metal = model == 1 ? 1.0f : clamp(metalness, 0.0f, 1.0f);
     if (model != 1) {
-      if (diffuse_model == 1 && roughness > 0.0f) {
-        const float sigma = roughness * (TETOPATH_PI / 2.0f);
+      const float3 diffuse_albedo = albedo * (1.0f - metal);
+      if (diffuse_model == 1 && diffuse_roughness > 0.0f) {
+        const float sigma = diffuse_roughness * (TETOPATH_PI / 2.0f);
         const float sigma2 = sigma * sigma;
         const float A = 1.0f - sigma2 / (2.0f * (sigma2 + 0.33f));
         const float B = 0.45f * sigma2 / (sigma2 + 0.09f);
@@ -2756,25 +3264,28 @@ inline void direct_brdf_parts(const float3 n, const float3 l, const float3 v,
                 : 0.0f;
         const float sin_tan = sqrt(1.0f - ndl * ndl) *
                               sqrt(1.0f - ndv * ndv) / max(ndl, ndv);
-        diff = albedo * (1.0f / TETOPATH_PI) *
+        diff = diffuse_albedo * (1.0f / TETOPATH_PI) *
                (A + B * cos_phi * sin_tan) * ndl * diffuse_scale;
       } else {
-        diff = albedo * (ndl / TETOPATH_PI) * diffuse_scale;
+        diff = diffuse_albedo * (ndl / TETOPATH_PI) * diffuse_scale;
       }
     }
-    if (model != 0 || coat > 0.0f) {
+    if (model != 0 || metal > 0.0f || coat > 0.0f) {
       const float3 hv = normalize(v + l);
       const float ndh = max(0.0f, dot(n, hv));
       const float vdh = max(0.0f, dot(v, hv));
-      if (model != 0) {
+      if (model != 0 || metal > 0.0f) {
         const float a = max(1e-3f, roughness * roughness);
         const float a2 = a * a;
         const float dt = (ndh * ndh) * (a2 - 1.0f) + 1.0f;
         const float D = a2 / (TETOPATH_PI * dt * dt);
         const float G =
             2.0f * ndh / (vdh + a2 * (1.0f - vdh * vdh) + 1e-9f);
-        const float3 F0 =
-            model == 1 ? albedo : float3(specular, specular, specular);
+        float3 F0 =
+            model == 1 ? albedo : specular;
+        if (model == 2 && metal > 0.0f) {
+          F0 = F0 + (albedo - F0) * metal;
+        }
         const float3 F = F0 + (float3(1.0f) - F0) * pow5(1.0f - vdh);
         spec = F * (D * G * ndl);
       }
@@ -2809,8 +3320,22 @@ inline void direct_brdf_parts(const float3 n, const float3 l, const float3 v,
   specular_out = spec;
 }
 
-// ── B2b6: OSL diffuse+microfacet per-lobe mixture ───────────────────────────
-//
+// The fixed path's dielectric F0. MaterialX's Specular Tint lives in
+// `specular.rgb`; a texture, P5 layer or OSL program supplies a scalar, and a
+// transmissive hit uses the IOR-derived Fresnel value. The tint (relative to
+// the brightest channel) scales either scalar source.
+inline float3 fixed_specular_f0(device const Material &mat, float specular,
+                                bool trans) {
+  const float brightest =
+      max(max(mat.specular.x, mat.specular.y), max(mat.specular.z, 1e-6f));
+  const float3 tint = mat.specular.xyz / brightest;
+  if (trans) return float3(schlick_f0(mat.media.x)) * tint;
+  const bool scalar =
+      mat.specular_tex >= 0 || mat.layers.y > 0 || mat.shader.x >= 0;
+  return scalar ? float3(specular) : mat.specular.xyz;
+}
+
+// ── B2b6: OSL diffuse+microfacet per-lobe mixture ───────────────────────────//
 // The fixed path samples a metal lobe with a legacy jittered gather and has no
 // explicit density, so a packet with both a diffuse and a microfacet lobe
 // cannot reuse it. B2b6 samples the two lobes per lane: pick diffuse with
@@ -3655,9 +4180,10 @@ inline uint caustic_hash(int x, int y, int z) {
 // Exactly the OV3 `use_mis` receiver set: a Lambert lobe with no coat/sheen
 // and no transmission. The gather evaluates only albedo/pi, so widening this
 // without widening the BRDF would be a silent bias.
-inline bool caustic_receiver(device const Material &m, float roughness) {
+inline bool caustic_receiver(device const Material &m,
+                             float diffuse_roughness) {
   return int(m.specular.w + 0.5f) == 0 &&
-         (int(m.media.w + 0.5f) == 0 || !(roughness > 0.0f)) &&
+         (int(m.media.w + 0.5f) == 0 || !(diffuse_roughness > 0.0f)) &&
          !is_transmissive(m) && m.sheen.w <= 0.0f && m.coat.w <= 0.0f;
 }
 
@@ -4943,6 +5469,11 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
           if (mask & 32u) emission_weight = max(0.0f, values.emission_weight);
         }
       }
+      // Oren-Nayar's sigma uses the material's own roughness (mirrors
+      // effective_diffuse_roughness in render.cpp); -1 keeps the historical
+      // fallback to the glossy roughness, measured after any shader override.
+      const float diffuse_roughness =
+          mat.surface.z >= 0.0f ? mat.surface.z : roughness;
       // A delta mirror/refraction owns the continuation: no NEE and no MIS.
       // B2b12: a delta mixed with a finite lobe keeps NEE/BSDF MIS for the
       // continuous branch; only a pure delta owns the whole vertex.
@@ -5003,7 +5534,7 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
       // is a MIS receiver even though it is not the fixed cosine path.
       const bool use_mis =
           !delta_event && model == 0 && !osl_mixture && !osl_multi &&
-          (int(mat.media.w) == 0 || !(roughness > 0.0f)) && !trans &&
+          (int(mat.media.w) == 0 || !(diffuse_roughness > 0.0f)) && !trans &&
           sheen_weight <= 0.0f && mat.coat.w <= 0.0f;
       const bool mis_receiver = use_mis || osl_mixture || osl_multi;
       const float3 emitted = emission_color * emission_weight;
@@ -5074,7 +5605,7 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
                               tri_geom, nodes, tri_shade, meshes, materials,
                               f.material_count, 1e30f, accel);
         if (shadowed == 0) {
-          const float f0 = trans ? schlick_f0(mat.media.x) : specular;
+          const float3 f0 = fixed_specular_f0(mat, specular, trans);
           const float diffuse_scale =
               trans ? (1.0f - transmission_weight) : 1.0f;
           const float3 sun_brdf_value =
@@ -5084,11 +5615,13 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
                          ? osl_mix_brdf_ndl(brdf_n, l_dir, -r.d, mix_diffuse,
                                             mix_metal_f0, mix_metal_roughness,
                                             sheen_color, sheen_roughness)
-                         : sun_brdf(brdf_n, l_dir, -r.d, model, albedo,
+                         : sun_brdf(brdf_n, l_dir, -r.d, model, mat.surface.w,
+                                    albedo,
                                     roughness, f0, diffuse_scale,
-                                    int(mat.media.w), sheen_color,
-                                    sheen_weight, sheen_roughness, mat.coat.w,
-                                    mat.coat.x, mat.coat.y, mat.coat.z, coat_n));
+                                    int(mat.media.w), diffuse_roughness,
+                                    sheen_color, sheen_weight, sheen_roughness,
+                                    mat.coat.w, mat.coat.x, mat.coat.y,
+                                    mat.coat.z, coat_n));
           float3 sun = through * sun_brdf_value * f.sun_color.xyz;
           path += (b > 0) ? clamp_gi(sun, f) : sun;
         }
@@ -5179,12 +5712,12 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
             } else {
               float3 diff_part, spec_part;
               direct_brdf_parts(
-                  brdf_n, ls.wi, -r.d, model, albedo, roughness,
-                  trans ? schlick_f0(mat.media.x) : specular,
+                  brdf_n, ls.wi, -r.d, model, mat.surface.w, albedo, roughness,
+                  fixed_specular_f0(mat, specular, trans),
                   trans ? (1.0f - transmission_weight) : 1.0f,
-                  int(mat.media.w), sheen_color, sheen_weight,
-                  sheen_roughness, mat.coat.w, mat.coat.x, mat.coat.y,
-                  mat.coat.z, coat_n, diff_part, spec_part);
+                  int(mat.media.w), diffuse_roughness, sheen_color,
+                  sheen_weight, sheen_roughness, mat.coat.w, mat.coat.x,
+                  mat.coat.y, mat.coat.z, coat_n, diff_part, spec_part);
               brdf = kind == 1
                          ? diff_part + spec_part
                          : diff_part * light.weights_bias.x +
@@ -5251,12 +5784,12 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
             } else {
               float3 diff_part, spec_part;
               direct_brdf_parts(
-                  brdf_n, wi, -r.d, model, albedo, roughness,
-                  trans ? schlick_f0(mat.media.x) : specular,
+                  brdf_n, wi, -r.d, model, mat.surface.w, albedo, roughness,
+                  fixed_specular_f0(mat, specular, trans),
                   trans ? (1.0f - transmission_weight) : 1.0f,
-                  int(mat.media.w), sheen_color, sheen_weight,
-                  sheen_roughness, mat.coat.w, mat.coat.x, mat.coat.y,
-                  mat.coat.z, coat_n, diff_part, spec_part);
+                  int(mat.media.w), diffuse_roughness, sheen_color,
+                  sheen_weight, sheen_roughness, mat.coat.w, mat.coat.x,
+                  mat.coat.y, mat.coat.z, coat_n, diff_part, spec_part);
               brdf = diff_part + spec_part;
             }
             const bool mis_weight = mis_receiver && direct_mode == 2;
@@ -6174,8 +6707,12 @@ kernel void trace_caustic_photons(
     const bool emissive =
         dot(mat.emission.xyz * mat.emission.w,
             float3(0.2126f, 0.7152f, 0.0722f)) > 0.0f;
+    // The receiver gate follows Oren-Nayar's own roughness, mirroring
+    // effective_diffuse_roughness in render.cpp.
+    const float diffuse_roughness =
+        mat.surface.z >= 0.0f ? mat.surface.z : roughness;
     if (inside < 0 && specular_events > 0 &&
-        caustic_receiver(mat, roughness) && !emissive) {
+        caustic_receiver(mat, diffuse_roughness) && !emissive) {
       photons[gid] = Photon{float4(hp, float(inside_band)),
                             float4(flux, 0.0f)};
       const int key = int(caustic_hash(int(floor(hp.x / radius)),

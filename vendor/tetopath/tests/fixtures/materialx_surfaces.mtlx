@@ -33,6 +33,7 @@
            output="rough_output" />
     <input name="metalness" type="float" nodegraph="NG_Folded"
            output="metal_output" />
+    <input name="diffuse_roughness" type="float" value="0.35" />
   </standard_surface>
   <surfacematerial name="Folded" type="material">
     <input name="surfaceshader" type="surfaceshader" nodename="SR_folded" />

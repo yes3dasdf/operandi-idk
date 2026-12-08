@@ -940,6 +940,7 @@ static LIGHT: &[Channel] = &[
     ),
     light_channel!("shadowBias", Distance, shadow_bias, LightEdit::ShadowBias),
     light_channel!("twoSided", Bool, two_sided, LightEdit::TwoSided),
+    light_channel!("bounceCard", Bool, bounce_card, LightEdit::BounceCard),
     light_channel!(enum "role", ROLES, LightRole::ALL, role, LightEdit::Role),
     light_channel!("diffuse", Percent, affect_diffuse, LightEdit::AffectDiffuse),
     light_channel!(
@@ -1276,6 +1277,7 @@ pub fn light_line(item: u64, edit: &LightEdit) -> Option<String> {
         LightEdit::ShadowSoftness(v) => ("shadowSoftness", v.to_string()),
         LightEdit::ShadowBias(v) => ("shadowBias", v.to_string()),
         LightEdit::TwoSided(b) => ("twoSided", b.to_string()),
+        LightEdit::BounceCard(b) => ("bounceCard", b.to_string()),
         LightEdit::Role(r) => (
             "role",
             pick(ROLES, LightRole::ALL.iter().position(|x| x == r))?,

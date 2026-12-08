@@ -1,5 +1,6 @@
 use super::*;
 use crate::procedural::{Procedural, ProceduralKind};
+use crate::shader_eval::RoundedEdge;
 use crate::shader_tree::Filtering;
 use crate::texture_locator::{FalloffType, Tiling};
 
@@ -167,7 +168,10 @@ fn surface_with(exprs: &[Expr]) -> Principled {
             ior: Expr::scalar(1.45),
             roughness: pick(7),
         }),
-        rounded_edge: Some(0.002),
+        rounded_edge: Some(RoundedEdge {
+            width: 0.002,
+            roundness: 1.0,
+        }),
         coat_darkening: 1.0,
         absorption: Some(([0.5, 0.6, 0.7], 3.)),
         scatter: Some(([0.1, 0.1, 0.2], 0.5, -0.3)),

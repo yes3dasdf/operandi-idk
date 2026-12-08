@@ -479,10 +479,11 @@ constants with an exact tetopath channel are written 1:1: Coat IOR (default
 Tint as `sheenColor` (a colour on both sides) and OpenPBR dispersion as Abbe
 mode with the same Abbe number and scale (Cycles' two Principled dispersion
 sockets are OpenPBR's own inputs, OPM-Q02). A non-white Coat Tint is reported
-because tetopath's coat stays clear, and a non-zero Diffuse Roughness is
-reported because tetopath's Oren-Nayar would have to reuse the glossy
-roughness; the diffuse lobe stays Lambert. Packet tests cover each channel and
-the Render item's per-lobe ray depths and Maximum Radiance.
+because tetopath's coat stays clear. Diffuse Roughness is applied (2026-12-07):
+a non-zero value selects tetopath's `OrenNayar` model and its own
+`diffuseRoughness` channel carries the magnitude, so the glossy roughness is
+untouched. Packet tests cover each channel and the Render item's per-lobe ray
+depths and Maximum Radiance.
 
 **M2 displacement slice (landed 2026-12-04).** A Checker or Noise layer on
 Displacement becomes a `TexChecker`/`TexNoise` linked into tetopath's

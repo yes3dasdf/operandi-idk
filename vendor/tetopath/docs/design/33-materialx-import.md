@@ -163,7 +163,7 @@ texture slot per channel is a hard limit.
 | `coat_color` | `coatDarkening` | luminance folded into darkening (approximation) |
 | `coat_roughness` | `coatRoughness` | direct |
 | `coat_IOR` | `coatIor` | clamped to 1–4 |
-| `diffuse_roughness` | `diffuseModel` | non-zero selects `OrenNayar`; the magnitude is not carried (approximation) |
+| `diffuse_roughness` | `diffuseModel` + `diffuseRoughness` | non-zero selects `OrenNayar` and carries the magnitude 1:1 (2026-12-07) |
 | `emission` | `emissionWeight` | scalar weight; folded only when every connected emission input is constant |
 | `emission_color` | `emissionColor` | linear colour; a texture or procedural emission graph is reported and keeps the native default (N2 is inline-only) |
 | `normal` | `normal` + `normalScale`, or `bump` + `bumpHeight` | an `image` directly, or an `image → normalmap` chain whose `scale` becomes `normalScale`; a `bump`/`heighttonormal` chain keeps its height texture and `scale` (N1), with the height-to-normal conversion approximated |
@@ -187,7 +187,7 @@ input names and defaults. The MaterialX USD library spells its node category
 | transmission colour/depth | `transmission_color`, `transmission_depth` | `attenuation_color`, `attenuation_distance` | — | — |
 | sheen | `fuzz_weight`, `fuzz_color`, `fuzz_roughness` | weight derived from `sheen_color`; `sheen_roughness` | `sheen`, `sheenTint` | — |
 | coat | `coat_weight`, `coat_color`, `coat_roughness`, `coat_ior` | `clearcoat`, `clearcoat_roughness` | `clearcoat`; `coatRoughness = 1 - clearcoatGloss` | `clearcoat`, `clearcoatRoughness` |
-| diffuse model | `base_diffuse_roughness` | — | — | — |
+| diffuse model + roughness | `base_diffuse_roughness` → `diffuseModel` + `diffuseRoughness` | `diffuse_roughness` → `diffuseModel` + `diffuseRoughness` | — | — |
 | normal | `geometry_normal`; `geometry_coat_normal` | `normal`; `clearcoat_normal` | — | `normal` |
 | emission | `emission_luminance`, `emission_color` | `emissive`, `emissive_strength` | — | `emissiveColor` (unit weight) |
 | dispersion | `transmission_dispersion_scale` + `_abbe_number` → native `dispersionMode=Abbe`, `dispersion`, `dispersionScale` | `dispersion` is reported (no equivalent) | — | — |

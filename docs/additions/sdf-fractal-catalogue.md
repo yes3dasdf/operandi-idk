@@ -1,6 +1,6 @@
 # SDF fractal catalogue
 
-Status: **landed through program 10** (2026-12-04). This is a menu of
+Status: **landed through program 17** (2026-12-07). This is a menu of
 candidates for tetopath's built-in SDF programs and Operandi's SDF items,
 after the original programs 0–5. It is not a spec, a schedule or a promise.
 Formulas here are published mathematics; nothing comes from a paid pack's
@@ -15,7 +15,7 @@ Operandi. A family that cannot be marched reliably is not exposed.
 | # | Operandi item | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | Mandelbulb | triplex spherical `z -> z^power + c` | power 0.01–64, classic 8 |
-| 1 | Menger Sponge | `abs` + sort + scale-3 fold | exact-looking IFS, cheap |
+| 1 | Menger Sponge | `abs` + sort + scale-3 fold | exact-looking IFS, cheap; fold offset 1.6–2.4 |
 | 2 | Julia | quaternion `z -> z^power + c`, fixed `c` | power 2–8 |
 | 3 | Mandelbox | box fold + sphere fold + scale | `fold_scale` −1.5 classic |
 | 4 | Quaternion | quaternion Mandelbrot, `c` = point, w slice | power 2–8, slice W |
@@ -25,13 +25,20 @@ Operandi. A family that cannot be marched reliably is not exposed.
 | 8 | Mandelbar | conjugate y and z before the triplex step | tricorn family |
 | 9 | Celtic | `abs` of the power's x, then add c | power 2, depth 12 |
 | 10 | Bicomplex | bicomplex square (`k² = +1`) on a w slice | `julia_c[3]` is the slice, default 0.1 |
+| 11 | Kleinian | abs fold + sphere inversion + similarity | inversion radius, scale, offset |
+| 12 | Apollonian | tetrahedral mirror fold + the same inversion | shared inversion fields |
+| 13 | Koch Snowflake | folded 2D Koch SDF extruded along z | slab half-thickness in `julia_c[0]` |
+| 14 | Polyhedral KIFS | antipodal face-plane fold + scale/offset | solid in `meta2.w`: tetra/octa/dodeca/icosa |
+| 15 | Koch Surface | tetrahedral half-scale IFS shell | shell half-thickness in `julia_c[0]` |
+| 16 | Bicomplex Julia | bicomplex square with fixed `c` on a w slice | `slice_w` is the slice; the Fixed Radius slot carries it |
+| 17 | Periodic Surface | gyroid / Schwarz P / Schwarz D trig field | kind in `meta2.x`, frequency in `power`, shell in `julia_c[0]` |
 
-Programs 0–10 share the 112-byte `OslSdf` record. Programs 6–10 reuse
-`power`, `bailout`, `julia_c` and `iterations`, so no layout bump was needed
-(2026-12-04). Any program that needs more than the existing `params`,
-`params2`, `julia_c` and `meta` fields forces one layout bump (see
-“Parameter budget” below), so it is worth choosing the next families with
-that in mind.
+Programs 0–10 share the 112-byte `OslSdf` record; the inversion fields
+(`params3`, `meta2`) took it to 144 bytes for 11–12, and the Phase G warp
+stack took it to 400 bytes for every program. Programs 6–17 reuse existing
+rows or `julia_c`/`meta2`/`fixed_radius` slots, so neither the Koch prism, the
+polyhedral KIFS, the Koch surface, the bicomplex Julia nor the periodic
+surfaces added record growth (2026-12-07).
 
 ## How to judge a candidate
 
@@ -67,7 +74,7 @@ A candidate is worth a built-in program when all of these hold:
 | Polyhedral KIFS (dodeca/icosa/tetra/octa) | IFS | repeated plane folds + scale | polyhedron, offset | medium | medium | 3 |
 | Bicomplex Mandelbrot/Julia | escape-time | bicomplex square + c | slice | medium | medium | 3 (Mandelbrot slice landed as 10) |
 | Menger variants / Jerusalem cube | IFS | scale-3 fold with a different cut | fold mode/offset | low | medium | 3 |
-| Planar escape-time relief (Mandelbrot, Burning Ship, …) | escape-time 2D | 2D iteration + slab | kind, thickness | low | medium | 4 |
+| Planar escape-time relief (Mandelbrot, Burning Ship, …) | escape-time 2D | 2D iteration + slab | kind, thickness | low | medium | 4 (landed as 18) |
 | Koch (2D IFS, extruded) | planar IFS | four scale-1/3 maps | offset/thickness | low | medium | 4 |
 | Gyroid / Schwarz P/D | periodic surface | trigonometric field | frequency, thickness | high | high (not a true SDF) | 4 |
 | Sphereflake / finite sphere IFS | constructive | repeated sphere placements | depth, ratio | low | low | 5 (not classical) |
@@ -233,6 +240,15 @@ ill-conditioned, so the item default is `sliceW = 0.1`.
 reuses the existing `julia_c[3]` convention if the program is added next to
 program 4, or a dedicated field if the layout is bumped.
 
+**Landed (2026-12-07).** Program 16, the bicomplex Julia set. Its whole
+four-part constant is `julia_c`, so the slice gets its own `slice_w` field
+(the Slice W row reads it; programs 4/10 keep `julia_c[3]`). The plan carries
+it in the Fixed Radius slot, which program 16 does not otherwise use, so the
+400-byte record stays. Default `c = 0.4i`, `slice_w = 0.1`, 12 iterations,
+bailout 2, bounds ±2 and a 0.6 step (the catalogue's 0.5–0.7 range); the
+estimate has no Mandelbrot `+1` term. A coarse-vs-fine probe found no holes at
+0.9 either, but 0.6 keeps the margin the zero divisors make worthwhile.
+
 ### 1.4 Mandelbar / Tricorn as a standalone family
 
 The 2D Tricorn is `z -> conj(z)^2 + c`. Its quaternion embedding is the
@@ -344,6 +360,18 @@ render; many “Apollonian” formulas in circulation are Kleinian variants. Pic
 one published construction, name it “Apollonian gasket (tetrahedral)” and
 document the convention. Do not claim it is the unique 3D Apollonian.
 
+**Landed (2026-12-07).** Program 12, exactly the loop above: the three
+tetrahedral mirror swaps, then the sphere inversion (clamped by
+`min_radius`) and the similarity. It reuses the Kleinian fields:
+`inversion_radius` is R (the DE uses R²), `similarity_scale` S,
+`min_radius` the clamp radius and `julia_c.xyz` the offset; no `OslSdf`
+growth and no contract change. The item defaults are `R = 1`, `S = 2`,
+offset `(1, 1, 1)`, `n = 12`, `min_radius = 0.01`, bounds `[-2, 2]` and
+step 0.9. The offset is the published `(1, 1, 1)` choice; the core gasket
+fills about ±2, while the self-similar outer chambers run past that box
+and are clipped. The centre line runs through a tunnel, so the smoke test
+uses an off-centre ray that enters a chamber.
+
 ### 2.3 Sierpinski tetrahedron (landed as program 5, 2026-12-03)
 
 A low-cost IFS with a tetrahedral fold:
@@ -407,6 +435,14 @@ program before adding a new program. It is one continuous parameter, fits the
 existing record, and gives the family more range. Treat the Jerusalem cube as
 a separate, provisional program only after its fold is derived and checked.
 
+**Landed (2026-12-07).** Program 1 has a **Fold Offset** row: the fold's mod
+period, 1.6–2.4 (2 is the classic sponge), stored in the otherwise unused
+`julia_c[0]` of the plan. Smaller values widen the tunnels and thin the walls;
+larger values narrow them. The range is what a six-axis coarse-vs-fine ray
+probe found hole-free at the default 0.9 step; the Operandi item keeps the
+value in its own optional `menger_fold` field so an older scene's `julia_c`
+stays untouched. The Jerusalem cube is still open.
+
 ### 2.6 Polyhedral folds: dodecahedron and icosahedron
 
 A polyhedral KIFS reflects the point across the face planes of a regular
@@ -441,6 +477,22 @@ Menger family.
 small enum and choose the normal table outside the inner loop. The DE is a
 bound at the chamber boundaries.
 
+**Landed (2026-12-07).** Program 14 holds all four solids in one program:
+`meta2.w` is the solid (0 tetrahedron, 1 octahedron, 2 dodecahedron,
+3 icosahedron), `fold_scale` is the scale step S and `julia_c.xyz` is the
+offset. A row change is a real UI/command choice, not a separate program.
+The fold keeps one plane of each antipodal normal pair (4, 4, 6 and 10
+planes), which is half the catalogue's face list and keeps the inner loop
+affordable. The catalogue's literal face-normal set does not generate a
+finite reflection group for these solids — an orbit probe diverges — so the
+fold is a kaleidoscopic approximation and the DE is only approximately
+conservative at the chamber boundaries. A coarse-vs-fine ray probe at
+step 0.9 saw 0.1–0.9% mismatches, mostly on silhouettes; the 0.9 default is
+kept and holes are checked at that step. One shared offset does not frame all
+four solids: the item's default is the tetrahedron's offset, and changing the
+solid follows that solid's preset unless the user has tuned the offset.
+Defaults are `n = 10`, `S = 2`, bounds `[-2, 2]`, step 0.9.
+
 ### 2.7 Koch snowflake / Koch surface
 
 The 2D Koch curve is a four-map IFS with ratio 1/3 and rotations ±60°:
@@ -459,6 +511,25 @@ with no interior; it needs a thickness and a more complex map set.
 
 **Recommendation.** Do the prism first. A true 3D Koch surface is a later,
 lower-priority experiment.
+
+**Landed (2026-12-07).** Program 13: the published fold-based 2D Koch SDF
+(Kathy kfahn22's `sdf/kochSDF.glsl`) divided by 3 to make it a conservative
+1-Lipschitz estimate, then `max(cross, |z| - half)` along z. The measured raw
+ratio was 1.40–3.00× the true distance, so the 3× scale keeps the default 0.9
+step safe. The slab half-thickness rides `julia_c[0]`; no record growth.
+
+**Landed (2026-12-07).** Program 15, the true 3D Koch surface: the attractor
+of the four half-scale maps at the tetrahedron's vertices, a surface of
+dimension 2 (`4 x (1/2)^d`) with no interior. The tetrahedral mirror fold
+sends a query point to the piece at vertex `(1,1,1)/sqrt(3)`, whose first
+approximation is the triangle with corners `(1,0,0)/sqrt(3)` and its
+permutations; peeling the map back with `z -> 2z - v0` and dividing by `2^n`
+gives the distance. A 0.5 safety factor keeps it conservative (a scan found
+up to 1.65x the sampled attractor distance before it). `julia_c[0]` is the
+shell's half-thickness, so the zero set is a thickened fractal surface rather
+than an infinitely thin sheet. No `OslSdf` growth. A coarse (0.9) vs fine
+(0.1) march probe at the default thickness found no holes from two axes;
+`gpu_parity` checks the Metal mirror.
 
 ### 2.8 Generic KIFS program
 
@@ -542,6 +613,18 @@ predictable performance. The slab thickness is a single row.
 **Risk.** It is a 2D set in a 3D item; say so in the UI. The normals on the
 side walls are fine with the slab formula; a zero-thickness surface is not.
 
+**Landed as program 18 (2026-12-07).** The Mandelbrot, Burning Ship, Tricorn,
+Celtic and Buffalo rows are implemented; the 2D Julia is left out of v1 because
+it needs a fixed constant of its own (one more item row and constant lane) and
+the catalogue's fixed-constant Julia variants already cover that look in 3D.
+The kind reuses the `variant` lane (`meta2.x`) and the slab half-thickness
+`julia_c[0]`, so `OslSdf` stays 400 B. The signed form is
+`d2 = escaped ? estimate : -max(estimate, floor)`, with `r` clamped to at
+least 1 in the estimator; the slab is the exact intersection
+`max(d2, |z| - half)`, and the diagonal is used only where both terms are
+outside. Both marches cap the step at 0.5. The slice is centred at `z = 0`
+(the catalogue's `z0` is fixed for v1).
+
 ## 4. Not fractals, but mathy SDF surfaces
 
 These are periodic minimal surfaces, not fractals. They are worth listing
@@ -576,6 +659,15 @@ surfaces; frequency is a scale on the point.
 future material/displacement feature), not as a fractal family. They are
 expensive per DE and need careful step scaling.
 
+**Landed (2026-12-07).** Program 17, the periodic surface: one program with a
+`Surface` row (**Gyroid**, **Schwarz P**, **Schwarz D**). The kind rides the
+quaternion `variant` lane (`meta2.x`), the frequency the unused `power`
+(`params.x`), and the shell half-thickness `julia_c[0]` (the Koch row), so
+`OslSdf` stays 400 B and the contract v22. The CPU estimate is
+`|g| / max(|grad g|, eps) - half` with the gradient scaled by the frequency;
+both marches cap the step at 0.5 because the estimate is only locally a bound.
+Defaults: frequency 2, half-thickness 0.1, bounds ±3.2, step 0.5.
+
 ## 5. Not good candidates for a base DE
 
 - **Buddhabrot / Nebulabrot.** Density accumulation, not a surface; no
@@ -593,16 +685,26 @@ expensive per DE and need careful step scaling.
 
 ## 6. Parameter budget and the `OslSdf` contract
 
-The current record is 112 bytes:
+The record has grown twice:
+
+- **112 bytes** originally (programs 0–5).
+- **144 bytes** when `params3`/`meta2` were added for programs 11–12.
+- **400 bytes** when the Phase G warp stack added `float4 warp[16]`
+  (2026-12-07).
 
 ```
 float4 bounds_min;    // xyz
 float4 bounds_max;    // xyz
 float4 center_scale;  // xyz centre, w scale
 float4 params;        // x power, y bailout, z epsilon, w max_distance
-float4 params2;       // x fold scale, y min radius, z fixed radius, w reserved
-float4 julia_c;       // quaternion constant / free slots
+float4 params2;       // x fold scale, y min radius, z fixed radius, w step scale
+float4 julia_c;       // quaternion constant / Kleinian+Apollonian offset /
+                      // Koch half-thickness x / Mandelbox axis-angle
 int4   meta;          // x iterations, y max_steps, z material, w program
+float4 params3;       // x inversion radius, y similarity scale, z min radius,
+                      // w box limit
+int4   meta2;         // x variant, y Mandelbox rotation on, z warp count
+float4 warp[16];      // kind, axis code, amount, amount2
 ```
 
 Options, in order of preference:
@@ -627,6 +729,10 @@ Options, in order of preference:
    change, mirror `GOslSdf` in `device.mm`, update `entries.json`, regenerate
    the manifest and keep `shader_contract_smoke` green. One bump for all
    families is cheaper than three.
+   **Landed 2026-12-05/07, with one departure:** `params3`/`meta2` went in
+   exactly as above (144 bytes), and the Koch prism then used the free
+   `julia_c[0]` slot for its half-thickness instead of `params3.y`, so the
+   record only grew again for Phase G's warp stack (400 bytes).
 3. **Do not overload `meta.z`.** That is the material index; using it for a
    kind would break shading.
 
@@ -642,9 +748,10 @@ For every program that lands:
 - `SdfItem` fields with serde defaults; `for_program` sets the program's
   defaults; `validate` checks only the rows the program uses.
 - `SdfRow` entries, row table, `SdfEdit` variant, `row()`, `label()`.
-- `operandi.sdf/*` channels for continuous rows. Discrete rows (variant,
-  polyhedron, kind) are structural: expose them through commands/UI, not
-  keyable channels, unless the channel system grows an integer type.
+- `operandi.sdf/*` channels for continuous rows. Discrete rows are exposed
+  through commands/UI: `variant` stays structural, while `polyhedron` is an
+  `Int` channel (0..3) because the polyhedral KIFS's solid is a plain enum
+  with a stable order.
 - `AddItemKind` entry and key (`sdf.kleinian`, `sdf.apollonian`,
   `sdf.sierpinski`, `sdf.polyhedral`, `sdf.bicomplex`, `sdf.planar`,
   `sdf.koch`), label, icon fallback, SDF folder entry and `TOOL_PHRASES`.
@@ -689,22 +796,31 @@ bump unless the field semantics make the old value wrong.
    `OslSdf` (`params3`/`meta2`), CPU and Metal DEs, the Operandi
    item/rows/channels/`RenderSdf`/packet and tests.
 5. Apollonian (12), reusing the Kleinian loop with the tetrahedral fold and a
-   different offset.
+   different offset. **Done 2026-12-07:** program 12 with the shared
+   inversion fields, CPU and Metal DEs, the Operandi item/rows/channels/
+   `RenderSdf`/packet and tests.
 6. Sierpinski tetrahedron — **done** as program 5 (2026-12-03): the
    tetrahedral-mirror fold, no new fields, CPU and Metal.
 
 **Wave 3 — breadth**
 
-7. Polyhedral KIFS (13: tetra, octa, dodeca, icosa modes).
+7. Polyhedral KIFS (14: tetra, octa, dodeca, icosa modes). **Done
+   2026-12-07:** program 14 with the solid row, CPU and Metal DEs, the
+   Operandi item/rows/channels/`RenderSdf`/packet and tests.
 8. Bicomplex Mandelbrot/Julia — the Mandelbrot slice is **done** as program
-   10 (2026-12-04); its Julia form is still open.
-9. Menger fold-limit / Jerusalem cube (14 or a Menger row).
+   10 (2026-12-04), its Julia form as program 16 (2026-12-07).
+9. Menger fold-limit / Jerusalem cube (a row, not a new program). The **fold
+   offset row landed** 2026-12-07 (program 1, 1.6–2.4); the Jerusalem cube
+   stays open. Program 15 went to the true Koch surface below.
 
 **Wave 4 — optional**
 
-10. Planar escape-time relief (Mandelbrot, Burning Ship, …).
-11. Koch prism.
-12. Gyroid / Schwarz P/D as a separate periodic-surface program.
+10. Planar escape-time relief (Mandelbrot, Burning Ship, …) — **done** as
+    program 18 (2026-12-07); the 2D Julia form is left for later.
+11. Koch prism — **done** as program 13 (2026-12-07).
+12. Gyroid / Schwarz P/D as a separate periodic-surface program — **done** as
+    program 17 (2026-12-07).
+13. True 3D Koch surface — **done** as program 15 (2026-12-07).
 
 If only three are wanted: **Kleinian, Sierpinski tetrahedron, and the quaternion
 variants**.
@@ -752,8 +868,11 @@ Copy this for each program and fill the blanks:
 - **Bounds.** Should each program ship fixed default bounds, or derive them
   from the parameters? Fixed defaults plus a “fit to shape” button is simpler;
   a wrong bound is a visible miss, not a silent wrong shape.
-- **True 3D Koch.** Is the Koch prism enough, or is a genuine Koch surface
-  wanted? Decide after the prism ships.
+- **True 3D Koch.** Decided 2026-12-07: the prism was enough for the M2 exit,
+  but the genuine surface was also wanted and landed as program 15 (the
+  tetrahedral half-scale IFS shell described in §2.7).
 - **Apollonian convention.** Which published construction is the reference?
   Pick one, record it here, and test against it; do not average several
-  community variants.
+  community variants. **Decided (2026-12-07):** the tetrahedral construction
+  in §2.2 (three mirror swaps, then the Kleinian inversion and similarity),
+  named “Apollonian gasket (tetrahedral)” and landed as program 12.

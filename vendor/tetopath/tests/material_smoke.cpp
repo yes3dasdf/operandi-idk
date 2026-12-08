@@ -1142,6 +1142,29 @@ int main() {
     ok(build(s, &p, &err), "spelling is case-insensitive");
     ok(p.materials[p.sphere.material].diffuse_model == 1, "lowercase parsed");
 
+    // Oren-Nayar's own roughness: absent keeps the legacy glossy fallback, a
+    // present value clamps to 0..1, and a negative value means "not authored".
+    ok(p.materials[p.sphere.material].diffuse_roughness < 0.0,
+       "diffuse roughness defaults to the glossy fallback");
+    mat.channel("diffuseRoughness") = cflt(0.4);
+    rebuild(s);
+    ok(build(s, &p, &err), "diffuseRoughness parses");
+    ok(std::fabs(p.materials[p.sphere.material].diffuse_roughness - 0.4) <
+           1e-9,
+       "diffuseRoughness parsed");
+    mat.channel("diffuseRoughness") = cflt(1.7);
+    rebuild(s);
+    ok(build(s, &p, &err), "diffuseRoughness clamps");
+    ok(p.materials[p.sphere.material].diffuse_roughness == 1.0,
+       "diffuseRoughness clamps to 1");
+    mat.channel("diffuseRoughness") = cflt(-0.5);
+    rebuild(s);
+    ok(build(s, &p, &err), "negative diffuseRoughness means the legacy path");
+    ok(p.materials[p.sphere.material].diffuse_roughness < 0.0,
+       "negative diffuseRoughness keeps the fallback");
+    mat.channel("diffuseRoughness") = cflt(0.4);
+    rebuild(s);
+
     // Honesty: unknown model and links fail loudly.
     mat.channel("diffuseModel") = cstr("Schlick");
     rebuild(s);
@@ -1156,6 +1179,12 @@ int main() {
     expect_fail(s, "inline values only", "link into diffuseModel fails");
     s.links.clear();
     rebuild(s);
+    l.to = {4, "diffuseRoughness"};
+    s.links.push_back(l);
+    rebuild(s);
+    expect_fail(s, "inline values only", "link into diffuseRoughness fails");
+    s.links.clear();
+    rebuild(s);
 
     // Dedupe respects the model.
     mat.channel("diffuseModel") = cstr("Lambert");
@@ -1166,8 +1195,30 @@ int main() {
     m2.channel("model") = cstr("Diffuse");
     m2.channel("diffuseModel") = cstr("OrenNayar");
     rebuild(dd);
-    ok(build(dd, &p, &err), "dedupe scene builds");
-    ok(p.materials.size() == 2, "diffuse model participates in dedupe");
+    // A fresh plan: `build` dedupes against the materials already in it, and
+    // the parse checks above left their own variants in `p`.
+    EnginePlan dd_plan;
+    std::string dd_err;
+    ok(build(dd, &dd_plan, &dd_err), "dedupe scene builds");
+    ok(dd_plan.materials.size() == 2,
+       "diffuse model participates in dedupe");
+
+    // Dedupe respects the separate diffuse roughness too.
+    Scene dr = make_diffuse_scene();
+    dr.add(5, "Plane", "floor").channel("material") = cstr("mat2");
+    auto& dm2 = dr.add(6, "Material", "mat2");
+    dm2.channel("model") = cstr("Diffuse");
+    dm2.channel("diffuseModel") = cstr("OrenNayar");
+    dm2.channel("diffuseRoughness") = cflt(0.7);
+    rebuild(dr);
+    dr.get(4)->channel("diffuseModel") = cstr("OrenNayar");
+    dr.get(4)->channel("diffuseRoughness") = cflt(0.3);
+    rebuild(dr);
+    EnginePlan dr_plan;
+    std::string dr_err;
+    ok(build(dr, &dr_plan, &dr_err), "diffuse roughness dedupe scene builds");
+    ok(dr_plan.materials.size() == 2,
+       "diffuse roughness participates in dedupe");
 
     // roughness = 0: OrenNayar must render bit-identically to Lambert.
     {
@@ -1197,7 +1248,196 @@ int main() {
       for (size_t i = 0; i < la7.size(); ++i)
         delta += std::fabs(double(la7[i]) - double(ob7[i]));
       ok(delta > 0.001, "OrenNayar at roughness 0.7 differs from Lambert");
+
+      // The authored channel drives sigma on its own: at glossy roughness 0
+      // the old fallback would be Lambert, so any delta proves it is read.
+      Scene c = make_diffuse_scene(), d = make_diffuse_scene();
+      c.get(4)->channel("roughness") = cflt(0.0);
+      c.get(4)->channel("diffuseModel") = cstr("Lambert");
+      d.get(4)->channel("roughness") = cflt(0.0);
+      d.get(4)->channel("diffuseModel") = cstr("OrenNayar");
+      d.get(4)->channel("diffuseRoughness") = cflt(0.7);
+      std::vector<float> la0, ob0;
+      ok(render_core(c, opt, &la0, &st, &rerr),
+         "lambert glossy-r0 control render");
+      ok(render_core(d, opt, &ob0, &st, &rerr),
+         "oren-nayar diffuse-r0.7 render");
+      double dr_delta = 0;
+      for (size_t i = 0; i < la0.size(); ++i)
+        dr_delta += std::fabs(double(la0[i]) - double(ob0[i]));
+      ok(dr_delta > 0.001,
+         "diffuseRoughness drives Oren-Nayar at glossy roughness 0");
+
+      // The explicit value 0.7 is the same picture as the legacy fallback to
+      // a glossy roughness of 0.7, so older scenes render exactly as before.
+      Scene e = make_diffuse_scene();
+      e.get(4)->channel("roughness") = cflt(0.7);
+      e.get(4)->channel("diffuseModel") = cstr("OrenNayar");
+      e.get(4)->channel("diffuseRoughness") = cflt(0.7);
+      std::vector<float> ob7b;
+      ok(render_core(e, opt, &ob7b, &st, &rerr),
+         "explicit diffuseRoughness 0.7 render");
+      ok(ob7 == ob7b,
+         "an absent diffuseRoughness keeps the glossy fallback bit-for-bit");
     }
+  }
+
+  // 12b — MaterialX metalness and Specular Tint: parsing, clamps, link
+  // refusal, dedupe, and visible CPU deltas (the CPU/Metal parity cases live
+  // in gpu_parity.cpp).
+  {
+    auto make_specular_scene = [] {
+      Scene s;
+      auto& cam = s.add(1, "Camera", "camera");
+      cam.channel("position") = ccolor({0, 1.2, 4.0});
+      cam.channel("target") = ccolor({0, 0.6, 0});
+      auto& sun = s.add(2, "SunLight", "sun");
+      sun.channel("direction") = ccolor({-0.4, -1.0, -0.3});
+      sun.channel("intensity") = cflt(3.0);
+      auto& sphere = s.add(3, "Sphere", "orb");
+      sphere.channel("center") = ccolor({0, 0.6, 0});
+      sphere.channel("radius") = cflt(0.9);
+      sphere.channel("material") = cstr("mat");
+      auto& mat = s.add(4, "Material", "mat");
+      mat.channel("model") = cstr("Specular");
+      mat.channel("albedo") = ccolor({0.9, 0.7, 0.3});
+      mat.channel("roughness") = cflt(0.2);
+      mat.channel("specular") = cflt(0.5);
+      rebuild(s);
+      return s;
+    };
+
+    Scene s = make_specular_scene();
+    auto& tex = s.add(5, "TexConstant", "t");
+    tex.channel("value") = cflt(0.5);
+    rebuild(s);
+    auto& mat = *s.get(4);
+
+    EnginePlan p;
+    std::string err;
+    ok(build(s, &p, &err), "specular defaults parse");
+    ok(p.materials[p.sphere.material].metalness == 0.0,
+       "metalness defaults to 0");
+    ok(p.materials[p.sphere.material].specular_color.x == 1.0 &&
+           p.materials[p.sphere.material].specular_color.y == 1.0 &&
+           p.materials[p.sphere.material].specular_color.z == 1.0,
+       "specularColor defaults to neutral");
+
+    mat.channel("metalness") = cflt(0.4);
+    rebuild(s);
+    ok(build(s, &p, &err), "metalness parses");
+    ok(std::fabs(p.materials[p.sphere.material].metalness - 0.4) < 1e-9,
+       "metalness parsed");
+    mat.channel("metalness") = cflt(1.7);
+    rebuild(s);
+    ok(build(s, &p, &err), "metalness above 1 parses");
+    ok(p.materials[p.sphere.material].metalness == 1.0,
+       "metalness clamps to 1");
+    mat.channel("metalness") = cflt(-0.5);
+    rebuild(s);
+    ok(build(s, &p, &err), "negative metalness parses");
+    ok(p.materials[p.sphere.material].metalness == 0.0,
+       "metalness clamps to 0");
+
+    mat.channel("metalness") = cflt(0.4);
+    mat.channel("specularColor") = ccolor({0.2, 0.5, 0.8});
+    rebuild(s);
+    ok(build(s, &p, &err), "specularColor parses");
+    ok(std::fabs(p.materials[p.sphere.material].specular_color.x - 0.2) <
+               1e-9 &&
+           std::fabs(p.materials[p.sphere.material].specular_color.y - 0.5) <
+               1e-9 &&
+           std::fabs(p.materials[p.sphere.material].specular_color.z - 0.8) <
+               1e-9,
+       "specularColor parsed");
+    mat.channel("specularColor") = ccolor({1.4, -0.2, 2.0});
+    rebuild(s);
+    ok(build(s, &p, &err), "out-of-range specularColor parses");
+    ok(p.materials[p.sphere.material].specular_color.x == 1.0 &&
+           p.materials[p.sphere.material].specular_color.y == 0.0 &&
+           p.materials[p.sphere.material].specular_color.z == 1.0,
+       "specularColor clamps each channel to 0..1");
+
+    // Honesty: a texture link is refused like the other inline-only channels.
+    mat.channel("specularColor") = ccolor({1, 1, 1});
+    mat.channel("metalness") = cflt(0.4);
+    rebuild(s);
+    Link l;
+    l.from = {5, "output"};
+    l.to = {4, "metalness"};
+    s.links.push_back(l);
+    rebuild(s);
+    expect_fail(s, "inline values only", "link into metalness fails");
+    s.links.clear();
+    l.to = {4, "specularColor"};
+    s.links.push_back(l);
+    rebuild(s);
+    expect_fail(s, "inline values only", "link into specularColor fails");
+    s.links.clear();
+    rebuild(s);
+
+    // Dedupe: two otherwise identical materials that differ only in the blend
+    // or the tint stay separate.
+    Scene d = make_specular_scene();
+    d.add(5, "Plane", "floor").channel("material") = cstr("mat2");
+    auto& m2 = d.add(6, "Material", "mat2");
+    m2.channel("model") = cstr("Specular");
+    m2.channel("albedo") = ccolor({0.9, 0.7, 0.3});
+    m2.channel("roughness") = cflt(0.2);
+    m2.channel("specular") = cflt(0.5);
+    m2.channel("metalness") = cflt(0.6);
+    rebuild(d);
+    d.get(4)->channel("metalness") = cflt(0.2);
+    EnginePlan dp;
+    std::string derr;
+    ok(build(d, &dp, &derr), "metalness dedupe scene builds");
+    ok(dp.materials.size() == 2, "metalness participates in dedupe");
+
+    Scene dt = make_specular_scene();
+    dt.add(5, "Plane", "floor").channel("material") = cstr("mat2");
+    auto& t2 = dt.add(6, "Material", "mat2");
+    t2.channel("model") = cstr("Specular");
+    t2.channel("albedo") = ccolor({0.9, 0.7, 0.3});
+    t2.channel("roughness") = cflt(0.2);
+    t2.channel("specular") = cflt(0.5);
+    t2.channel("specularColor") = ccolor({0.4, 0.8, 1.0});
+    rebuild(dt);
+    EnginePlan dtp;
+    std::string dterr;
+    ok(build(dt, &dtp, &dterr), "specularColor dedupe scene builds");
+    ok(dtp.materials.size() == 2, "specularColor participates in dedupe");
+
+    // Visible deltas: a silently ignored channel must not pass.
+    RenderOptions opt;
+    opt.spp = 4;
+    opt.resolution_over = "64x48";
+    RenderStats st;
+    std::string rerr;
+    auto mean_delta = [](const std::vector<float>& x,
+                         const std::vector<float>& y) {
+      double d = 0;
+      for (size_t i = 0; i < x.size(); ++i)
+        d += std::fabs(double(x[i]) - double(y[i]));
+      return d / double(x.empty() ? 1 : x.size());
+    };
+    std::vector<float> dielectric, half_metal, full_metal;
+    Scene a = make_specular_scene();
+    ok(render_core(a, opt, &dielectric, &st, &rerr), "dielectric render");
+    a.get(4)->channel("metalness") = cflt(0.5);
+    ok(render_core(a, opt, &half_metal, &st, &rerr), "half-metal render");
+    a.get(4)->channel("metalness") = cflt(1.0);
+    ok(render_core(a, opt, &full_metal, &st, &rerr), "full-metal render");
+    ok(mean_delta(dielectric, half_metal) > 0.002,
+       "metalness 0.5 changes the Specular picture");
+    ok(mean_delta(half_metal, full_metal) > 0.002,
+       "metalness 1.0 changes the half-metal picture");
+
+    Scene tint = make_specular_scene();
+    tint.get(4)->channel("specularColor") = ccolor({0.2, 0.5, 1.0});
+    std::vector<float> tinted;
+    ok(render_core(tint, opt, &tinted, &st, &rerr), "specular-tint render");
+    ok(mean_delta(dielectric, tinted) > 0.002,
+       "specularColor changes the dielectric picture");
   }
 
   // 13 — Phase B2b sheen + coat (docs/architecture/11): parsing, clamps,
@@ -1512,6 +1752,28 @@ int main() {
     }
     ok(m.round_edges == 0.05 && m.round_edges_roundness == 1.0,
        "RoundEdges radius/roundness resolve");
+    {
+      // Roundness picks the profile independently of the radius: 0 is the
+      // chamfer, 1 the full round, and an authored value is clamped to 0..1.
+      Scene r = make_h_scene();
+      r.get(13)->channel("roundness") = cflt(0.4);
+      rebuild(r);
+      EnginePlan rp;
+      std::string rperr;
+      ok(build(r, &rp, &rperr), "RoundEdges roundness parses");
+      const PlanMaterial& rm = rp.materials[rp.meshes[0].material];
+      ok(rm.round_edges == 0.05 && std::fabs(rm.round_edges_roundness - 0.4) <
+                                       1e-9,
+         "RoundEdges roundness resolves");
+      r.get(13)->channel("roundness") = cflt(1.7);
+      rebuild(r);
+      EnginePlan rp_clamped;
+      std::string clamped_err;
+      ok(build(r, &rp_clamped, &clamped_err), "out-of-range roundness parses");
+      ok(rp_clamped.materials[rp_clamped.meshes[0].material]
+                 .round_edges_roundness == 1.0,
+         "roundness clamps to 1");
+    }
 
     // The field is scratch color over black and deterministic.
     int lit = 0, black = 0;

@@ -177,6 +177,68 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     **Rotate** off: the axis and angle rows stay but the shape returns to
     its untwisted form. Undo returns each row to its previous value.
 
+20. SDF Koch snowflake prism: add **Koch Snowflake** from **Add Item > SDF**
+    and open its tab. The Preview draws a filled snowflake slab with a
+    notched, self-similar outline inside the march box. Raise **Half
+    Thickness** to 0.35: the slab gets thicker; type 0: the row refuses it and
+    keeps the old value. Set **Iterations** to 4: the outline's notches
+    coarsen. Undo returns both rows. Save, close and reopen: the item comes
+    back with the same program and rows.
+
+21. SDF polyhedral KIFS: add **Polyhedral KIFS** from **Add Item > SDF** and
+    open its tab. The Preview draws a tetrahedral crystalline fractal inside
+    the march box. Choose **Octahedron**, **Dodecahedron** and **Icosahedron**
+    in the **Polyhedron** row: each solid changes the fold's symmetry and its
+    **Offset** jumps to that solid's framing preset. Tune **Offset X**, then
+    change the solid again: the tuned offset is kept. Type 4 in **Fold Scale**
+    (or 1): the row refuses it and keeps the old value. Set **Iterations** to
+    4: the chambers coarsen. Undo returns each change. Save, close and reopen:
+    the item comes back with the same solid, fold scale and offset.
+
+22. SDF Menger fold offset: add **Menger Sponge** from **Add Item > SDF** and
+    open its tab. The Preview draws the classic sponge. Set **Fold Offset** to
+    1.7: the tunnels widen and the walls thin. Set it to 2.3: the walls thicken.
+    Type 1.5 (or 2.5): the row refuses it and keeps the old value. Undo returns
+    the previous period. Save, close and reopen: the item comes back with the
+    same fold offset.
+
+23. SDF true 3D Koch surface: add **Koch Surface** from **Add Item > SDF**
+    and open its tab. The Preview draws a spiky fractal shell inside the
+    march box, with bumps on every face of a tetrahedron and no solid
+    interior. Raise **Half Thickness** to 0.15: the shell thickens; type 0:
+    the row refuses it and keeps the old value. Set **Iterations** to 4: the
+    bumps coarsen. Undo returns both rows. Save, close and reopen: the item
+    comes back with the same program and rows.
+
+24. SDF bicomplex Julia: add **Bicomplex Julia** from **Add Item > SDF** and
+    open its tab. The Preview draws a symmetric, bulbous fractal slice inside
+    the march box. Change **Slice W** from 0.1 to 0.35: the cross-section
+    changes shape (the slice is the fourth coordinate, not the constant's
+    **W**). Type 4 in **Julia C Y**: the row refuses it and keeps the old
+    value. Set **Iterations** to 4: the detail coarsens. Undo returns each
+    row. Save, close and reopen: the item comes back with the same constant,
+    slice and rows.
+
+25. SDF planar relief: add **Planar Relief** from **Add Item > SDF** and open
+    its tab. The Preview draws the Mandelbrot silhouette extruded into a thin
+    slab inside the march box. Change **Set** to **Burning Ship**, then
+    **Tricorn**, **Celtic** and **Buffalo**: each draws a different silhouette
+    on the same slab. Raise **Half Thickness** to 0.3: the slab thickens; type
+    0: the row refuses it and keeps the old value. Set **Iterations** to 8:
+    the boundary coarsens. Undo returns each row. Save, close and reopen: the
+    item comes back with the same set and rows. With the item turned or
+    non-uniformly scaled, the placement note appears and the field is not
+    drawn as a different shape.
+
+26. SDF periodic surface: add **Periodic Surface** from **Add Item > SDF**
+    and open its tab. The Preview draws a gyroid shell inside the march
+    box. Choose **Schwarz P** and **Schwarz D** in the **Surface** row: each
+    draws a different lattice on the same shell. Raise **Frequency** to 3:
+    the lattice gets denser. Raise **Half Thickness** to 0.2: the shell
+    thickens; type 0: the row refuses it and keeps the old value. Undo
+    returns each row. Save, close and reopen: the item comes back with the
+    same surface, frequency and thickness.
+
 ## Recorded so far (2026-12-02)
 
 - Items 1 and the render part of 2 pass in the QA app: the Engine popup lists
@@ -217,6 +279,32 @@ from **Add Item > SDF**:
 
 Not in this pass (do not check here): node graphs and plans reused across
 render jobs.
+
+### Items 20–26, SDF wave 4 (2026-12-07/08)
+
+Items 20–25 were driven in the QA app on 2026-12-07 (screenshots and saved
+scenes in `development/tetopath-qa-wave4-shots/` and
+`development/tetopath-qa-wave4-data/`): Koch prism default/thickened/iter-4;
+polyhedral tetra/octa/dodeca/icosa and iterations; Menger fold 1.7/2.0/2.3;
+Koch surface default/thickened/iter-4; bicomplex Julia slices 1.0–3.5 and
+iter-4; planar relief all five sets. Item 25's Mandelbrot shot was
+re-checked on 2026-12-08: the Preview (tetopath, `Finished · denoise:
+bilateral fallback: OIDN support was not compiled in`) draws the extruded
+slab with the set's silhouette. The row edits, refusals, undo and
+save/reopen halves of items 20–25 are covered by the `sdf_items` and
+packet tests, all green in the full-tier run recorded in `PROGRESS.md`
+(2026-12-08).
+
+Item 26 (periodic surface) was driven live on 2026-12-08: **Periodic
+Surface** adds with the gyroid defaults (surface, frequency 2, half
+thickness 0.1, step scale 0.5, read back over `item.channel`), the
+viewport shows only its ±3.2 march box, and the Preview's tetopath engine
+finishes drawing the gyroid shell. Finding: the stock camera (0, 0.75, 4)
+is too close to the ±3.2 bounds, so the shell overfills the frame as a
+washed-out close-up; pulling the camera back to (0, 2.5, 10) shows the
+lattice. The Surface/Frequency/Half Thickness row clicks were not driven
+in this pass; they are covered by the core/packet/UI tests. Saving the
+periodic scene is covered by the same `sdf_items` save/reopen tests.
 Image and procedural textures entered in M2 for Base Color and Roughness only
 (a Specular texture is reported and uses the constant F0, which is converted
 from Specular Ior Level); environment layers cover a single equirectangular image,

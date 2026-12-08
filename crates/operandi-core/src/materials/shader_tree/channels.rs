@@ -187,6 +187,8 @@ pub struct MaterialMore {
     /// Metres.
     pub rounded_edge_width: f64,
     pub rounded_edge_angle: f64,
+    /// 0 a chamfer .. 1 a full round (tetopath's roundEdgesRoundness).
+    pub rounded_edge_roundness: f64,
     pub round_same_surface_only: bool,
     pub clip_enable: bool,
     pub matte: bool,
@@ -218,6 +220,7 @@ impl Default for MaterialMore {
             subsurface_phase: 0.5,
             rounded_edge_width: 0.,
             rounded_edge_angle: 40.,
+            rounded_edge_roundness: 1.,
             round_same_surface_only: false,
             clip_enable: true,
             matte: false,
@@ -491,6 +494,10 @@ impl MaterialChannels {
             (
                 "Rounded Edge Angle",
                 Angle(&mut self.more.rounded_edge_angle),
+            ),
+            (
+                "Rounded Edge Roundness",
+                Percent(&mut self.more.rounded_edge_roundness),
             ),
             (
                 "Round Same Surface Only",

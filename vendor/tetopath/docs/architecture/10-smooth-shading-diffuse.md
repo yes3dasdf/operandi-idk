@@ -22,12 +22,13 @@ Sheen/fuzz and coat lobes are the follow-up B2b slice.
 | Item | Channel | Type | Default | Meaning |
 |---|---|---|---|---|
 | `Material` | `diffuseModel` | string | `Lambert` | `Lambert` or `OrenNayar` (case-insensitive); unknown values fail the plan |
+| `Material` | `diffuseRoughness` | float | absent (legacy) | Oren-Nayar's own roughness, clamped 0..1; absent keeps the glossy `roughness`, so earlier scenes render exactly as before |
 | `MeshRef` | `smoothShading` | bool | `false` | use interpolated smooth normals for BRDF evaluation on this mesh |
 
 `diffuseModel` is an enum channel (no link semantics, like
 `dispersionMode`; a link attempt fails the plan for consistency). When
-`Lambert` (the default) or `roughness = 0`, all paths stay bit-for-bit
-identical to the pre-B2a behavior.
+`Lambert` (the default) or the effective diffuse roughness is 0, all paths
+stay bit-for-bit identical to the pre-B2a behavior.
 
 ## 2. Smooth shading normals (mesh contract extension)
 
@@ -88,8 +89,12 @@ f_d   = albedo / pi * (A + B * max(0, cos(phi_i - phi_o)) * sin(alpha) * tan(bet
 alpha = max(theta_i, theta_o);  beta = min(theta_i, theta_o)
 ```
 
-- `roughness` (inline or texture-evaluated) drives sigma; the channel gains
-  meaning for the `Diffuse` model, where it was previously unused.
+- `diffuseRoughness` (inline only, 0..1) drives sigma independently of the
+  specular lobe's `roughness`. When it is absent, sigma keeps the historical
+  fallback to the glossy `roughness`, so scenes written before the channel
+  existed are unchanged. MaterialX's `diffuse_roughness` /
+  `base_diffuse_roughness` is now carried here instead of being reduced to
+  "OrenNayar at the glossy roughness".
 - `cos(phi_i - phi_o)` comes from the tangent-plane projections of `l` and
   `v`, clamped to `[0, 1]`; it is 0 when either perpendicular component
   vanishes.
@@ -108,7 +113,10 @@ CPU Tri / MSL Tri / GTri:  + 3 shading normals per corner (sn0, sn1, sn2)
                            MSL Tri layout assert 96 -> 144 bytes
 GMeshRef:                  pad0 = smoothShading flag (0/1), size unchanged
 MSL Material:              media.w = diffuse model enum (0 Lambert, 1 OrenNayar)
-                           (was pad; B2b later grows Material to 128, doc 11)
+                           surface.z = diffuse roughness (-1 = glossy fallback)
+                           (was pad; B2b later grows Material to 128, doc 11;
+                           surface.z was a reserved lane, so the 224 B record
+                           and contract version 22 are unchanged)
 ```
 
 No new bindings; `Frame` unchanged.
@@ -117,7 +125,7 @@ No new bindings; `Frame` unchanged.
 
 | Gate | Extension |
 |---|---|
-| `material_smoke` | `diffuseModel` parsing (unknown fails loudly), dedupe, `OrenNayar` with `roughness = 0` renders bit-identically to `Lambert`, and a visible On-vs-Off delta at `roughness > 0` |
+| `material_smoke` | `diffuseModel` parsing (unknown fails loudly), dedupe, `OrenNayar` with no `diffuseRoughness` and `roughness = 0` renders bit-identically to `Lambert`, a visible On-vs-Off delta at `roughness > 0`, and `diffuseRoughness` changing the lobe while the glossy roughness stays 0 |
 | `meshio_smoke` | corner shading normals are unit-length; welded shared vertices produce identical corner normals across adjacent triangles; mirrored transforms flip shading normals consistently |
 | `gpu_parity` | new `cube-smooth` case (`smoothShading = true` on the existing cube fixture, standard mean/outlier contract) plus a smooth-vs-faceted delta check on both backends; new `oren-nayar` case plus a delta-vs-Lambert check; a sun-off sky/indirect delta proves the bounce frame follows `sn` |
 

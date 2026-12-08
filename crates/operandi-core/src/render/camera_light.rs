@@ -673,6 +673,11 @@ pub struct LightSettings {
     /// Cycles area lights are one-sided.
     #[serde(default, skip_serializing_if = "is_false")]
     pub two_sided: bool,
+    /// A helper card that bounces light into the scene but is not a primary
+    /// light (tetopath's `bounceCard`). Metres and colours are the light's
+    /// own; Cycles has no bounce-card flag.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bounce_card: bool,
     /// The light's part in the rig (Key/Fill/Rim/Practical/Other),
     /// tetopath's `role`. Metadata for rig tools and presets.
     #[serde(default, skip_serializing_if = "is_other_role")]
@@ -1019,6 +1024,7 @@ impl LightSettings {
             shadow_softness: defaults::LIGHT_SHADOW_SOFTNESS,
             shadow_bias: defaults::LIGHT_SHADOW_BIAS,
             two_sided: false,
+            bounce_card: false,
             role: LightRole::Other,
             radius: match kind {
                 LightKind::Cylinder => defaults::CYLINDER_RADIUS,
@@ -1499,6 +1505,9 @@ pub enum LightEdit {
     ShadowBias(f64),
     /// Area light: emit from both faces.
     TwoSided(bool),
+    /// A helper card that bounces light into the scene (tetopath's
+    /// `bounceCard`); not a primary light.
+    BounceCard(bool),
     /// The light's part in the rig.
     Role(LightRole),
     Shadow(ShadowType),
@@ -1574,6 +1583,7 @@ impl LightEdit {
             LightEdit::ShadowSoftness(_) => "Shadow Softness",
             LightEdit::ShadowBias(_) => "Shadow Bias",
             LightEdit::TwoSided(_) => "Two-Sided",
+            LightEdit::BounceCard(_) => "Bounce Card",
             LightEdit::Role(_) => "Light Role",
             LightEdit::Shadow(_) => "Shadow Type",
             LightEdit::VisibleToCamera(_) => "Visible to Camera",
@@ -1779,6 +1789,7 @@ impl LightSettings {
             LightEdit::ShadowSoftness(v) => next.shadow_softness = v,
             LightEdit::ShadowBias(v) => next.shadow_bias = v,
             LightEdit::TwoSided(on) => next.two_sided = on,
+            LightEdit::BounceCard(on) => next.bounce_card = on,
             LightEdit::Role(role) => next.role = role,
             LightEdit::Shadow(s) => next.shadow = s,
             LightEdit::VisibleToCamera(on) => next.visible_to_camera = on,

@@ -59,18 +59,33 @@ fn add_item_makes_a_defaulted_menger_sponge_and_saves_it() {
     e.dispatch(Command::AddItem(AddItemKind::MengerSponge))
         .unwrap();
     let id = e.scene.active().unwrap().id;
-    let sdf = {
+    {
         let item = e.scene.item(id).unwrap();
         assert_eq!(item.name, operandi_core::sdf::MENGER_NAME);
         let sdf = item.sdf.as_ref().unwrap();
         assert_eq!(sdf.program, operandi_core::sdf::SdfProgram::MengerSponge);
         assert_eq!(sdf.iterations, 5);
+        assert_eq!(sdf.menger_fold, 2.0);
         assert!(item.is_sdf());
-        sdf.clone()
-    };
+    }
 
     e.dispatch(Command::Undo).unwrap();
     assert!(e.scene.item(id).is_none());
+    e.dispatch(Command::Redo).unwrap();
+
+    // The fold offset is one undoable row, and it survives save/reopen.
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::FoldOffset(1.8),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.menger_fold, 1.8);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().menger_fold,
+        2.0
+    );
     e.dispatch(Command::Redo).unwrap();
 
     let dir = std::env::temp_dir().join(format!("operandi-menger-{}", std::process::id()));
@@ -346,6 +361,678 @@ fn add_item_makes_a_defaulted_kleinian_and_saves_it() {
             .similarity_scale,
         2.0
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_apollonian_and_saves_it() {
+    use operandi_core::sdf::{APOLLONIAN_NAME, SdfProgram};
+
+    let mut e = Editor::default();
+    e.dispatch(Command::AddItem(AddItemKind::Apollonian))
+        .unwrap();
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, APOLLONIAN_NAME);
+    assert_eq!(sdf.program, SdfProgram::Apollonian);
+    assert_eq!(sdf.inversion_radius, 1.0);
+    assert_eq!(sdf.similarity_scale, 2.0);
+    assert_eq!(sdf.julia_c, [1.0, 1.0, 1.0, 0.0]);
+    assert_eq!(sdf.min_radius, 0.01);
+    assert_eq!(sdf.bounds_min, [-2.0; 3]);
+    assert_eq!(sdf.bounds_max, [2.0; 3]);
+    assert!(sdf.validate().is_ok());
+
+    for edit in [
+        SdfEdit::InversionRadius(0.0),
+        SdfEdit::SimilarityScale(-1.0),
+        SdfEdit::MinRadius(0.0),
+        SdfEdit::Offset([0.0, f64::NAN, 0.0]),
+        // A row another program uses is still refused here.
+        SdfEdit::Power(2.0),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Offset([0.8, 0.9, 1.0]),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.julia_c, [0.8, 0.9, 1.0, 0.0]);
+
+    let dir = std::env::temp_dir().join(format!("operandi-apollonian-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("apollonian.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c,
+        [1.0, 1.0, 1.0, 0.0]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_polyhedral_kifs_and_saves_it() {
+    use operandi_core::sdf::{POLYHEDRAL_NAME, SdfPolyhedron, SdfProgram};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::Polyhedral))
+        .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, POLYHEDRAL_NAME);
+    assert_eq!(sdf.program, SdfProgram::Polyhedral);
+    assert_eq!(sdf.program.number(), 14);
+    assert_eq!(sdf.iterations, 10);
+    assert_eq!(sdf.fold_scale, 2.0);
+    assert_eq!(sdf.polyhedron, SdfPolyhedron::Tetrahedron);
+    assert_eq!(
+        &sdf.julia_c[..3],
+        &SdfPolyhedron::Tetrahedron.default_offset()
+    );
+    assert_eq!(sdf.bounds_min, [-2.0; 3]);
+    assert_eq!(sdf.bounds_max, [2.0; 3]);
+    assert!(sdf.validate().is_ok());
+
+    for edit in [
+        // The scale step must exceed 1 and stay within the catalogue's cap.
+        SdfEdit::FoldScale(1.0),
+        SdfEdit::FoldScale(-2.0),
+        SdfEdit::FoldScale(4.5),
+        SdfEdit::FoldScale(f64::NAN),
+        // Rows another program uses are still refused here.
+        SdfEdit::Power(2.0),
+        SdfEdit::Bailout(2.0),
+        SdfEdit::HalfThickness(0.2),
+        SdfEdit::InversionRadius(1.0),
+        SdfEdit::SimilarityScale(2.0),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    // Changing the solid follows its framing offset while the offset is still
+    // the old solid's preset.
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Polyhedron(SdfPolyhedron::Icosahedron),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.polyhedron, SdfPolyhedron::Icosahedron);
+    assert_eq!(
+        &sdf.julia_c[..3],
+        &SdfPolyhedron::Icosahedron.default_offset()
+    );
+
+    // A tuned offset is the user's and survives a solid change.
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Offset([0.1, 0.2, 0.3]),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Polyhedron(SdfPolyhedron::Octahedron),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.polyhedron, SdfPolyhedron::Octahedron);
+    assert_eq!(&sdf.julia_c[..3], &[0.1, 0.2, 0.3]);
+
+    let dir = std::env::temp_dir().join(format!("operandi-polyhedral-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("polyhedral.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    // Three edits back is the default tetrahedron (offset, solid, offset).
+    for _ in 0..3 {
+        e.dispatch(Command::Undo).unwrap();
+    }
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.polyhedron, SdfPolyhedron::Tetrahedron);
+    assert_eq!(
+        &sdf.julia_c[..3],
+        &SdfPolyhedron::Tetrahedron.default_offset()
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_koch_prism_and_saves_it() {
+    use operandi_core::sdf::{KOCH_NAME, SdfProgram};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::Koch)).unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, KOCH_NAME);
+    assert_eq!(sdf.program, SdfProgram::Koch);
+    assert_eq!(sdf.program.number(), 13);
+    assert_eq!(sdf.iterations, 12);
+    // The slab half-thickness rides julia_c[0], which the program alone uses.
+    assert_eq!(sdf.julia_c[0], 0.2);
+    assert_eq!(sdf.bounds_min, [-0.4, -0.4, -0.3]);
+    assert_eq!(sdf.bounds_max, [0.4, 0.4, 0.3]);
+    assert!(sdf.validate().is_ok());
+
+    for edit in [
+        SdfEdit::HalfThickness(0.0),
+        SdfEdit::HalfThickness(-1.0),
+        SdfEdit::HalfThickness(f64::NAN),
+        // Rows another program uses are still refused here.
+        SdfEdit::Power(2.0),
+        SdfEdit::Bailout(2.0),
+        SdfEdit::InversionRadius(1.0),
+        SdfEdit::SimilarityScale(2.0),
+        SdfEdit::Offset([0.0; 3]),
+        SdfEdit::FoldScale(-1.5),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::HalfThickness(0.35),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.julia_c[0], 0.35);
+
+    let dir = std::env::temp_dir().join(format!("operandi-koch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("koch.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[0],
+        0.2
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_koch_surface_and_saves_it() {
+    use operandi_core::sdf::{KOCH_SURFACE_NAME, SdfProgram};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::KochSurface))
+        .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, KOCH_SURFACE_NAME);
+    assert_eq!(sdf.program, SdfProgram::KochSurface);
+    assert_eq!(sdf.program.number(), 15);
+    assert_eq!(sdf.iterations, 12);
+    // The shell's half-thickness rides julia_c[0], as in the prism.
+    assert_eq!(sdf.julia_c[0], 0.05);
+    assert_eq!(sdf.bounds_min, [-0.8; 3]);
+    assert_eq!(sdf.bounds_max, [0.8; 3]);
+    assert!(sdf.validate().is_ok());
+    assert!(sdf.program.uses(operandi_core::sdf::SdfRow::HalfThickness));
+    assert!(!sdf.program.uses(operandi_core::sdf::SdfRow::Polyhedron));
+    assert!(!sdf.program.uses(operandi_core::sdf::SdfRow::Offset));
+
+    for edit in [
+        SdfEdit::HalfThickness(0.0),
+        SdfEdit::HalfThickness(-1.0),
+        SdfEdit::HalfThickness(f64::NAN),
+        SdfEdit::Iterations(0),
+        SdfEdit::Iterations(65),
+        SdfEdit::Power(2.0),
+        SdfEdit::Bailout(2.0),
+        SdfEdit::InversionRadius(1.0),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::HalfThickness(0.2),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Iterations(16),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.julia_c[0], 0.2);
+    assert_eq!(sdf.iterations, 16);
+
+    let dir = std::env::temp_dir().join(format!("operandi-koch-surface-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("koch-surface.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().iterations,
+        12
+    );
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().iterations,
+        16
+    );
+
+    e.dispatch(Command::AddItem(AddItemKind::KochSurface))
+        .unwrap();
+    let second = e.scene.active().unwrap().id;
+    assert_eq!(e.scene.item(second).unwrap().name, "Koch Surface (2)");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_bicomplex_julia_and_saves_it() {
+    use operandi_core::sdf::{BICOMPLEX_JULIA_NAME, SdfProgram, SdfRow};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::BicomplexJulia))
+        .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, BICOMPLEX_JULIA_NAME);
+    assert_eq!(sdf.program, SdfProgram::BicomplexJulia);
+    assert_eq!(sdf.program.number(), 16);
+    assert_eq!(sdf.iterations, 12);
+    // The whole four-part constant is c = 0.4i, and the slice lives in its
+    // own field, so it never overwrites the constant's w.
+    assert_eq!(sdf.julia_c, [0.0, 0.4, 0.0, 0.0]);
+    assert_eq!(sdf.slice_w(), 0.1);
+    assert_eq!(sdf.slice_w, 0.1);
+    assert_eq!(sdf.step_scale, 0.6);
+    assert_eq!(sdf.bounds_min, [-2.0; 3]);
+    assert_eq!(sdf.bounds_max, [2.0; 3]);
+    assert!(sdf.validate().is_ok());
+    for row in [SdfRow::JuliaC, SdfRow::SliceW, SdfRow::Bailout] {
+        assert!(sdf.program.uses(row), "{row:?}");
+    }
+    for row in [
+        SdfRow::HalfThickness,
+        SdfRow::Power,
+        SdfRow::Offset,
+        SdfRow::Polyhedron,
+    ] {
+        assert!(!sdf.program.uses(row), "{row:?}");
+    }
+
+    // The slice is the item's own Slice W row, not julia_c[3].
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::SliceW(0.35),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.slice_w, 0.35);
+    assert_eq!(sdf.julia_c, [0.0, 0.4, 0.0, 0.0]);
+
+    for edit in [
+        SdfEdit::Iterations(0),
+        SdfEdit::Iterations(65),
+        SdfEdit::Bailout(0.0),
+        SdfEdit::SliceW(f64::NAN),
+        SdfEdit::JuliaC([0.0, f64::NAN, 0.0, 0.0]),
+        SdfEdit::Power(2.0),
+        SdfEdit::HalfThickness(0.1),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::JuliaC([-0.123, 0.745, 0.0, 0.0]),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Iterations(16),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.julia_c, [-0.123, 0.745, 0.0, 0.0]);
+    assert_eq!(sdf.slice_w, 0.35);
+    assert_eq!(sdf.iterations, 16);
+
+    let dir = std::env::temp_dir().join(format!("operandi-bicomplex-julia-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bicomplex-julia.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().iterations,
+        12
+    );
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().iterations,
+        16
+    );
+
+    e.dispatch(Command::AddItem(AddItemKind::BicomplexJulia))
+        .unwrap();
+    let second = e.scene.active().unwrap().id;
+    assert_eq!(e.scene.item(second).unwrap().name, "Bicomplex Julia (2)");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_periodic_surface_and_saves_it() {
+    use operandi_core::sdf::{PERIODIC_SURFACE_NAME, SdfPeriodicSurface, SdfProgram, SdfRow};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::PeriodicSurface))
+        .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, PERIODIC_SURFACE_NAME);
+    assert_eq!(sdf.program, SdfProgram::PeriodicSurface);
+    assert_eq!(sdf.program.number(), 17);
+    // A gyroid at frequency 2, framed by a 3.2 box; the shell is thin so the
+    // surface is visible, and the estimate's step stays cautious.
+    assert_eq!(sdf.periodic_surface, SdfPeriodicSurface::Gyroid);
+    assert_eq!(sdf.power, 2.0);
+    assert_eq!(sdf.julia_c[0], 0.1);
+    assert_eq!(sdf.step_scale, 0.5);
+    assert_eq!(sdf.bounds_min, [-3.2; 3]);
+    assert_eq!(sdf.bounds_max, [3.2; 3]);
+    assert!(sdf.validate().is_ok());
+    for row in [SdfRow::Surface, SdfRow::Frequency, SdfRow::HalfThickness] {
+        assert!(sdf.program.uses(row), "{row:?}");
+    }
+    for row in [
+        SdfRow::Power,
+        SdfRow::JuliaC,
+        SdfRow::Polyhedron,
+        SdfRow::Offset,
+        SdfRow::Iterations,
+        SdfRow::Bailout,
+    ] {
+        assert!(!sdf.program.uses(row), "{row:?}");
+    }
+
+    for edit in [
+        SdfEdit::Frequency(0.1),
+        SdfEdit::Frequency(9.0),
+        SdfEdit::Frequency(f64::NAN),
+        SdfEdit::HalfThickness(0.0),
+        SdfEdit::HalfThickness(-0.2),
+        SdfEdit::Iterations(0),
+        SdfEdit::Power(2.0),
+        SdfEdit::JuliaC([0.0, 0.0, 0.0, 0.0]),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Surface(SdfPeriodicSurface::SchwarzD),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Frequency(3.5),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::HalfThickness(0.2),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.periodic_surface, SdfPeriodicSurface::SchwarzD);
+    assert_eq!(sdf.power, 3.5);
+    assert_eq!(sdf.julia_c[0], 0.2);
+
+    let dir = std::env::temp_dir().join(format!("operandi-periodic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("periodic.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[0],
+        0.1
+    );
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[0],
+        0.2
+    );
+
+    // The channels carry the same rows: `frequency` lands in `power` and
+    // `surface` chooses the kind, so a script never has to know the slots.
+    ok(&mut e, &format!("item.channel frequency 4 item:{id}"));
+    ok(&mut e, &format!("item.channel surface 0 item:{id}"));
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.power, 4.0);
+    assert_eq!(sdf.periodic_surface, SdfPeriodicSurface::Gyroid);
+    assert!(
+        e.scene
+            .item(id)
+            .unwrap()
+            .sdf
+            .as_ref()
+            .unwrap()
+            .validate()
+            .is_ok()
+    );
+
+    e.dispatch(Command::AddItem(AddItemKind::PeriodicSurface))
+        .unwrap();
+    let second = e.scene.active().unwrap().id;
+    assert_eq!(e.scene.item(second).unwrap().name, "Periodic Surface (2)");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn add_item_makes_a_defaulted_planar_relief_and_saves_it() {
+    use operandi_core::sdf::{PLANAR_RELIEF_NAME, SdfPlanarRelief, SdfProgram, SdfRow};
+
+    let mut e = Editor::default();
+    let undo = e.history.undo.len();
+    e.dispatch(Command::AddItem(AddItemKind::PlanarRelief))
+        .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1);
+    let id = e.scene.active().unwrap().id;
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(e.scene.item(id).unwrap().name, PLANAR_RELIEF_NAME);
+    assert_eq!(sdf.program, SdfProgram::PlanarRelief);
+    assert_eq!(sdf.program.number(), 18);
+    // The Mandelbrot set extruded into a thin slab, framed by its own box and
+    // marched cautiously because the interior sign is only heuristic.
+    assert_eq!(sdf.planar_relief, SdfPlanarRelief::Mandelbrot);
+    assert_eq!(sdf.iterations, 32);
+    assert_eq!(sdf.bailout, 2.0);
+    assert_eq!(sdf.julia_c[0], 0.15);
+    assert_eq!(sdf.step_scale, 0.5);
+    assert_eq!(sdf.bounds_min, [-2.5, -2.0, -0.3]);
+    assert_eq!(sdf.bounds_max, [1.5, 1.5, 0.3]);
+    assert!(sdf.validate().is_ok());
+    for row in [
+        SdfRow::PlanarKind,
+        SdfRow::Iterations,
+        SdfRow::Bailout,
+        SdfRow::HalfThickness,
+    ] {
+        assert!(sdf.program.uses(row), "{row:?}");
+    }
+    for row in [
+        SdfRow::Power,
+        SdfRow::Frequency,
+        SdfRow::Surface,
+        SdfRow::JuliaC,
+        SdfRow::Polyhedron,
+        SdfRow::Offset,
+    ] {
+        assert!(!sdf.program.uses(row), "{row:?}");
+    }
+
+    for edit in [
+        SdfEdit::HalfThickness(0.0),
+        SdfEdit::HalfThickness(-0.2),
+        SdfEdit::Iterations(0),
+        SdfEdit::Iterations(65),
+        SdfEdit::Bailout(0.0),
+        SdfEdit::Power(2.0),
+        SdfEdit::Frequency(2.0),
+        SdfEdit::JuliaC([0.0, 0.0, 0.0, 0.0]),
+    ] {
+        assert!(
+            e.dispatch(Command::EditSdf {
+                item: id,
+                edit: edit.clone(),
+            })
+            .is_err(),
+            "{edit:?}"
+        );
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+    }
+
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::PlanarKind(SdfPlanarRelief::BurningShip),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Iterations(48),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Bailout(3.0),
+    })
+    .unwrap();
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::HalfThickness(0.2),
+    })
+    .unwrap();
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.planar_relief, SdfPlanarRelief::BurningShip);
+    assert_eq!(sdf.iterations, 48);
+    assert_eq!(sdf.bailout, 3.0);
+    assert_eq!(sdf.julia_c[0], 0.2);
+
+    let dir = std::env::temp_dir().join(format!("operandi-planar-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("planar.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    assert_eq!(back.item(id).unwrap().sdf.as_ref(), Some(&sdf));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[0],
+        0.15
+    );
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(
+        e.scene.item(id).unwrap().sdf.as_ref().unwrap().julia_c[0],
+        0.2
+    );
+
+    // The channels carry the same rows: `planarKind` chooses the set and
+    // `halfThickness` the slab, so a script never has to know the slots.
+    ok(&mut e, &format!("item.channel planarKind 3 item:{id}"));
+    ok(
+        &mut e,
+        &format!("item.channel halfThickness 0.05 item:{id}"),
+    );
+    let sdf = e.scene.item(id).unwrap().sdf.clone().unwrap();
+    assert_eq!(sdf.planar_relief, SdfPlanarRelief::Celtic);
+    assert_eq!(sdf.julia_c[0], 0.05);
+    assert!(
+        e.scene
+            .item(id)
+            .unwrap()
+            .sdf
+            .as_ref()
+            .unwrap()
+            .validate()
+            .is_ok()
+    );
+
+    e.dispatch(Command::AddItem(AddItemKind::PlanarRelief))
+        .unwrap();
+    let second = e.scene.active().unwrap().id;
+    assert_eq!(e.scene.item(second).unwrap().name, "Planar Relief (2)");
     std::fs::remove_dir_all(&dir).ok();
 }
 

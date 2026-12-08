@@ -21,6 +21,12 @@
 
 namespace tetopath::shader {
 
+// Schema/version 22: the S1 SDF warp stack (docs/additions/
+// tetopath-breathing-fractals.md, Phase G / G2). `OslSdf` gains a fixed
+// `float4 warp[16]` and carries the stack length in `meta2.z`, growing the
+// record 144 -> 400 bytes. No other entry, binding or struct changes; a plan
+// with no warps takes the old path exactly.
+//
 // Schema/version 19: P4 MetalFX temporal-denoise seam (docs/denoise-options.md
 // Appendix A, docs/design/90 §M8). Two display-stage entries bridge the packed
 // float film and optional guide planes into MetalFX textures and back:
@@ -68,7 +74,7 @@ namespace tetopath::shader {
 // `display_film` entry (film + exposure/display/dither -> packed RGB8);
 // version 4 added the function-constant table and hardware-texture argument
 // buffer, with the film frame struct renamed `FilmFrame`.
-inline constexpr uint32_t kContractVersion = 21;
+inline constexpr uint32_t kContractVersion = 22;
 inline constexpr uint32_t kContractSchema = 2;
 
 inline constexpr const char* kTransportEntry = "render_sample";
@@ -325,7 +331,7 @@ inline constexpr uint32_t kTextureBytes = 160;
 // OV3 light record (CDF upper bound, area, triangle id, kind).
 inline constexpr uint32_t kLightBytes = 144;
 // M0 procedural SDF record (mirrors tetopath::PlanSdf / kernels.metal OslSdf).
-inline constexpr uint32_t kSdfBytes = 144;
+inline constexpr uint32_t kSdfBytes = 400;
 
 struct BindingSpec {
   uint32_t set;

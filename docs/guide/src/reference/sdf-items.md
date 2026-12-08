@@ -1,4 +1,4 @@
-<!-- help-ids: item.create sdf.bicomplex sdf.bulbJulia sdf.burningShip sdf.celtic sdf.julia sdf.kleinian sdf.mandelbar sdf.mandelbox sdf.mandelbulb sdf.menger sdf.quaternion sdf.sierpinski ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: item.create sdf.apollonian sdf.bicomplex sdf.bicomplexJulia sdf.bulbJulia sdf.burningShip sdf.celtic sdf.julia sdf.kleinian sdf.koch sdf.kochSurface sdf.mandelbar sdf.mandelbox sdf.mandelbulb sdf.menger sdf.periodicSurface sdf.planarRelief sdf.polyhedral sdf.quaternion sdf.sierpinski ; template: concept ; since: 0.1.0 -->
 # SDF items
 
 An **SDF item** is a fractal surface described by a formula instead of polygons. The renderer marches a ray until it meets the surface, so the shape stays smooth and detailed at any size, with no mesh to subdivide or build.
@@ -7,7 +7,7 @@ SDF items are drawn by the **tetopath** Preview engine. The other engines report
 
 ## Add a fractal
 
-1. In the **Items** list, click **Add Item** and choose **SDF >** the fractal you want: **Mandelbulb**, **Menger Sponge**, **Julia**, **Mandelbox**, **Quaternion**, **Sierpinski**, **Bicomplex**, **Mandelbulb Julia**, **Burning Ship**, **Celtic**, **Mandelbar** or **Kleinian**.
+1. In the **Items** list, click **Add Item** and choose **SDF >** the fractal you want: **Mandelbulb**, **Menger Sponge**, **Julia**, **Mandelbox**, **Quaternion**, **Sierpinski**, **Bicomplex**, **Bicomplex Julia**, **Mandelbulb Julia**, **Burning Ship**, **Celtic**, **Mandelbar**, **Kleinian**, **Apollonian**, **Koch Snowflake**, **Koch Surface**, **Periodic Surface**, **Planar Relief** or **Polyhedral KIFS**.
 2. The item appears at the origin, alone selected, with that program's defaults.
 3. Open its tab in the **Properties** panel (the tab is named after the program) and adjust the shape rows.
 
@@ -25,7 +25,7 @@ The viewport does not raymarch the fractal itself: that would cost a full render
 
 ## Properties
 
-Every program shows **Iterations**, **Epsilon**, **Max Steps**, **Max Distance** and **Field Scale**, then the rows its formula uses. Each program sets its own starting values; the tables below name the Mandelbulb's.
+Every program shows **Epsilon**, **Max Steps**, **Max Distance** and **Field Scale**, then the rows its formula uses; an escape-time or fold program also shows **Iterations**. Each program sets its own starting values; the tables below name the Mandelbulb's.
 
 ### Shape
 
@@ -35,12 +35,43 @@ Every program shows **Iterations**, **Epsilon**, **Max Steps**, **Max Distance**
 | **Iterations** | Distance-estimator steps per march step. More is more detail and slower. | 10 |
 | **Bailout** | Escape radius for the programs that test for escape. | 2 |
 | **Julia C X**, **Y**, **Z**, **W** | The constant of a Julia set. | (-0.2, 0.6, 0.2, 0.2) |
-| **Slice W** | The quaternion **w** section to draw. | 0 |
+| **Slice W** | The fourth coordinate of the 3D section to draw. On the quaternion and bicomplex Mandelbrot programs it is the constant's **W**; the **Bicomplex Julia** keeps its whole constant and takes the slice from this row instead. | 0 |
 | **Variant** | The quaternion step for Julia and Quaternion: **Standard**, **Conjugate** (Tricorn), **Abs** (Burning Ship) or **Celtic**. The last three are not holomorphic, so their march step is capped at 0.75. | Standard |
 | **Fold Scale**, **Min Radius**, **Fixed Radius** | A Mandelbox's box-fold scale and sphere-fold radii. | -1.5, 0.5, 1 |
 | **Box Limit** | A Mandelbox's box-fold limit. 1 is the classic box; smaller folds the shape tighter. | 1 |
 | **Rotate**, **Rotation X**, **Y**, **Z**, **Rotation Angle** | Turn the Mandelbox once per iteration about the axis, by the angle in degrees. The axis and angle stay inert while **Rotate** is off. | off, (0, 0, 1), 0° |
 | **Inversion Radius**, **Similarity Scale**, **Offset X**, **Y**, **Z**, **Min Radius** | A Kleinian limit set's sphere-inversion radius, similarity scale, translation offset and the clamp radius that keeps the inversion finite. | 1, 2, (0.5, 0.5, 0.5), 0.01 |
+| **Inversion Radius**, **Similarity Scale**, **Offset X**, **Y**, **Z**, **Min Radius** | The same sphere inversion and similarity applied after the tetrahedral mirror fold that makes an Apollonian gasket. The offset picks which gasket of the family. | 1, 2, (1, 1, 1), 0.01 |
+| **Half Thickness** | A Koch snowflake prism's slab half-depth along **z** (default 0.2), a Koch surface's shell half-thickness (default 0.05), a periodic surface's shell half-thickness (default 0.1), or a planar relief's slab half-thickness (default 0.15): how far the thickened surface extends either side of the fractal sheet. | 0.2 / 0.05 / 0.1 / 0.15 |
+| **Surface** | A periodic surface's kind: **Gyroid**, **Schwarz P** or **Schwarz D**. They are smooth minimal surfaces that repeat in every direction, not escape-time fractals. | Gyroid |
+| **Set** | A planar relief's 2D set: **Mandelbrot**, **Burning Ship**, **Tricorn**, **Celtic** or **Buffalo**. The set is drawn in the **x**–**y** plane and extruded into a slab, so it is a flat fractal face rather than a fully 3D one. | Mandelbrot |
+| **Frequency** | A periodic surface's repeats per unit. 2 shows about two cells in the default box; higher packs more cells into the same space. | 2 |
+| **Fold Offset** | A Menger sponge's fold period, 1.6 to 2.4. 2 is the classic sponge; lower widens the tunnels and thins the walls, higher does the opposite. Keep the step scale low at the ends of the range. | 2 |
+| **Polyhedron**, **Fold Scale**, **Offset X**, **Y**, **Z** | A polyhedral KIFS's fold solid (**Tetrahedron**, **Octahedron**, **Dodecahedron** or **Icosahedron**), its scale step (greater than 1, at most 4) and translation. Changing the solid reframes the offset unless you have tuned it. The fold is an approximation at the chamber edges, so keep the step scale low if the surface looks broken. | Tetrahedron, 2, (-1.8, -0.9, 0) |
+
+### Warps
+
+**Warps** deform the query point once before the formula, in list order. They turn a familiar fractal into a twisted, repeated or folded version of itself without changing its program. The stack is part of the item and is saved with the scene; an older Operandi refuses a scene that contains warps instead of silently dropping them.
+
+- **Add Warp ⏷** appends a warp of the kind you pick, with that kind's starting values.
+- Each row has its kind, the **Axis** it turns or folds about, and the values the kind uses.
+- **↑** and **↓** move a warp earlier or later; **Remove** takes it out. Order matters: a twist followed by a repeat is not the same field as the repeat followed by the twist.
+- At most 16 warps are allowed. Every change is one undo step.
+
+| Kind | Rows | What it does |
+|---|---|---|
+| **Mirror** | Axis | Folds the chosen axes to their positive side, so the shape is mirrored across them. |
+| **Rotate** | Axis, Angle | Turns the field about the axis by the angle in degrees. |
+| **Scale** | Factor | Scales the field. Greater than 1 shrinks it, less than 1 grows it; the distance estimate is scaled back so marching stays even. |
+| **Box Fold** | Limit | Reflects points outside a box of that half-width back inside, like the Mandelbox's fold. |
+| **Sphere Fold** | Min Radius, Fixed Radius | Scales points inside **Min Radius** out to **Fixed Radius** and points between the two by the radius ratio. |
+| **Twist** | Axis, Angle | Twists the field about the axis, turning by the angle per unit along it. |
+| **Bend** | Axis, Radius | Bends the field around the axis with that radius; a smaller radius bends tighter. |
+| **Repeat** | Axis, Spacing | Repeats the field every **Spacing** units on the chosen axes. |
+
+Mirror, Rotate, Scale, Box Fold and Sphere Fold keep the distance estimate exact. Twist, Bend and Repeat are approximations, so they can leave small holes at the default **Step Scale** of 0.9; lower **Step Scale** toward 0.5 if a warped surface looks broken. Warps do not enlarge the march box: a shape that leaves **Bounds** is clipped, so widen the bounds when a repeated or bent field runs off.
+
+Warps are structural: changing one rebuilds the field, and they are not keyable in this version. The rows above them (power, iterations, scale and so on) still animate.
 
 ### March
 
@@ -79,6 +110,8 @@ The note under the rows says which material shades the surface and whether it us
 ## Tips
 
 - A fractal that looks empty often has its surface outside the **Bounds** box; widen the box before changing the formula rows.
+- A periodic surface's distance estimate is only a local bound, so it starts at a cautious **Step Scale** of 0.5 and the renderer caps it there; raising it does not make the march faster.
+- A planar relief's inside is an estimate, not a true distance, so it also starts at a cautious **Step Scale** of 0.5 and the renderer caps it there. If the set looks cut off, widen **Bounds** around it before raising **Iterations**.
 - Lower **Iterations** and **Max Steps** while you scrub, then raise them for the final Preview.
 - The Preview restarts when a shape row changes. With **Automatic Updates** off, press **Apply** when you have made the changes you want.
 

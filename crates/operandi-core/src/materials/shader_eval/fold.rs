@@ -24,6 +24,9 @@ pub struct Surface {
     /// the fraction the coat attenuates the base). Not a folded channel:
     /// Cycles always darkens, so there is nothing to evaluate.
     pub coat_darkening: f64,
+    /// The topmost applied Material's Rounded Edge Roundness (0 a chamfer,
+    /// 1 a full round). Cycles' Bevel is always round; tetopath reads it.
+    pub rounded_edge_roundness: f64,
     /// The enclosing groups' Scale factors while folding (group extras
     /// §1), in [`ScaleOf`] order; 1 outside any scaled group. Only the UV
     /// and Size factors are read (texture placement); the distances are
@@ -85,6 +88,7 @@ impl Surface {
             thin_walled: m.openpbr.thin_walled,
             subsurface_uses_diffuse: m.openpbr.subsurface_uses_diffuse,
             coat_darkening: m.openpbr.coat_darkening,
+            rounded_edge_roundness: m.more.rounded_edge_roundness,
             scale: [1.; 6],
             node: None,
         }
@@ -1075,6 +1079,7 @@ impl ShaderTree {
                     state.thin_walled = m.openpbr.thin_walled;
                     state.subsurface_uses_diffuse = m.openpbr.subsurface_uses_diffuse;
                     state.coat_darkening = m.openpbr.coat_darkening;
+                    state.rounded_edge_roundness = m.more.rounded_edge_roundness;
                 }
                 NodeKind::Shader(s) => {
                     // Topmost applicable shader wins (§8 item 8), section
@@ -1179,6 +1184,7 @@ impl ShaderTree {
                     state.thin_walled = inner.thin_walled;
                     state.subsurface_uses_diffuse = inner.subsurface_uses_diffuse;
                     state.coat_darkening = inner.coat_darkening;
+                    state.rounded_edge_roundness = inner.rounded_edge_roundness;
                 }
             }
         }

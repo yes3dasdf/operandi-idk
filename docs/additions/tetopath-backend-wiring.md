@@ -22,7 +22,7 @@ reports these).
 | Round edges | `RenderShader.rounded_edge` (the material's Rounded Edge Width, in metres) | `roundEdges`, `roundEdgesRoundness` | **Fixed 2026-12-03:** the metre width is written 1:1 when non-zero (0 writes no channel, both sides keep sharp edges); roundness is fixed at 1 (a full round) because Operandi has no roundness control. The same width drives Cycles' Bevel normal. |
 | Coat darkening | `MaterialChannels.openpbr.coat_darkening` (carried on `Principled`/`RenderShader`) | `coatDarkening` | **Fixed 2026-12-03:** the OpenPBR value is written 1:1 (linear, both engines' `1 − coat·darkening`). Cycles always darkens (OPM-Q10), so 1 matches it; a value below 1 renders darker in tetopath than in Cycles. |
 | Film back | `CameraSettings.film_width` | `Camera.filmWidth` | **Fixed 2026-12-03:** the camera item's own width, not the old 36 mm constant. The View still fixes the picture. |
-| Diffuse model | `Input::DiffuseRoughness` | `diffuseModel` (`Lambert`/`OrenNayar`) | **Not wired 2026-12-03:** tetopath's Oren-Nayar has no roughness of its own and reuses the glossy `roughness`, so switching models would change reflections too. A non-zero Diffuse Roughness is reported and the lobe stays Lambert. |
+| Diffuse model | `Input::DiffuseRoughness` | `diffuseModel` + `diffuseRoughness` | **Fixed 2026-12-07 (W3):** tetopath's Oren-Nayar has its own inline `diffuseRoughness` (0..1, absent keeps the old glossy fallback), so a non-zero Diffuse Roughness selects `OrenNayar` and carries the magnitude without changing the glossy lobe. A texture/noded input is still reported because the channel is inline-only. |
 | Coat IOR | `Input::CoatIor` | `coatIor` | **Fixed 2026-12-03:** the constant is written 1:1 (both default 1.5); a value outside tetopath's 1..4 clamps and is reported. |
 | Sheen tint | `Input::SheenTint` | `sheenColor` | **Fixed 2026-12-03:** Cycles' Sheen Tint and tetopath's `sheenColor` are both a colour multiplied into the sheen lobe; written 1:1 (white default). |
 | Coat tint | `Input::CoatTint` | no channel | **Fixed 2026-12-03:** a non-white tint with a coat on is reported; tetopath's coat stays clear. |
@@ -88,7 +88,7 @@ These stay in the capability panel's "Not supported yet" list.
 
 1. **Ray depths, Maximum Radiance, World Lights Diffuse** — done 2026-12-03.
 2. **Coat IOR, sheen tint, dispersion** — done 2026-12-03. Diffuse model
-   stays reported, because tetopath's Oren-Nayar has no roughness of its own.
+   done 2026-12-07 (tetopath's own `diffuseRoughness`).
 3. **AOV delivery** — ABI v4 (v3 carried the denoise status); unlocks Render
    Output passes and light groups.
 4. **Denoise** — done 2026-12-05: both arms, the status line across ABI v3,

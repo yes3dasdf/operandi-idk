@@ -241,6 +241,7 @@ fn material_extras_reach_the_renderer() {
         m.refractive_index = 2.4;
         m.more.subsurface_phase = 0.75;
         m.more.rounded_edge_width = 0.01;
+        m.more.rounded_edge_roundness = 0.4;
     }
     assert_eq!(input(&tree, Input::Ior), Some(Expr::scalar(2.4)));
     assert_eq!(
@@ -252,7 +253,8 @@ fn material_extras_reach_the_renderer() {
         Some(Expr::scalar(0.5))
     );
     let p = tree.evaluate(&ctx("Default")).principled();
-    assert_eq!(p.rounded_edge, Some(0.01));
+    assert_eq!(p.rounded_edge.map(|r| r.width), Some(0.01));
+    assert_eq!(p.rounded_edge.map(|r| r.roundness), Some(0.4));
     assert_eq!(p.absorption, None);
     // Absorption on coloured glass: Beer's law.
     {

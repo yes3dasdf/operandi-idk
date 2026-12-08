@@ -627,7 +627,12 @@ void parity_case(const char* label, const Scene& scene, int spp, int w, int h,
     hi = std::max(hi, double(v));
     sum += v;
   }
-  check(hi > 0.5, "gpu image has lit pixels");
+  // A missing SDF binding leaves the frame black (max 0). The fractal SDFs
+  // legitimately peak below 0.5 under this scene's 3.0-intensity sun: the
+  // Apollonian gasket tops out near 0.44, so a 0.5 floor reported a lit frame
+  // as dark. Guard only against black.
+  constexpr double kLitPixelFloor = 0.05;
+  check(hi > kLitPixelFloor, "gpu image has lit pixels");
   check(sum > 0.0, "gpu image is not empty");
 
   Diff d = compare(cpu, gpu);
@@ -1996,7 +2001,8 @@ Scene make_smooth_cube_scene(bool smooth, double sun_intensity = 2.6) {
   return s;
 }
 
-Scene make_diffuse_model_scene(bool oren) {
+Scene make_diffuse_model_scene(bool oren, double diffuse_roughness = -1.0,
+                               double glossy_roughness = 0.7) {
   Scene s;
   auto color = [](Vec3 v) { Channel c; c.type = Channel::kColor; c.v = v; return c; };
   auto flt = [](double v) { Channel c; c.type = Channel::kFloat; c.f = v; return c; };
@@ -2037,8 +2043,10 @@ Scene make_diffuse_model_scene(bool oren) {
   auto& round = s.add(7, "Material", "round");
   round.channel("model") = str("Diffuse");
   round.channel("albedo") = color({0.75, 0.6, 0.45});
-  round.channel("roughness") = flt(0.7);
+  round.channel("roughness") = flt(glossy_roughness);
   round.channel("diffuseModel") = str(oren ? "OrenNayar" : "Lambert");
+  if (diffuse_roughness >= 0.0)
+    round.channel("diffuseRoughness") = flt(diffuse_roughness);
 
   auto& floor = s.add(8, "Plane", "floor");
   floor.channel("y") = flt(0.0);
@@ -2094,6 +2102,52 @@ Scene make_layer_scene(bool sheen_on, bool coat_on, double darkening = 0.0) {
     mat.channel("coatIor") = flt(1.5);
     mat.channel("coatDarkening") = flt(darkening);
   }
+
+  auto& floor = s.add(6, "Plane", "floor");
+  floor.channel("y") = flt(0.0);
+  floor.channel("color") = color({0.5, 0.5, 0.52});
+  floor.channel("roughness") = flt(0.7);
+
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// MaterialX metalness / Specular Tint fixture: one Specular sphere on a floor,
+// lit by the sun and sky, with the blend and F0 tint under test.
+Scene make_metal_scene(double metalness, Vec3 specular_tint) {
+  Scene s;
+  auto color = [](Vec3 v) { Channel c; c.type = Channel::kColor; c.v = v; return c; };
+  auto flt = [](double v) { Channel c; c.type = Channel::kFloat; c.f = v; return c; };
+  auto str = [](const std::string& v) { Channel c; c.type = Channel::kString; c.s = v; return c; };
+
+  auto& cam = s.add(1, "Camera", "camera");
+  cam.channel("position") = color({0.0, 1.45, 4.4});
+  cam.channel("target") = color({0.0, 0.9, 0.0});
+  cam.channel("fov") = flt(36.0);
+
+  auto& sun = s.add(2, "SunLight", "sun");
+  sun.channel("direction") = color({-0.4, -1.0, -0.45});
+  sun.channel("color") = color({1.0, 0.97, 0.9});
+  sun.channel("intensity") = flt(3.0);
+
+  auto& sky = s.add(3, "SkyLight", "sky");
+  sky.channel("skyColor") = color({0.2, 0.3, 0.5});
+  sky.channel("groundColor") = color({0.02, 0.02, 0.02});
+  sky.channel("intensity") = flt(0.35);
+
+  auto& sphere = s.add(4, "Sphere", "orb");
+  sphere.channel("center") = color({0.0, 0.95, 0.0});
+  sphere.channel("radius") = flt(0.95);
+  sphere.channel("material") = str("metal");
+
+  auto& mat = s.add(5, "Material", "metal");
+  mat.channel("model") = str("Specular");
+  mat.channel("albedo") = color({0.85, 0.66, 0.32});
+  mat.channel("roughness") = flt(0.24);
+  mat.channel("specular") = flt(0.5);
+  mat.channel("metalness") = flt(metalness);
+  mat.channel("specularColor") = color(specular_tint);
 
   auto& floor = s.add(6, "Plane", "floor");
   floor.channel("y") = flt(0.0);
@@ -2756,6 +2810,159 @@ Scene make_quaternion_variant_scene() {
   return s;
 }
 
+// The Apollonian gasket (program 12) shares the Kleinian inversion fields but
+// folds with the three tetrahedral mirror planes. The CPU and GPU estimators
+// must agree on the same march.
+Scene make_apollonian_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(12);  // built-in Apollonian gasket
+  sdf->channel("boundsMin") = ccolor({-2.0, -2.0, -2.0});
+  sdf->channel("boundsMax") = ccolor({2.0, 2.0, 2.0});
+  sdf->channel("iterations") = cint(12);
+  sdf->channel("juliaC") = ccolor({1.0, 1.0, 1.0});
+  sdf->channel("minRadius") = cflt(0.01);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The Koch snowflake prism (program 13): the 2D fold cross-section extruded
+// along z. CPU and Metal share the same fold; parity checks the mirror.
+// The Menger sponge's fold period (program 1): 1.8 widens the tunnels away
+// from the classic 2, so CPU and Metal exercise the same centred mod.
+Scene make_menger_fold_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(1);  // built-in Menger sponge
+  sdf->channel("boundsMin") = ccolor({-1.5, -1.5, -1.5});
+  sdf->channel("boundsMax") = ccolor({1.5, 1.5, 1.5});
+  sdf->channel("iterations") = cint(5);
+  sdf->channel("foldOffset") = cflt(1.8);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+Scene make_koch_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(13);  // built-in Koch snowflake prism
+  sdf->channel("iterations") = cint(12);
+  sdf->channel("scale") = cflt(3.0);
+  sdf->channel("halfThickness") = cflt(0.25);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The true 3D Koch surface (program 15): the tetrahedral half-scale IFS
+// shell. CPU and Metal share the fold, the triangle probe and the 0.5 safety
+// factor; parity checks the mirrored arithmetic and the march.
+Scene make_koch_surface_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(15);  // built-in true 3D Koch surface
+  sdf->channel("boundsMin") = ccolor({-2.0, -2.0, -2.0});
+  sdf->channel("boundsMax") = ccolor({2.0, 2.0, 2.0});
+  sdf->channel("iterations") = cint(12);
+  sdf->channel("scale") = cflt(3.0);
+  sdf->channel("halfThickness") = cflt(0.15);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The bicomplex Julia set (program 16): the bicomplex square with the fixed
+// constant in `julia_c` and the slice in the Fixed Radius slot. CPU and Metal
+// share the four-part square and the escape-length estimate; parity checks
+// the mirrored arithmetic.
+Scene make_bicomplex_julia_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(16);  // built-in bicomplex Julia set
+  sdf->channel("boundsMin") = ccolor({-2.0, -2.0, -2.0});
+  sdf->channel("boundsMax") = ccolor({2.0, 2.0, 2.0});
+  sdf->channel("iterations") = cint(12);
+  sdf->channel("bailout") = cflt(2.0);
+  sdf->channel("juliaC") = ccolor({0.0, 0.4, 0.0});
+  sdf->channel("juliaW") = cflt(0.0);
+  sdf->channel("fixedRadius") = cflt(0.1);
+  sdf->channel("stepScale") = cflt(0.6);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The polyhedral KIFS (program 14): reflect across the icosahedron's face
+// planes, then scale and offset. CPU and Metal share the plane table; parity
+// checks the Metal mirror of the fold. The octahedron's fold is the dense one,
+// so the image gate is about the plane table and march, not silhouette luck.
+Scene make_polyhedral_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(14);  // built-in polyhedral KIFS
+  sdf->channel("boundsMin") = ccolor({-2.0, -2.0, -2.0});
+  sdf->channel("boundsMax") = ccolor({2.0, 2.0, 2.0});
+  sdf->channel("iterations") = cint(10);
+  sdf->channel("foldScale") = cflt(2.0);
+  sdf->channel("juliaC") = ccolor({0.5, 1.0, 1.0});
+  sdf->channel("polyhedron") = cint(1);  // octahedron
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The periodic surfaces (program 17): the gyroid's trig field goes through
+// `params.x` (frequency), `meta2.x` (kind) and `julia_c.x` (shell
+// half-thickness). The CPU and Metal estimates share their arithmetic, so
+// parity is about the dispatch and the record lanes.
+Scene make_periodic_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(17);  // built-in periodic surface
+  sdf->channel("boundsMin") = ccolor({-3.2, -3.2, -3.2});
+  sdf->channel("boundsMax") = ccolor({3.2, 3.2, 3.2});
+  sdf->channel("power") = cflt(2.0);   // frequency
+  sdf->channel("halfThickness") = cflt(0.2);
+  sdf->channel("surfaceKind") = cint(0);  // gyroid
+  sdf->channel("stepScale") = cflt(0.5);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// The planar reliefs (program 18): the escape-time estimate goes through
+// `meta2.x` (kind) and `julia_c.x` (slab half-thickness). Both estimators run
+// the same arithmetic on both sides, so parity is about the dispatch, the
+// record lanes and the capped march.
+Scene make_planar_scene(int kind) {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("program") = cint(18);  // built-in planar relief
+  sdf->channel("boundsMin") = ccolor({-2.5, -2.0, -0.3});
+  sdf->channel("boundsMax") = ccolor({1.5, 1.5, 0.3});
+  sdf->channel("iterations") = cint(32);
+  sdf->channel("halfThickness") = cflt(0.15);
+  sdf->channel("planarKind") = cint(kind);
+  sdf->channel("stepScale") = cflt(0.5);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
+// S1: the fixed warp stack rides `warp`/`meta2.z` in the GPU record. A
+// rotated box fold keeps the field smooth enough for image parity while
+// changing the silhouette away from the raw Mandelbulb.
+Scene make_warps_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("warps") = cstr("v1;rotate:z:25;box:1.1");
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  return s;
+}
+
 RenderOptions opts_direct(int spp, int w, int h, int mode) {
   RenderOptions o = opts(spp, w, h);
   o.direct_mode = mode;
@@ -3022,6 +3229,8 @@ int main() {
   // the same shading-normal transport on both backends.
   parity_case("cube-smooth", make_smooth_cube_scene(true), SPP, W, H, 0.01);
   parity_case("oren-nayar", make_diffuse_model_scene(true), SPP, W, H, 0.01);
+  parity_case("oren-nayar-own-roughness",
+              make_diffuse_model_scene(true, 0.7, 0.0), SPP, W, H, 0.01);
   {
     // Smooth shading must visibly change the faceted cube on both backends.
     std::vector<float> sm_cpu, fa_cpu, sm_gpu, fa_gpu;
@@ -3070,6 +3279,48 @@ int main() {
                 on_cpu_delta.mean_abs, on_gpu_delta.mean_abs);
     check(on_cpu_delta.mean_abs > 0.002, "cpu applies OrenNayar");
     check(on_gpu_delta.mean_abs > 0.002, "gpu applies OrenNayar");
+
+    // The authored diffuseRoughness drives sigma on its own: at glossy
+    // roughness 0 the legacy fallback would be Lambert, so any delta proves
+    // the lane is read rather than silently sharing the specular roughness.
+    std::vector<float> own_cpu, lam0_cpu;
+    check(render_cpu(make_diffuse_model_scene(true, 0.7, 0.0), SPP, W, H,
+                     &own_cpu, &err),
+          "own diffuse roughness cpu");
+    check(render_cpu(make_diffuse_model_scene(false, -1.0, 0.0), SPP, W, H,
+                     &lam0_cpu, &err),
+          "own diffuse roughness lambert cpu");
+    const Diff own_delta = compare(lam0_cpu, own_cpu);
+    std::printf("own diffuse-roughness delta: cpu mean=%.6f\n",
+                own_delta.mean_abs);
+    check(own_delta.mean_abs > 0.002,
+          "cpu applies diffuseRoughness independently of glossy roughness");
+  }
+
+  // 2b — MaterialX metalness and Specular Tint: the metal blend and the
+  // dielectric F0 tint must mirror on both backends, and each must visibly
+  // change the picture (guards a silently ignored channel).
+  parity_case("metalness", make_metal_scene(0.6, {1.0, 1.0, 1.0}), SPP, W, H,
+              0.01);
+  parity_case("specular-tint", make_metal_scene(0.0, {0.25, 0.6, 1.0}), SPP,
+              W, H, 0.01);
+  {
+    std::vector<float> diel_cpu, half_cpu, tint_cpu;
+    check(render_cpu(make_metal_scene(0.0, {1.0, 1.0, 1.0}), SPP, W, H,
+                     &diel_cpu, &err),
+          "metalness dielectric cpu");
+    check(render_cpu(make_metal_scene(0.6, {1.0, 1.0, 1.0}), SPP, W, H,
+                     &half_cpu, &err),
+          "metalness half cpu");
+    check(render_cpu(make_metal_scene(0.0, {0.25, 0.6, 1.0}), SPP, W, H,
+                     &tint_cpu, &err),
+          "specular-tint cpu");
+    const Diff metal_delta = compare(diel_cpu, half_cpu);
+    const Diff tint_delta = compare(diel_cpu, tint_cpu);
+    std::printf("metalness delta: cpu mean=%.6f; specular-tint delta: cpu "
+                "mean=%.6f\n", metal_delta.mean_abs, tint_delta.mean_abs);
+    check(metal_delta.mean_abs > 0.002, "cpu applies metalness");
+    check(tint_delta.mean_abs > 0.002, "cpu applies specularColor");
   }
 
   // 2b — Phase B2b sheen + coat (docs/architecture/11): the grazing sheen
@@ -3719,6 +3970,21 @@ int main() {
   parity_case("mandelbox-rotated", make_mandelbox_scene(), SPP, W, H, 0.05, 0.20);
   parity_case("quaternion-abs-variant", make_quaternion_variant_scene(), SPP,
               W, H, 0.05, 0.20);
+  parity_case("warps-rotate-box", make_warps_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("apollonian", make_apollonian_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("menger-fold", make_menger_fold_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("koch", make_koch_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("koch-surface", make_koch_surface_scene(), SPP, W, H, 0.05,
+              0.20);
+  parity_case("bicomplex-julia", make_bicomplex_julia_scene(), SPP, W, H,
+              0.05, 0.20);
+  parity_case("polyhedral", make_polyhedral_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("periodic-gyroid", make_periodic_scene(), SPP, W, H, 0.05,
+              0.20);
+  parity_case("planar-mandelbrot", make_planar_scene(0), SPP, W, H, 0.05,
+              0.20);
+  parity_case("planar-burning-ship", make_planar_scene(1), SPP, W, H, 0.05,
+              0.20);
 
   // TV2 volume transport: CPU oracle vs Metal emission/absorption march.
   volume_parity_case(SPP, W, H);

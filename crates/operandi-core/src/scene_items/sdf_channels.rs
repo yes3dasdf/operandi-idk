@@ -10,7 +10,7 @@
 use crate::Command;
 use crate::Scene;
 use crate::channels::{Channel, ChannelType, ChannelValue, Result, Target};
-use crate::sdf::{SdfEdit, SdfItem, SdfRow};
+use crate::sdf::{SdfEdit, SdfItem, SdfPeriodicSurface, SdfPlanarRelief, SdfPolyhedron, SdfRow};
 
 fn sdf(scene: &Scene, target: Target) -> Option<&SdfItem> {
     match target {
@@ -35,6 +35,10 @@ row_applies!(has_power, Power);
 row_applies!(has_bailout, Bailout);
 row_applies!(has_julia_c, JuliaC);
 row_applies!(has_slice_w, SliceW);
+row_applies!(has_polyhedron, Polyhedron);
+row_applies!(has_surface, Surface);
+row_applies!(has_planar_kind, PlanarKind);
+row_applies!(has_frequency, Frequency);
 row_applies!(has_fold_scale, FoldScale);
 row_applies!(has_min_radius, MinRadius);
 row_applies!(has_fixed_radius, FixedRadius);
@@ -44,6 +48,8 @@ row_applies!(has_rotation_angle, RotationAngle);
 row_applies!(has_inversion_radius, InversionRadius);
 row_applies!(has_similarity_scale, SimilarityScale);
 row_applies!(has_offset, Offset);
+row_applies!(has_half_thickness, HalfThickness);
+row_applies!(has_fold_offset, FoldOffset);
 row_applies!(has_step_scale, StepScale);
 
 fn edit(target: Target, edit: SdfEdit) -> Result<Command> {
@@ -184,10 +190,58 @@ pub static SDF: &[Channel] = &[
         name: "sliceW",
         ty: ChannelType::Float,
         applies: has_slice_w,
-        get: |s, t| sdf(s, t).map(|s| ChannelValue::Float(s.julia_c[3])),
+        get: |s, t| sdf(s, t).map(|s| ChannelValue::Float(s.slice_w())),
         set: |_scene, t, v| {
             let value = float(v)?;
             edit(t, SdfEdit::SliceW(value))
+        },
+    },
+    Channel {
+        name: "polyhedron",
+        ty: ChannelType::Int,
+        applies: has_polyhedron,
+        get: |s, t| sdf(s, t).map(|s| ChannelValue::Int(s.polyhedron.tetopath_number() as i64)),
+        set: |_scene, t, v| {
+            let index = count(v)? as usize;
+            let solid = SdfPolyhedron::ALL
+                .get(index)
+                .copied()
+                .ok_or("Expected a polyhedron 0..3")?;
+            edit(t, SdfEdit::Polyhedron(solid))
+        },
+    },
+    Channel {
+        name: "surface",
+        ty: ChannelType::Int,
+        applies: has_surface,
+        get: |s, t| {
+            sdf(s, t).map(|s| ChannelValue::Int(s.periodic_surface.tetopath_number() as i64))
+        },
+        set: |_scene, t, v| {
+            let index = count(v)? as usize;
+            let kind = SdfPeriodicSurface::ALL
+                .get(index)
+                .copied()
+                .ok_or("Expected a surface 0..2 (gyroid, Schwarz P, Schwarz D)")?;
+            edit(t, SdfEdit::Surface(kind))
+        },
+    },
+    // The periodic surface stores its frequency in `power`; the channel name
+    // says what the row means so a script does not have to know the slot.
+    sdf_channel!("frequency", Float, has_frequency, |s| s.power, |v| {
+        SdfEdit::Frequency(v)
+    }),
+    Channel {
+        name: "planarKind",
+        ty: ChannelType::Int,
+        applies: has_planar_kind,
+        get: |s, t| sdf(s, t).map(|s| ChannelValue::Int(s.planar_relief.tetopath_number() as i64)),
+        set: |_scene, t, v| {
+            let index = count(v)? as usize;
+            let kind = SdfPlanarRelief::ALL.get(index).copied().ok_or(
+                "Expected a planar set 0..4 (Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo)",
+            )?;
+            edit(t, SdfEdit::PlanarKind(kind))
         },
     },
     sdf_channel!("foldScale", Float, has_fold_scale, |s| s.fold_scale, |v| {
@@ -233,6 +287,24 @@ pub static SDF: &[Channel] = &[
     offset_channel!("offsetX", 0),
     offset_channel!("offsetY", 1),
     offset_channel!("offsetZ", 2),
+    // The Koch prism keeps its slab half-thickness in the unused
+    // `julia_c[0]`, so the channel reads and writes that slot.
+    sdf_channel!(
+        "halfThickness",
+        Float,
+        has_half_thickness,
+        |s| s.julia_c[0],
+        |v| SdfEdit::HalfThickness(v)
+    ),
+    // The Menger sponge's fold period (the catalogue's "fold offset") is an
+    // item field; the plan carries it in the unused `julia_c[0]`.
+    sdf_channel!(
+        "foldOffset",
+        Float,
+        has_fold_offset,
+        |s| s.menger_fold,
+        |v| SdfEdit::FoldOffset(v)
+    ),
     sdf_channel!("epsilon", Distance, is_sdf, |s| s.epsilon, |v| {
         SdfEdit::Epsilon(v)
     }),
@@ -281,10 +353,19 @@ mod tests {
         let sponge = scene.add_menger_sponge(None).unwrap();
         let target = Target::Item(sponge);
         assert_eq!(channels::get(&scene, target, "iterations").unwrap(), "5");
+        assert_eq!(channels::get(&scene, target, "foldOffset").unwrap(), "2");
         assert!(channels::get(&scene, target, "power").is_err());
         assert!(channels::get(&scene, target, "bailout").is_err());
         assert!(channels::command_for(&scene, target, "power", "4").is_err());
         assert!(channels::command_for(&scene, target, "iterations", "6").is_ok());
+        assert!(channels::command_for(&scene, target, "foldOffset", "1.8").is_ok());
+        // The channel builds a command; the item's apply is where the range
+        // is enforced.
+        let mut item = scene.item(sponge).unwrap().sdf.clone().unwrap();
+        item.apply(&SdfEdit::FoldOffset(1.8)).unwrap();
+        assert_eq!(item.menger_fold, 1.8);
+        assert!(item.apply(&SdfEdit::FoldOffset(1.5)).is_err());
+        assert!(item.apply(&SdfEdit::FoldOffset(2.5)).is_err());
     }
 
     #[test]
@@ -380,6 +461,23 @@ mod tests {
     }
 
     #[test]
+    fn a_bicomplex_julia_exposes_its_constant_and_its_own_slice() {
+        let mut scene = Scene::default();
+        let id = scene.add_bicomplex_julia(None).unwrap();
+        let target = Target::Item(id);
+        // The constant's four parts and the separate slice are all visible.
+        assert_eq!(channels::get(&scene, target, "juliaCx").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "juliaCy").unwrap(), "0.4");
+        assert_eq!(channels::get(&scene, target, "juliaCz").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "juliaCw").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "sliceW").unwrap(), "0.1");
+        assert!(channels::command_for(&scene, target, "sliceW", "0.3").is_ok());
+        assert!(channels::command_for(&scene, target, "juliaCw", "0.25").is_ok());
+        assert!(channels::get(&scene, target, "power").is_err());
+        assert!(channels::get(&scene, target, "fixedRadius").is_err());
+    }
+
+    #[test]
     fn a_material_tag_is_a_text_channel_on_every_program() {
         let mut scene = Scene::default();
         let bulb = scene.add_mandelbulb(None).unwrap();
@@ -439,6 +537,83 @@ mod tests {
     }
 
     #[test]
+    fn an_apollonian_exposes_its_inversion_similarity_and_offset() {
+        let mut scene = Scene::default();
+        let apollonian = scene.add_apollonian(None).unwrap();
+        let target = Target::Item(apollonian);
+        assert_eq!(
+            channels::get(&scene, target, "inversionRadius").unwrap(),
+            "1"
+        );
+        assert_eq!(
+            channels::get(&scene, target, "similarityScale").unwrap(),
+            "2"
+        );
+        assert_eq!(channels::get(&scene, target, "offsetX").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "offsetY").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "offsetZ").unwrap(), "1");
+        assert_eq!(channels::get(&scene, target, "minRadius").unwrap(), "0.01");
+        assert!(channels::command_for(&scene, target, "inversionRadius", "1.2").is_ok());
+        assert!(channels::command_for(&scene, target, "similarityScale", "2.5").is_ok());
+        assert!(channels::command_for(&scene, target, "offsetX", "0.2").is_ok());
+        // Rows the program does not use stay refused.
+        assert!(channels::get(&scene, target, "power").is_err());
+        assert!(channels::get(&scene, target, "bailout").is_err());
+        assert!(channels::get(&scene, target, "foldScale").is_err());
+        assert!(channels::get(&scene, target, "fixedRadius").is_err());
+        assert!(channels::get(&scene, target, "juliaCx").is_err());
+    }
+
+    #[test]
+    fn a_koch_exposes_its_half_thickness_only() {
+        let mut scene = Scene::default();
+        let koch = scene.add_koch(None).unwrap();
+        let target = Target::Item(koch);
+        assert_eq!(
+            channels::get(&scene, target, "halfThickness").unwrap(),
+            "0.2"
+        );
+        assert_eq!(channels::get(&scene, target, "iterations").unwrap(), "12");
+        assert!(channels::command_for(&scene, target, "halfThickness", "0.3").is_ok());
+        // Rows the program does not use stay refused.
+        assert!(channels::get(&scene, target, "power").is_err());
+        assert!(channels::get(&scene, target, "bailout").is_err());
+        assert!(channels::get(&scene, target, "inversionRadius").is_err());
+        assert!(channels::get(&scene, target, "offsetX").is_err());
+        assert!(channels::get(&scene, target, "juliaCx").is_err());
+    }
+
+    #[test]
+    fn a_polyhedral_kifs_exposes_its_solid_fold_scale_and_offset() {
+        let mut scene = Scene::default();
+        let poly = scene.add_polyhedral(None).unwrap();
+        let target = Target::Item(poly);
+        assert_eq!(channels::get(&scene, target, "polyhedron").unwrap(), "0");
+        assert_eq!(channels::get(&scene, target, "foldScale").unwrap(), "2");
+        assert_eq!(channels::get(&scene, target, "offsetX").unwrap(), "-1.8");
+        assert!(channels::command_for(&scene, target, "polyhedron", "3").is_ok());
+        assert!(channels::command_for(&scene, target, "foldScale", "2.5").is_ok());
+        assert!(channels::command_for(&scene, target, "offsetY", "0.5").is_ok());
+        // Out-of-range choices and unused rows stay refused.
+        assert!(channels::command_for(&scene, target, "polyhedron", "4").is_err());
+        assert!(channels::get(&scene, target, "power").is_err());
+        assert!(channels::get(&scene, target, "bailout").is_err());
+        assert!(channels::get(&scene, target, "inversionRadius").is_err());
+        assert!(channels::get(&scene, target, "juliaCx").is_err());
+        assert!(channels::get(&scene, target, "halfThickness").is_err());
+
+        // Applying the polyhedron edit follows the new solid's preset.
+        let command = channels::command_for(&scene, target, "polyhedron", "3").unwrap();
+        let Command::EditSdf { edit, .. } = command else {
+            panic!("expected EditSdf");
+        };
+        let mut item = scene.item(poly).unwrap().sdf.clone().unwrap();
+        item.apply(&edit).unwrap();
+        assert_eq!(item.polyhedron, SdfPolyhedron::Icosahedron);
+        assert_eq!(item.julia_c[0..3], [1.6, -0.8, -0.8]);
+    }
+
+    #[test]
     fn step_scale_is_a_channel_on_every_program() {
         let mut scene = Scene::default();
         for add in [
@@ -454,6 +629,9 @@ mod tests {
             Scene::add_celtic,
             Scene::add_bicomplex,
             Scene::add_kleinian,
+            Scene::add_apollonian,
+            Scene::add_koch,
+            Scene::add_polyhedral,
         ] {
             let id = add(&mut scene, None).unwrap();
             let target = Target::Item(id);

@@ -20,7 +20,7 @@ use crate::Scene;
 use crate::material_values::MaterialValue;
 use crate::shader_eval::{
     AoToward, Expr, FaceKind, GeometryInput, ImageLookup, Input, Mix, NodeUse, PatternLookup,
-    Principled, SeeThrough, SeeThroughKind,
+    Principled, RoundedEdge, SeeThrough, SeeThroughKind,
 };
 use crate::shader_tree::Filtering;
 use crate::texture_locator::{FalloffType, Tiling};
@@ -232,7 +232,7 @@ pub fn write(p: &Principled, scene: &Scene, name: &str) -> String {
         surface.push(w.expr("see_through_roughness", &s.roughness));
     }
     if let Some(r) = p.rounded_edge {
-        surface.push(w.float("rounded_edge", r));
+        surface.push(w.float("rounded_edge", r.width));
     }
     if let Some((c, d)) = p.absorption {
         surface.push(w.vector3("absorption_color", c));
@@ -748,7 +748,12 @@ pub fn read(text: &str) -> Result<Principled> {
             | "see_through_color"
             | "see_through_ior"
             | "see_through_roughness" => {}
-            "rounded_edge" => p.rounded_edge = Some(float(port)?),
+            "rounded_edge" => {
+                p.rounded_edge = Some(RoundedEdge {
+                    width: float(port)?,
+                    roundness: 1.0,
+                });
+            }
             "absorption_color" => absorption.0 = Some(fixed::<3>(port)?),
             "absorption_density" => absorption.1 = Some(float(port)?),
             "scatter_color" => scatter.0 = Some(fixed::<3>(port)?),

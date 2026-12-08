@@ -412,7 +412,9 @@ pub fn build_packet(
     // Mandelbulb), 1 (the Menger sponge), 2 (the quaternion Julia set),
     // 3 (the Mandelbox), 4 (the quaternion Mandelbrot), 5 (the Sierpinski
     // tetrahedron), 6 (the Mandelbulb Julia), 7 (the Burning Ship), 8 (the
-    // Mandelbar), 9 (the Celtic) or 10 (the bicomplex Mandelbrot). Each
+    // Mandelbar), 9 (the Celtic), 10 (the bicomplex Mandelbrot),
+    // 11 (the Kleinian limit set), 12 (the Apollonian gasket) or 13 (the
+    // Koch snowflake prism). Each
     // material tag
     // gets one Material item, shared by every SDF wearing it; an empty tag
     // is the scene's Default material.
@@ -474,7 +476,23 @@ pub fn build_packet(
                 "bailout": channel("float", json!(sdf.bailout)),
                 "juliaC": color([sdf.julia_c[0], sdf.julia_c[1], sdf.julia_c[2]]),
                 "juliaW": channel("float", json!(sdf.julia_c[3])),
+                // The Koch prism (13) and the Koch surface (15) keep their
+                // slab/shell half-thickness in the unused `julia_c[0]` slot.
+                "halfThickness": channel("float", json!(sdf.julia_c[0])),
+                // The Menger sponge's fold period rides the same slot for
+                // program 1 (the catalogue's "fold offset").
+                "foldOffset": channel("float", json!(sdf.julia_c[0])),
                 "variant": channel("int", json!(sdf.variant)),
+                "polyhedron": channel("int", json!(sdf.polyhedron)),
+                // Program 17's surface kind (0 gyroid, 1 Schwarz P,
+                // 2 Schwarz D); the periodic surface's frequency rides the
+                // `power` channel and its shell half-thickness the
+                // `halfThickness` channel above.
+                "surfaceKind": channel("int", json!(sdf.surface)),
+                // Program 18's planar set (0 Mandelbrot, 1 Burning Ship,
+                // 2 Tricorn, 3 Celtic, 4 Buffalo); its slab half-thickness
+                // rides the `halfThickness` channel above.
+                "planarKind": channel("int", json!(sdf.planar_kind)),
                 "foldScale": channel("float", json!(sdf.fold_scale)),
                 "minRadius": channel("float", json!(sdf.min_radius)),
                 "fixedRadius": channel("float", json!(sdf.fixed_radius)),
@@ -484,6 +502,10 @@ pub fn build_packet(
                 "boxRotationAngle": channel("float", json!(sdf.rotation_angle)),
                 "inversionRadius": channel("float", json!(sdf.inversion_radius)),
                 "similarityScale": channel("float", json!(sdf.similarity_scale)),
+                "warps": channel(
+                    "string",
+                    json!(operandi_core::sdf::warps_to_token(&sdf.warps))
+                ),
                 "material": channel("string", json!(material_name)),
             },
         }));
@@ -772,6 +794,22 @@ struct MaterialTexture {
     channels: Value,
 }
 
+/// A resolved see-through layer (a Transparent or Glass BSDF mixed over the
+/// surface). tetopath has one transmission path, so the kind only decides the
+/// index of refraction.
+struct PlanSeeThrough {
+    amount: f64,
+    color: [f64; 3],
+    ior: f32,
+}
+
+/// A shader op's constant value, or `None` when the node is anything else (a
+/// texture, a pattern, a layer expression).
+fn constant_op(shader: &RenderShader, node: i32) -> Option<[f32; 3]> {
+    let op = shader.ops.get(usize::try_from(node).ok()?)?;
+    (op.op == ShaderOp::CONST).then_some(op.value)
+}
+
 /// Cycles' Principled constants (and a plain image or procedural texture on
 /// the three channels tetopath accepts a texture on) → tetopath `Material`
 /// channels.
@@ -817,6 +855,7 @@ fn material_channels(
     };
 
     let mut textures = Vec::new();
+    let mut see_through: Option<PlanSeeThrough> = None;
     // An OSL surface replaces the Principled tree on this tag. The tree's
     // node graph, images and relief nodes are not what tetopath will read,
     // so reporting them as unsupported would be noise.
@@ -849,6 +888,7 @@ fn material_channels(
         for input in [
             Input::Metallic,
             Input::Ior,
+            Input::SpecularTint,
             Input::TransmissionWeight,
             Input::EmissionColor,
             Input::EmissionStrength,
@@ -964,10 +1004,37 @@ fn material_channels(
                 )),
             }
         }
+        // A see-through layer (a Transparent or Glass BSDF mixed over the
+        // principled surface) maps to tetopath's transmission, which already
+        // has a straight-through case (IOR 1) and glass with Beer tint. Only
+        // a constant amount/colour can be carried; a node is reported.
         if shader.transparency_mode != 0 {
-            report.note(format!(
-                "material {owner}: glass/transparency modes are not supported; the surface renders opaque"
-            ));
+            let amount = constant_op(shader, shader.transparency_amount);
+            let tint = constant_op(shader, shader.transparency_color);
+            match (amount, tint) {
+                (Some(amount), Some(tint)) => {
+                    let glass = shader.transparency_mode == 2;
+                    let ior = constant_op(shader, shader.refraction_ior)
+                        .map_or(1.5, |v| v[0]);
+                    let roughness = constant_op(shader, shader.refraction_roughness)
+                        .map_or(0.0, |v| v[0]);
+                    if glass && roughness > 0.0 {
+                        report.note(format!(
+                            "material {owner}: frosted glass renders smooth; tetopath's transmission has no roughness"
+                        ));
+                    }
+                    see_through = Some(PlanSeeThrough {
+                        amount: f64::from(amount[0]).clamp(0.0, 1.0),
+                        color: f64s(tint),
+                        // A Transparent BSDF passes straight through (IOR 1);
+                        // the Glass BSDF bends by its own index.
+                        ior: if glass { ior } else { 1.0 },
+                    });
+                }
+                _ => report.note(format!(
+                    "material {owner}: the see-through layer is driven by a node; tetopath uses its constant transmission instead"
+                )),
+            }
         }
         if shader.volume.is_some() {
             report.note(format!("material {owner}: volume beams are not supported"));
@@ -979,6 +1046,8 @@ fn material_channels(
     let roughness = constant(Input::Roughness, [0.5; 3])[0];
     // Specular Ior Level is an amount; tetopath's `specular` is F0.
     let specular = specular_reflectance(f64::from(constant(Input::SpecularIorLevel, [0.5; 3])[0]));
+    // Specular Tint colours that F0 (tetopath's `specularColor`).
+    let specular_tint = constant(Input::SpecularTint, [1.0; 3]);
     let ior = constant(Input::Ior, [1.5; 3])[0];
     let transmission = constant(Input::TransmissionWeight, [0.0; 3])[0];
     let emission = constant(Input::EmissionColor, [0.0; 3]);
@@ -1021,29 +1090,52 @@ fn material_channels(
         ));
     }
     if diffuse_roughness > 0.0 {
-        // Cycles' Diffuse Roughness is the Oren-Nayar lobe's own roughness;
-        // tetopath's Oren-Nayar shares the glossy `roughness`, so switching
-        // models would change reflections too. Lambert is the safe reading.
-        report.note(format!(
-            "material {owner}: Diffuse Roughness {diffuse_roughness:.2} is not applied; tetopath's Oren-Nayar shares the glossy roughness, so the diffuse lobe stays Lambert"
-        ));
+        // Cycles' Diffuse Roughness is the Oren-Nayar lobe's own roughness.
+        // tetopath has the matching pair of channels: `diffuseModel` selects
+        // the lobe and `diffuseRoughness` carries its sigma, so the glossy
+        // roughness stays untouched.
+        ch.insert("diffuseModel".into(), channel("string", json!("OrenNayar")));
+        ch.insert(
+            "diffuseRoughness".into(),
+            channel("float", json!(diffuse_roughness)),
+        );
     }
 
-    let model = if metallic >= 0.5 { "Metal" } else { "Specular" };
-    if metallic > 0.0 && metallic < 1.0 {
-        // tetopath has no metalness mix: a half-metallic surface can only be
-        // one or the other, so say which way it went.
-        report.note(format!(
-            "material {owner}: metallic {metallic:.2} renders as {} (no metalness mix in tetopath)",
-            model.to_lowercase()
-        ));
+    // tetopath's Specular model mixes a metal lobe into the dielectric one by
+    // `metalness` (MaterialX's blend), so a half-metal surface keeps its
+    // albedo tint and partial diffuse instead of snapping to one model.
+    let model = "Specular";
+    let mut metalness = metallic;
+    // The see-through layer replaces the base transmission: tetopath mixes
+    // its transmissive path over the surface by this weight (and scales the
+    // diffuse lobe by the rest), which is what the Transparent/Glass BSDF
+    // mix does in Cycles.
+    let mut transmission = transmission;
+    let mut transmission_color = None;
+    let mut ior = ior;
+    if let Some(see) = &see_through {
+        if metallic > 0.0 {
+            report.note(format!(
+                "material {owner}: metallic and a see-through layer cannot both drive tetopath's surface; the metal stays opaque"
+            ));
+            metalness = metallic;
+        } else if see.amount > 0.0 {
+            transmission = see.amount as f32;
+            transmission_color = Some(see.color);
+            ior = see.ior;
+        }
     }
     ch.insert("model".into(), channel("string", json!(model)));
+    ch.insert("metalness".into(), channel("float", json!(metalness)));
     ch.insert("albedo".into(), color(f64s(albedo)));
     ch.insert("roughness".into(), channel("float", json!(roughness)));
     ch.insert("specular".into(), channel("float", json!(specular)));
+    ch.insert("specularColor".into(), color(f64s(specular_tint)));
     ch.insert("ior".into(), channel("float", json!(ior)));
     ch.insert("transmission".into(), channel("float", json!(transmission)));
+    if let Some(tint) = transmission_color {
+        ch.insert("transmissionColor".into(), color(tint));
+    }
     ch.insert("emissionColor".into(), color(f64s(emission)));
     ch.insert(
         "emissionWeight".into(),
@@ -1092,13 +1184,19 @@ fn material_channels(
     }
     if shader.rounded_edge > 0.0 {
         // tetopath's round edges are the same metres Operandi stores for the
-        // Cycles Bevel normal; roundness has no Operandi control, so the
-        // material's default (a full round) is sent.
+        // Cycles Bevel normal; the roundness row picks the profile (0 a
+        // chamfer, 1 a full round), which Cycles cannot show.
         ch.insert(
             "roundEdges".into(),
             channel("float", json!(f64::from(shader.rounded_edge))),
         );
-        ch.insert("roundEdgesRoundness".into(), channel("float", json!(1.0)));
+        ch.insert(
+            "roundEdgesRoundness".into(),
+            channel(
+                "float",
+                json!(f64::from(shader.rounded_edge_roundness).clamp(0.0, 1.0)),
+            ),
+        );
     }
     (Value::Object(ch), textures)
 }
@@ -2319,7 +2417,19 @@ fn light_item(
     if matches!(light.shape, LightShape::Area { .. }) {
         channels.insert("twoSided".into(), channel("bool", json!(light.two_sided)));
     }
-    channels.insert("role".into(), channel("string", json!(light.role.label())));
+    // tetopath gives a sun its own "Sun" role (its lights are roles as well
+    // as kinds); the rig role row describes a lamp in the set, not a sun.
+    let role = match light.shape {
+        LightShape::Sun { .. } => "Sun",
+        _ => light.role.label(),
+    };
+    channels.insert("role".into(), channel("string", json!(role)));
+    // A bounce card is a tetopath-only light flag; Cycles has no equivalent,
+    // so the light otherwise renders as the ordinary emitter it is.
+    channels.insert(
+        "bounceCard".into(),
+        channel("bool", json!(light.bounce_card)),
+    );
     if let Some(group) = &light.lightgroup {
         // LP-22: tetopath's Light Group items match this name to scale or
         // switch a group of lights. Per-group AOVs are not produced.
@@ -2560,6 +2670,7 @@ fn note_approximated_sky(layer: &EnvironmentLayer, report: &mut Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use operandi_core::sdf::{SdfWarp, WarpKind};
     use operandi_cycles::{LightPaths, Rays, View};
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -2673,6 +2784,7 @@ mod tests {
             shadow_softness: 0.0,
             shadow_bias: 0.0,
             two_sided: false,
+            bounce_card: false,
             role: operandi_core::camera_light::LightRole::Other,
             ies: None,
             lightgroup: None,
@@ -3247,6 +3359,118 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    /// Metallic is a blend, not a model switch: a half-metal surface keeps
+    /// its albedo and diffuse lobe instead of snapping to Metal.
+    #[test]
+    fn metallic_is_a_blend_not_a_model_switch() {
+        let dir = temp_dir("metallic-blend");
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        let node = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.4; 3]));
+        shader.inputs[Input::Metallic as usize] = node;
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        assert_eq!(material["channels"]["model"]["v"], "Specular");
+        let metalness = material["channels"]["metalness"]["v"].as_f64().unwrap();
+        assert!((metalness - 0.4).abs() < 1e-6, "{metalness}");
+        assert!(packet.report.unsupported.is_empty(), "{:?}", packet.report);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Specular Tint colours the dielectric F0; white is neutral.
+    #[test]
+    fn specular_tint_colours_the_dielectric_f0() {
+        let dir = temp_dir("specular-tint");
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        let node = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.2, 0.5, 0.8]));
+        shader.inputs[Input::SpecularTint as usize] = node;
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        let tint = colour_of(material, "specularColor");
+        for (got, want) in tint.iter().zip([0.2, 0.5, 0.8]) {
+            assert!((got - want).abs() < 1e-6, "{tint:?}");
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A see-through layer maps to tetopath's transmission: a Transparent
+    /// layer passes straight through (IOR 1), Glass bends by its own index,
+    /// and the tint travels as transmissionColor.
+    #[test]
+    fn a_see_through_layer_becomes_transmission() {
+        let dir = temp_dir("see-through");
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        let set = |shader: &mut RenderShader, input: Input, value: [f32; 3]| {
+            let node = shader.ops.len() as i32;
+            shader
+                .ops
+                .push(shader_op(operandi_cycles::ShaderOp::CONST, value));
+            shader.inputs[input as usize] = node;
+        };
+        shader.transparency_mode = 1;
+        let amount = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5; 3]));
+        shader.transparency_amount = amount;
+        let tint = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.9, 1.0, 1.0]));
+        shader.transparency_color = tint;
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        let transmission = material["channels"]["transmission"]["v"].as_f64().unwrap();
+        assert!((transmission - 0.5).abs() < 1e-6, "{transmission}");
+        assert_eq!(material["channels"]["ior"]["v"], 1.0);
+        let colour = colour_of(material, "transmissionColor");
+        for (got, want) in colour.iter().zip([0.9, 1.0, 1.0]) {
+            assert!((got - want).abs() < 1e-6, "{colour:?}");
+        }
+
+        // Glass keeps its own index and bends the ray.
+        let mut shader = plain_shader();
+        shader.transparency_mode = 2;
+        let amount = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.75; 3]));
+        shader.transparency_amount = amount;
+        let tint = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+        shader.transparency_color = tint;
+        let ior = shader.ops.len() as i32;
+        shader
+            .ops
+            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.45; 3]));
+        shader.refraction_ior = ior;
+        set(&mut shader, Input::Ior, [1.45; 3]);
+        let mut mesh = cube();
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        let ior = material["channels"]["ior"]["v"].as_f64().unwrap();
+        assert!((ior - 1.45).abs() < 1e-6, "{ior}");
+        fs::remove_dir_all(dir).ok();
+    }
+
     /// OpenPBR's coat IOR, sheen tint and dispersion are the same quantities
     /// on both sides: the packet writes them straight across.
     #[test]
@@ -3287,21 +3511,25 @@ mod tests {
     }
 
     /// tetopath's round edges are the same metres Operandi stores for the
-    /// Cycles Bevel normal; roundness has no Operandi control, so the full
-    /// round is sent and a zero width writes no channel.
+    /// Cycles Bevel normal, and the roundness row picks the profile; a zero
+    /// width writes no channel.
     #[test]
     fn rounded_edges_reach_their_channels() {
         let dir = temp_dir("round-edges");
         let mut mesh = cube();
         let mut shader = plain_shader();
         shader.rounded_edge = 0.05;
+        shader.rounded_edge_roundness = 0.35;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
         let scene = scene_json(&packet);
         let material = item_of(&scene, "Material");
         let round = material["channels"]["roundEdges"]["v"].as_f64().unwrap();
         assert!((round - 0.05).abs() < 1e-6, "{round}");
-        assert_eq!(material["channels"]["roundEdgesRoundness"]["v"], 1.0);
+        let profile = material["channels"]["roundEdgesRoundness"]["v"]
+            .as_f64()
+            .unwrap();
+        assert!((profile - 0.35).abs() < 1e-6, "{profile}");
 
         let mut mesh = cube();
         let mut shader = plain_shader();
@@ -3368,11 +3596,11 @@ mod tests {
         }
     }
 
-    /// A non-white Coat Tint and a non-zero Diffuse Roughness have no channel
-    /// of their own in tetopath; the packet reports them instead of dropping
-    /// them silently.
+    /// A non-white Coat Tint has no channel in tetopath and is reported;
+    /// Diffuse Roughness reaches its own channels, so the diffuse lobe becomes
+    /// Oren-Nayar and the glossy roughness is untouched.
     #[test]
-    fn a_coat_tint_and_diffuse_roughness_are_reported() {
+    fn a_coat_tint_is_reported_and_diffuse_roughness_selects_oren_nayar() {
         let dir = temp_dir("openpbr-reports");
         let mut mesh = cube();
         let mut shader = plain_shader();
@@ -3392,14 +3620,48 @@ mod tests {
         let notes = &packet.report.unsupported;
         assert!(notes.iter().any(|n| n.contains("Coat Tint")), "{notes:?}");
         assert!(
-            notes.iter().any(|n| n.contains("Diffuse Roughness")),
-            "{notes:?}"
+            !notes.iter().any(|n| n.contains("Diffuse Roughness")),
+            "diffuse roughness is applied now: {notes:?}"
+        );
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        assert_eq!(
+            material["channels"]["diffuseModel"]["v"],
+            serde_json::json!("OrenNayar")
+        );
+        let got = material["channels"]["diffuseRoughness"]["v"]
+            .as_f64()
+            .expect("a number");
+        assert!((got - 0.4).abs() < 1e-6, "{got} != 0.4");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// tetopath's `diffuseRoughness` is inline-only, so a texture or node on
+    /// Diffuse Roughness is reported and the lobe stays Lambert rather than
+    /// drawing the wrong sigma.
+    #[test]
+    fn a_textured_diffuse_roughness_is_reported_and_stays_lambert() {
+        let dir = temp_dir("diffuse-roughness-texture");
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        let image = push_image(&mut shader, "/textures/diffuse.png", false, 0, -1);
+        shader.inputs[Input::DiffuseRoughness as usize] = image;
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("Diffuse Roughness")),
+            "{:?}",
+            packet.report
         );
         let scene = scene_json(&packet);
         let material = item_of(&scene, "Material");
         assert!(
             material["channels"].get("diffuseModel").is_none(),
-            "the diffuse lobe stays Lambert"
+            "the lobe stays Lambert"
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -5028,6 +5290,7 @@ mod tests {
                 shadow_softness: 0.0,
                 shadow_bias: 0.0,
                 two_sided: false,
+                bounce_card: false,
                 role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: true,
                 visible_to_refraction: true,
@@ -5057,6 +5320,7 @@ mod tests {
                 shadow_softness: 0.0,
                 shadow_bias: 0.0,
                 two_sided: false,
+                bounce_card: false,
                 role: operandi_core::camera_light::LightRole::Other,
                 visible_to_reflection: true,
                 visible_to_refraction: true,
@@ -5187,6 +5451,7 @@ mod tests {
         area.shadow_softness = 0.5;
         area.shadow_bias = 0.01;
         area.two_sided = true;
+        area.bounce_card = true;
         area.role = operandi_core::camera_light::LightRole::Key;
         let mut point = light(LightShape::Point { radius: 0.05 }, [1.0; 3]);
         point.shadow_samples = 3;
@@ -5201,6 +5466,7 @@ mod tests {
         assert_eq!(area["channels"]["shadowSoftness"]["v"], 0.5);
         assert_eq!(area["channels"]["shadowBias"]["v"], 0.01);
         assert_eq!(area["channels"]["twoSided"]["v"], true);
+        assert_eq!(area["channels"]["bounceCard"]["v"], true);
         assert_eq!(area["channels"]["role"]["v"], "Key");
         let point = item_of(&scene, "PointLight");
         assert_eq!(point["channels"]["shadowSamples"]["v"], 3);
@@ -5209,6 +5475,25 @@ mod tests {
             point["channels"].get("twoSided").is_none(),
             "two-sided is an area-light row"
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A sun is a light kind and a rig role in tetopath: its role is "Sun"
+    /// whatever the Operandi rig row says. A bounce card travels as its own
+    /// flag.
+    #[test]
+    fn a_sun_is_tetopaths_sun_role() {
+        let mut sun = light(LightShape::Sun { angle: 0.0 }, [1.0; 3]);
+        sun.role = operandi_core::camera_light::LightRole::Rim;
+        sun.bounce_card = true;
+        let mut settings = settings();
+        settings.lights = Some(vec![sun]);
+        let dir = temp_dir("sun-role");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sun = item_of(&scene, "SunLight");
+        assert_eq!(sun["channels"]["role"]["v"], "Sun");
+        assert_eq!(sun["channels"]["bounceCard"]["v"], true);
         fs::remove_dir_all(dir).ok();
     }
 
@@ -5487,6 +5772,9 @@ mod tests {
             fixed_radius: 1.0,
             box_limit: 1.0,
             variant: 0,
+            polyhedron: 0,
+            surface: 0,
+            planar_kind: 0,
             rotate: false,
             rotation_axis: [0.0, 0.0, 1.0],
             rotation_angle: 0.0,
@@ -5495,6 +5783,7 @@ mod tests {
             name: "Bulb".into(),
             material: String::new(),
             shader: None,
+            warps: Vec::new(),
             placement_problem: None,
         }
     }
@@ -5636,6 +5925,8 @@ mod tests {
         settings.sdfs = vec![operandi_cycles::RenderSdf {
             program: 1,
             iterations: 5,
+            // The Menger fold period rides julia_c[0].
+            julia_c: [1.8, 0.6, 0.2, 0.2],
             ..bulb()
         }];
         let dir = temp_dir("sdf-menger");
@@ -5644,6 +5935,7 @@ mod tests {
         let sdf = item_of(&scene, "OslSdf");
         assert_eq!(sdf["channels"]["program"]["v"], json!(1));
         assert_eq!(sdf["channels"]["iterations"]["v"], json!(5));
+        assert_eq!(sdf["channels"]["foldOffset"]["v"], json!(1.8));
         fs::remove_dir_all(dir).ok();
     }
 
@@ -5695,6 +5987,27 @@ mod tests {
     }
 
     #[test]
+    fn a_warp_stack_reaches_the_packet_as_one_versioned_string() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            warps: vec![
+                SdfWarp::of_kind(WarpKind::Mirror),
+                SdfWarp::of_kind(WarpKind::Twist),
+            ],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-warps");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(
+            sdf["channels"]["warps"]["v"],
+            json!("v1;mirror:xy;twist:y:30")
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_kleinian_reaches_the_packet_with_its_rows() {
         let mut settings = settings();
         settings.sdfs = vec![operandi_cycles::RenderSdf {
@@ -5720,6 +6033,181 @@ mod tests {
     }
 
     #[test]
+    fn an_apollonian_reaches_the_packet_with_its_rows() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 12,
+            iterations: 12,
+            bounds_min: [-2.0; 3],
+            bounds_max: [2.0; 3],
+            julia_c: [1.0, 1.0, 1.0, 0.0],
+            min_radius: 0.01,
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-12");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(12));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(12));
+        assert_eq!(sdf["channels"]["inversionRadius"]["v"], json!(1.0));
+        assert_eq!(sdf["channels"]["similarityScale"]["v"], json!(2.0));
+        assert_eq!(sdf["channels"]["minRadius"]["v"], json!(0.01));
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([1.0, 1.0, 1.0]));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_koch_prism_reaches_the_packet_with_its_half_thickness() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 13,
+            iterations: 12,
+            julia_c: [0.25, 0.0, 0.0, 0.0],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-13");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(13));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(12));
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([0.25, 0.0, 0.0]));
+        assert_eq!(sdf["channels"]["halfThickness"]["v"], json!(0.25));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_polyhedral_kifs_reaches_the_packet_with_its_solid() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 14,
+            iterations: 10,
+            fold_scale: 2.0,
+            julia_c: [1.6, -0.8, -0.8, 0.0],
+            polyhedron: 3,
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-14");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(14));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(10));
+        assert_eq!(sdf["channels"]["foldScale"]["v"], json!(2.0));
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([1.6, -0.8, -0.8]));
+        assert_eq!(sdf["channels"]["polyhedron"]["v"], json!(3));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_koch_surface_reaches_the_packet_with_its_shell_thickness() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 15,
+            iterations: 12,
+            julia_c: [0.05, 0.0, 0.0, 0.0],
+            bounds_min: [-0.8; 3],
+            bounds_max: [0.8; 3],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-15");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(15));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(12));
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([0.05, 0.0, 0.0]));
+        assert_eq!(sdf["channels"]["halfThickness"]["v"], json!(0.05));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_bicomplex_julia_reaches_the_packet_with_its_constant_and_slice() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 16,
+            iterations: 12,
+            bailout: 2.0,
+            julia_c: [0.0, 0.4, 0.0, 0.0],
+            // scene_sdfs puts the item's `slice_w` in this slot.
+            fixed_radius: 0.1,
+            step_scale: 0.6,
+            bounds_min: [-2.0; 3],
+            bounds_max: [2.0; 3],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-16");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(16));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(12));
+        // The packet's colour channel carries x/y/z; juliaW carries c.w.
+        assert_eq!(sdf["channels"]["juliaC"]["v"], json!([0.0, 0.4, 0.0]));
+        assert_eq!(sdf["channels"]["juliaW"]["v"], json!(0.0));
+        assert_eq!(sdf["channels"]["fixedRadius"]["v"], json!(0.1));
+        assert_eq!(sdf["channels"]["stepScale"]["v"], json!(0.6));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_periodic_surface_reaches_the_packet_with_its_kind_frequency_and_shell() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 17,
+            // The frequency rides the power slot.
+            power: 2.5,
+            julia_c: [0.15, 0.0, 0.0, 0.0],
+            surface: 2,
+            step_scale: 0.5,
+            bounds_min: [-3.2; 3],
+            bounds_max: [3.2; 3],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-17");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(17));
+        assert_eq!(sdf["channels"]["power"]["v"], json!(2.5));
+        assert_eq!(sdf["channels"]["halfThickness"]["v"], json!(0.15));
+        // The kind is its own channel; tetopath reads it from the same lane
+        // as the quaternion variant.
+        assert_eq!(sdf["channels"]["surfaceKind"]["v"], json!(2));
+        assert_eq!(sdf["channels"]["stepScale"]["v"], json!(0.5));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_planar_relief_reaches_the_packet_with_its_set_and_slab() {
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            program: 18,
+            iterations: 32,
+            bailout: 2.0,
+            julia_c: [0.2, 0.0, 0.0, 0.0],
+            planar_kind: 3,
+            step_scale: 0.5,
+            bounds_min: [-2.5, -2.0, -0.3],
+            bounds_max: [1.5, 1.5, 0.3],
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-program-18");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        assert_eq!(sdf["channels"]["program"]["v"], json!(18));
+        assert_eq!(sdf["channels"]["iterations"]["v"], json!(32));
+        assert_eq!(sdf["channels"]["bailout"]["v"], json!(2.0));
+        assert_eq!(sdf["channels"]["halfThickness"]["v"], json!(0.2));
+        // The set is its own channel, like the periodic surface's kind.
+        assert_eq!(sdf["channels"]["planarKind"]["v"], json!(3));
+        assert_eq!(sdf["channels"]["stepScale"]["v"], json!(0.5));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_julia_and_a_mandelbox_reach_the_packet_with_their_rows() {
         let mut julia_settings = settings();
         julia_settings.sdfs = vec![operandi_cycles::RenderSdf {
@@ -5727,6 +6215,7 @@ mod tests {
             power: 2.0,
             julia_c: [-0.2, 0.6, 0.2, 0.2],
             variant: 3,
+            polyhedron: 0,
             ..bulb()
         }];
         let dir = temp_dir("sdf-julia");

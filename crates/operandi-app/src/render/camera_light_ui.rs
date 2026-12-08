@@ -2200,6 +2200,17 @@ impl Operandi {
                 "Names this light's part in the rig (presets balance Key, Fill and Rim); \
                  rendering does not depend on it",
             );
+        let mut bounce = l.bounce_card;
+        self.probe_light_row(&edit(LightEdit::BounceCard(bounce)));
+        if crate::option_row::check(ui, "Bounce Card", &mut bounce)
+            .on_hover_text(
+                "A helper card that bounces light into the scene instead of lighting it \
+                 directly (tetopath only; Cycles has no bounce-card flag)",
+            )
+            .changed()
+        {
+            self.run_light(edit(LightEdit::BounceCard(bounce)));
+        }
     }
 
     /// tetopath's soft-shadow quality rows. Cycles derives soft shadows from

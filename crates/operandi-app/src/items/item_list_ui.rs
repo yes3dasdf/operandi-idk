@@ -36,11 +36,18 @@ pub(crate) fn item_catalog() -> crate::add_browser::Catalog {
             | AddItemKind::Quaternion
             | AddItemKind::Sierpinski
             | AddItemKind::Bicomplex
+            | AddItemKind::BicomplexJulia
             | AddItemKind::BulbJulia
             | AddItemKind::BurningShip
             | AddItemKind::Celtic
             | AddItemKind::Mandelbar
-            | AddItemKind::Kleinian => "tree-sdf",
+            | AddItemKind::Kleinian
+            | AddItemKind::Apollonian
+            | AddItemKind::Koch
+            | AddItemKind::KochSurface
+            | AddItemKind::PeriodicSurface
+            | AddItemKind::PlanarRelief
+            | AddItemKind::Polyhedral => "tree-sdf",
             // Placeholder icon: tree-group (Locator).
             AddItemKind::Locator => "tree-group",
             AddItemKind::Environment => "tree-environment",
@@ -121,16 +128,23 @@ pub(crate) const CATEGORIES: [(&str, &[Entry]); 6] = [
     (
         "SDF",
         &[
+            ("Apollonian", AddItemKind::Apollonian),
             ("Bicomplex", AddItemKind::Bicomplex),
+            ("Bicomplex Julia", AddItemKind::BicomplexJulia),
             ("Burning Ship", AddItemKind::BurningShip),
             ("Celtic", AddItemKind::Celtic),
             ("Julia", AddItemKind::Julia),
             ("Kleinian", AddItemKind::Kleinian),
+            ("Koch Snowflake", AddItemKind::Koch),
+            ("Koch Surface", AddItemKind::KochSurface),
             ("Mandelbar", AddItemKind::Mandelbar),
             ("Mandelbox", AddItemKind::Mandelbox),
             ("Mandelbulb", AddItemKind::Mandelbulb),
             ("Mandelbulb Julia", AddItemKind::BulbJulia),
             ("Menger Sponge", AddItemKind::MengerSponge),
+            ("Periodic Surface", AddItemKind::PeriodicSurface),
+            ("Planar Relief", AddItemKind::PlanarRelief),
+            ("Polyhedral KIFS", AddItemKind::Polyhedral),
             ("Quaternion", AddItemKind::Quaternion),
             ("Sierpinski", AddItemKind::Sierpinski),
         ],
