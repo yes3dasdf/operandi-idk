@@ -11,6 +11,14 @@ use std::time::{Duration, Instant};
 
 /// RP-Q3: the sample target a preview refines to.
 pub const DEFAULT_SAMPLES: u32 = 256;
+/// Phase C2: the quick generation a playing timeline gets. Each posed frame
+/// restarts the film, so 16 samples is a compromise: enough to read the
+/// shape, little enough to finish between playhead steps.
+pub const DEFAULT_PLAYBACK_SAMPLES: u32 = 16;
+/// The quickest a playback follow restarts the render. A warm Metal
+/// generation shows its first frame in about 30 ms, so 80 ms is roughly
+/// twelve poses a second: enough for a slow breath, and never a busy loop.
+pub const PLAYBACK_INTERVAL: Duration = Duration::from_millis(80);
 /// RP-Q3: adaptive sampling noise threshold.
 pub const DEFAULT_THRESHOLD: f32 = 0.05;
 /// The Preview's own adaptive minimum; matches the Render item's default
@@ -293,6 +301,10 @@ pub struct Options {
     pub full_resolution: bool,
     pub light_paths: LightPaths,
     pub automatic_updates: bool,
+    /// Phase C2: while the timeline plays, restart the Preview on each pose
+    /// at Playback Samples, so an animated fractal breathes instead of
+    /// stepping at the 5 Hz scene check.
+    pub follow_playhead: bool,
     pub threads: Threads,
     pub only_selected: bool,
     pub only_visible: bool,
@@ -307,6 +319,7 @@ impl Default for Options {
             full_resolution: false,
             light_paths: LightPaths::default(),
             automatic_updates: true,
+            follow_playhead: true,
             threads: Threads::Multiple,
             only_selected: false,
             only_visible: true,
@@ -349,6 +362,10 @@ pub struct Saved {
     /// The Preview's adaptive minimum samples (tetopath `adaptiveMinSamples`);
     /// the Quality presets set it with the other two.
     pub adaptive_min_samples: u32,
+    /// Phase C2: while the timeline plays, the Preview follows the playhead
+    /// on a quick generation at this many samples. A Preview setting, not a
+    /// scene setting.
+    pub playback_samples: u32,
     pub denoise: bool,
     /// Opt-in MetalFX temporal denoise (macOS 26+ and M3 or newer). Off by
     /// default; `denoise` turns the step on, this picks the method.
@@ -378,6 +395,7 @@ impl Default for Saved {
             samples: DEFAULT_SAMPLES,
             threshold: DEFAULT_THRESHOLD,
             adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
+            playback_samples: DEFAULT_PLAYBACK_SAMPLES,
             denoise: true,
             denoise_metalfx: false,
             exposure_ev: 0.0,
@@ -398,6 +416,7 @@ impl Saved {
             && (1..=1_000_000).contains(&self.samples)
             && (0.0..=1.0).contains(&self.threshold)
             && (1..=1_000_000).contains(&self.adaptive_min_samples)
+            && (1..=1_000_000).contains(&self.playback_samples)
             && self.exposure_ev.is_finite()
             && (-20.0..=20.0).contains(&self.exposure_ev)
             && self.dither_strength.is_finite()
@@ -1229,17 +1248,20 @@ mod tests {
         let path = dir.join("preview.json");
         let s = Saved {
             samples: 64,
+            playback_samples: 12,
             exposure_ev: 2.5,
             position: Some([10., 20.]),
             ..Default::default()
         };
         s.save(&path).unwrap();
         assert_eq!(Saved::load(&path), s);
-        // An older file without the exposure field opens at 0 EV.
+        // An older file without the exposure field opens at 0 EV, and one
+        // without Playback Samples at the default quick generation.
         std::fs::write(&path, br#"{"version":1,"samples":64}"#).unwrap();
         let old = Saved::load(&path);
         assert_eq!(old.samples, 64);
         assert_eq!(old.exposure_ev, 0.0);
+        assert_eq!(old.playback_samples, DEFAULT_PLAYBACK_SAMPLES);
         assert!(!old.denoise_metalfx, "MetalFX is opt-in");
         assert!(!old.dither, "Dither is off by default");
         assert_eq!(old.dither_strength, 1.0);
@@ -1257,6 +1279,9 @@ mod tests {
         assert!(!bad.valid(), "dither strength is limited to 0..1");
         bad.dither_strength = f32::NAN;
         assert!(!bad.valid());
+        bad.dither_strength = 1.0;
+        bad.playback_samples = 0;
+        assert!(!bad.valid(), "playback needs at least one sample");
         let display = Saved {
             dither: true,
             dither_strength: 0.25,

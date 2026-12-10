@@ -12,9 +12,10 @@ remaining public families (Kleinian, Apollonian, Section 5); none of those is
 implemented. The rendered icon and box picking are in place, and the SDF
 presentation check (item 18 of
 [TETOPATH_PREVIEW_GUI_QA.md](../TETOPATH_PREVIEW_GUI_QA.md)) is recorded
-there; the icon still needs the maintainer's visual approval. Phase C
-(breathing in the Preview, including its create/key/play/scrub checklist)
-remains. Nothing is claimed as working that is still unchecked below.
+there; the icon still needs the maintainer's visual approval. Phase C's
+live playhead follow (C2) is implemented; its create/key/play/scrub GUI
+checklist remains. Nothing is claimed as working that is still unchecked
+below.
 
 **Related:** [tetopath-procedural-scenes.md](tetopath-procedural-scenes.md),
 [tetopath-live-renderer.md](tetopath-live-renderer.md),
@@ -406,19 +407,35 @@ motion reads as noise.
 
 ### 4.5 Making the live Preview smooth
 
-The Preview checks the scene every 200 ms and restarts when it changed, so
-today's live view updates at roughly 5 Hz, not 24. That is fine for judging
-the shape and framing, and it is still "smooth" for a slow breath. It is not
-a 24 fps preview. Two options:
+The ordinary path checks the scene every 200 ms and restarts after a 120 ms
+settle, so the live view updates at roughly 5 Hz. That is fine for judging a
+still, and it is what scrubbing and Automatic Updates still use. While the
+timeline *plays*, Phase C2 follows the playhead instead:
 
-- **First slice:** accept the 5 Hz preview; use the frame-range render for
-  the final. Add a "Follow Playhead" note to the Preview toolbar so nobody
-  expects real-time playback.
-- **Later (Phase C2):** follow the playhead on every animation tick with a
-  dedicated low-spp preview generation, and coalesce: at most one generation
-  in flight; when a newer frame arrives, cancel/restart. This needs a way to
-  tell the live session "same scene, new SDF values, reset film" without
-  rebuilding mesh payloads, and a preview sample cap for playback.
+- **Follow Playhead While Playing** (Options, on by default; needs
+  Automatic Updates) makes the Preview start a new generation whenever the
+  posed scene differs from the one on screen, without the 200 ms check or
+  the settle wait.
+- **Playback Samples** (Preview Settings, default 16) caps those
+  generations. It is a ceiling: a lower **Samples** setting still wins, and
+  the adaptive minimum cannot outlast it.
+- At most one generation is in flight. A follow waits until the generation
+  on screen has shown a frame, so a slow scene keeps the previous pose
+  rather than a blank window, and cancels/restarts only then.
+- Restarts are at least 80 ms apart (`PLAYBACK_INTERVAL`), so a fast UI
+  frame rate cannot start generations in a busy loop. On this machine a
+  changed Mandelbulb pose reaches its first frame in a median 56 ms
+  (49–85 ms after the cold first pose; `playback_plan_rebuild_sweep`). The
+  follow therefore reaches about 12 poses a second, which reads as a smooth
+  slow breath.
+
+Each pose is still a full live generation: tetopath classifies `OslSdf`
+field changes as geometry, so the plan is rebuilt. The app's packet
+translation (including the scene's meshes) also runs again; a scene with
+heavy meshes should keep Follow Playhead off or expect a lower rate. The
+frame-range render remains the way to get a clean final. With Automatic
+Updates off, playback changes the scene but the Preview waits for Reset
+Render, exactly as an ordinary edit does.
 
 ---
 
@@ -537,8 +554,17 @@ escape radius. Add, undo/redo and save/reopen are covered in `sdf_items.rs`.
       poses the document, `renders_differently` compares the SDF, and
       `a_keyed_sdf_value_restarts_the_preview` locks it. Playback is the
       same path, one posed frame at a time.
-- [ ] Optional C2: live preview follows the playhead (Section 4.5), with a
-      playback sample cap and one in-flight generation.
+- [x] C2: the live Preview follows the playhead (Section 4.5). The Preview
+      Settings' **Playback Samples** cap (default 16) and the Options'
+      **Follow Playhead While Playing** switch (on by default, needs
+      Automatic Updates) drive `preview_ui::follow_playhead`: at most one
+      generation in flight, the previous pose kept until a frame arrives,
+      and no restart closer than `PLAYBACK_INTERVAL` (80 ms). Tests:
+      `playback_follows_the_playhead_at_the_playback_cap`,
+      `playback_follow_waits_for_the_first_frame`,
+      `playback_samples_is_a_cap_not_a_new_target`; the ignored
+      `playback_plan_rebuild_sweep` measured median 56 ms to a new pose's
+      first frame (49–85 ms warm) at 640×360/16 spp.
 - [x] A focused test: a keyed `power` curve at frames 0/24/48 gives three
       different posed values (the ones `scene_sdfs` reads); frame 0 and frame
       96 match when Cycle is on (`sdf_items.rs`). A second test builds a
@@ -550,8 +576,11 @@ escape radius. Add, undo/redo and save/reopen are covered in `sdf_items.rs`.
 **Acceptance criteria**
 
 8. With Automatic Updates on, playing the range changes the rendered fractal
-   over time; with it off, the picture waits for Apply. Scrubbing to a frame
-   shows that frame's shape. A saved and reopened scene breathes the same.
+   over time; with it off, the picture waits for Reset Render (the Preview
+   has no separate Apply). Scrubbing to a frame shows that frame's shape
+   after the ordinary check and settle. A saved and reopened scene breathes
+   the same. The follow and cap are covered by the tests above; the create,
+   key, play and scrub gesture itself is still on the GUI checklist.
 
 ### Phase D — Cycles honesty and docs
 
@@ -1057,12 +1086,16 @@ transform can silently become a different shape.
    detail: whether an SDF without a stored material tag should get a generated
    material entry when the tag is first assigned, as Set Material does for
    polygons.
-4. **Preview pacing.** 5 Hz may look stepped on a 4 s breath. Decide whether
-   Phase C2 (playhead-following live preview) is in the first slice; measure
-   the cost of a plan rebuild and a GPU upload per frame before promising it.
+4. **Preview pacing.** Resolved by C2: the live Preview follows the playhead
+   at up to one pose per 80 ms, and `playback_plan_rebuild_sweep` measured a
+   median 56 ms to a changed Mandelbulb pose's first frame (49–85 ms warm,
+   640×360/16 spp). A heavy mesh scene still re-translates its packet per
+   pose, so the follow is bounded by the sample cap and the one-generation
+   rule rather than promised at 24 fps.
 5. **Sample budget.** Each frame restarts the film. At 16 spp the preview
-   will be noisy; at 256 spp it will not keep up. A playback sample cap
-   (e.g. 8–16 spp) is a Preview setting, not a scene setting.
+   is noisy; at 256 spp it will not keep up. **Playback Samples** is a saved
+   Preview setting (default 16) and a ceiling under the normal Samples, so
+   the user can trade noise for rate without touching the scene.
 6. **Loops.** Operandi's Cycle option and the raised-cosine values must
    agree at the seam. Test frame 0 vs frame N, and do not render both.
 7. **Scene format.** A new optional field on `Item` needs a native version

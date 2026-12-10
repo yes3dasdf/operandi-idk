@@ -258,6 +258,10 @@ pub(crate) struct PreviewState {
     applied_serial: u64,
     last_scene: Option<operandi_core::Scene>,
     last_check: Option<Instant>,
+    /// Phase C2: when the last playback follow restarted the render, so a
+    /// fast UI frame rate cannot start generations faster than
+    /// `preview::PLAYBACK_INTERVAL`.
+    playback_restart: Option<Instant>,
     /// A final render paused the preview; resume it when that ends.
     pub(crate) held_for_final: bool,
     /// Shift+wheel image zoom (picture pixels to screen pixels), `None` =
@@ -318,6 +322,7 @@ impl Default for PreviewState {
             applied_serial: 0,
             last_scene: None,
             last_check: None,
+            playback_restart: None,
             held_for_final: false,
             image_zoom: None,
             image_pan: Vec2::ZERO,
@@ -606,6 +611,7 @@ impl Operandi {
         p.settings_open = false;
         p.kernel_open = false;
         p.last_scene = None;
+        p.playback_restart = None;
         p.elapsed.reset();
         self.save_preview_settings();
     }
@@ -698,6 +704,15 @@ impl Operandi {
         })
     }
 
+    /// Phase C2: the Preview follows the playhead while the timeline plays.
+    /// Automatic Updates must be on and Follow Playhead ticked; it also
+    /// turns on the Playback Samples cap for every request.
+    fn following_playback(&self) -> bool {
+        self.preview.options.automatic_updates
+            && self.preview.options.follow_playhead
+            && self.editor.anim.playing.is_some()
+    }
+
     /// What the preview should render now, from the window, the options
     /// and the scene.
     pub(crate) fn preview_request(&self) -> Option<Request> {
@@ -734,6 +749,21 @@ impl Operandi {
             (view, w.clamp(16, 8192), h.clamp(16, 8192))
         };
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // Phase C2: a playing timeline gets quick generations. The cap is a
+        // ceiling, so a lower Samples setting still wins, and the adaptive
+        // minimum can never ask for more than the cap.
+        let following = self.following_playback();
+        let asked = if following {
+            p.saved.playback_samples.min(p.saved.samples)
+        } else {
+            p.saved.samples
+        };
+        let samples = self.editor.scene.render.preview_samples(asked.max(1));
+        let adaptive_min_samples = if following {
+            p.saved.adaptive_min_samples.min(samples)
+        } else {
+            p.saved.adaptive_min_samples
+        };
         Some(Request {
             width,
             height,
@@ -741,9 +771,9 @@ impl Operandi {
             camera: p.locked.as_ref().map_or(base.camera, |l| l.camera),
             // RI-P01/P02: the Render item's Convergence Target and Max
             // Render Time.
-            samples: self.editor.scene.render.preview_samples(p.saved.samples),
+            samples,
             threshold: p.saved.threshold,
-            adaptive_min_samples: p.saved.adaptive_min_samples,
+            adaptive_min_samples,
             denoise: p.saved.denoise,
             denoise_metalfx: p.saved.denoise_metalfx,
             time_limit: self.editor.scene.render.preview_seconds() as f32,
@@ -952,6 +982,18 @@ impl Operandi {
         {
             self.save_preview_settings();
         }
+        // Phase C2: while the timeline plays, follow the playhead on its own
+        // quick generations. The 200 ms scene check and settle wait would
+        // make the picture step at about 5 Hz; the follow path only restarts
+        // once the generation on screen has a frame, so a slow scene still
+        // shows something. A paused Preview keeps its picture and catches up
+        // on Resume through the ordinary path.
+        if self.following_playback() && self.preview.status() != Status::Paused {
+            self.take_preview_pictures(ctx, now);
+            self.follow_playhead(ctx, now);
+            return;
+        }
+        self.preview.playback_restart = None;
         // Scene changes.
         if self
             .preview
@@ -959,17 +1001,7 @@ impl Operandi {
             .is_none_or(|t| now.duration_since(t) >= SCENE_CHECK)
         {
             self.preview.last_check = Some(now);
-            let changed = self
-                .preview
-                .last_scene
-                .as_ref()
-                .is_none_or(|s| preview::renders_differently(s, &self.editor.scene));
-            if changed {
-                if self.preview.last_scene.is_some() {
-                    self.preview.scene_serial += 1;
-                }
-                self.preview.last_scene = Some(self.editor.scene.clone());
-            }
+            self.note_preview_scene_change();
         }
         // Start over when the wanted render differs, once it has settled.
         if self.preview.request.is_some()
@@ -991,6 +1023,53 @@ impl Operandi {
             ctx.request_repaint_after(SETTLE);
         }
         self.take_preview_pictures(ctx, now);
+    }
+
+    /// Notes the scene the Preview shows. True when it differs from the last
+    /// one noted; the playback follower only calls it when it may restart,
+    /// so a change it cannot show yet is not lost.
+    fn note_preview_scene_change(&mut self) -> bool {
+        let changed = self
+            .preview
+            .last_scene
+            .as_ref()
+            .is_none_or(|s| preview::renders_differently(s, &self.editor.scene));
+        if changed {
+            if self.preview.last_scene.is_some() {
+                self.preview.scene_serial += 1;
+            }
+            self.preview.last_scene = Some(self.editor.scene.clone());
+        }
+        changed
+    }
+
+    /// Phase C2: start a quick generation on the newest posed scene. It waits
+    /// until the generation on screen has a frame (replacing a blank window
+    /// with another blank one helps nobody) and never restarts faster than
+    /// `preview::PLAYBACK_INTERVAL`.
+    fn follow_playhead(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.render.busy() {
+            // A final render holds the Preview; release_preview_after_final
+            // restarts it at the current pose.
+            return;
+        }
+        if let Some(job) = &self.preview.job
+            && !job.full
+        {
+            return;
+        }
+        if let Some(since) = self.preview.playback_restart {
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed < preview::PLAYBACK_INTERVAL {
+                ctx.request_repaint_after(preview::PLAYBACK_INTERVAL - elapsed);
+                return;
+            }
+        }
+        if !self.note_preview_scene_change() {
+            return;
+        }
+        self.preview.playback_restart = Some(now);
+        self.restart_preview();
     }
 
     fn take_preview_pictures(&mut self, ctx: &egui::Context, now: Instant) {
@@ -1846,6 +1925,15 @@ impl Operandi {
             "Automatic Geometry Updates",
         )
         .on_hover_text("Off: edits show after Reset Render, or pausing and resuming");
+        ui.add_enabled_ui(self.preview.options.automatic_updates, |ui| {
+            ui.checkbox(
+                &mut self.preview.options.follow_playhead,
+                "Follow Playhead While Playing",
+            )
+            .on_hover_text(
+                "While the timeline plays, restart the Preview on each pose at Playback Samples",
+            );
+        });
         ui.separator();
         let threads = &mut self.preview.options.threads;
         ui.radio_value(threads, Threads::Multiple, "Use Multiple Threads")
@@ -1979,6 +2067,15 @@ impl Operandi {
                             Unit::Count,
                             1..=1_000_000,
                             "Fewest samples the adaptive gate takes before a pixel may stop; only used while Noise Threshold is above 0",
+                        );
+                        rows::number_d(
+                            ui,
+                            "Playback Samples",
+                            &mut s.playback_samples,
+                            d.playback_samples,
+                            Unit::Count,
+                            1..=65_536,
+                            "While the timeline plays, the Preview follows the playhead at this many samples; 16 keeps it quick, a higher value is smoother per pose",
                         );
                         rows::check_d(
                             ui,
@@ -2740,6 +2837,95 @@ mod tests {
             a.preview.scene_serial
         );
         a.close_preview();
+    }
+
+    #[test]
+    fn playback_follows_the_playhead_at_the_playback_cap() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        SLOW.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (mut a, ctx) = app();
+        a.open_preview();
+        a.poll_preview(&ctx);
+        a.preview_status_click();
+        settle(&mut a, &ctx, |a| {
+            a.preview.picture.as_ref().is_some_and(|p| p.coarse)
+        });
+        assert_eq!(a.preview.request.as_ref().unwrap().samples, 256);
+
+        let old = Arc::clone(&a.preview.job.as_ref().unwrap().control);
+        a.editor.anim.playing = Some(false);
+        a.editor.scene.items[0].transform.translation.x += 1.0;
+        a.poll_preview(&ctx);
+
+        // One generation in flight: the picture on screen was replaced.
+        assert!(old.cancelled(), "the superseded generation is cancelled");
+        let job = a.preview.job.as_ref().expect("the follow started a job");
+        assert!(!Arc::ptr_eq(&job.control, &old));
+        let request = a.preview.request.as_ref().unwrap();
+        assert_eq!(
+            request.samples,
+            preview::DEFAULT_PLAYBACK_SAMPLES,
+            "playback restarts on the quick generation"
+        );
+        assert!(
+            request.adaptive_min_samples <= request.samples,
+            "the adaptive minimum cannot outlast the cap"
+        );
+        assert!(!a.preview.finished, "the new generation is running");
+
+        a.editor.anim.playing = None;
+        a.close_preview();
+        SLOW.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The follow coalesces: a generation that has not shown a frame yet is
+    /// left alone, so a slow scene keeps showing the previous pose instead of
+    /// a blank window.
+    #[test]
+    fn playback_follow_waits_for_the_first_frame() {
+        let (mut a, ctx) = app();
+        a.preview.request = Some(a.preview_request().unwrap());
+        let (_tx, rx) = mpsc::channel();
+        let control = Arc::new(RenderControl::default());
+        a.preview.job = Some(Job {
+            control: Arc::clone(&control),
+            rx,
+            full: false,
+            seen: 0,
+        });
+        a.editor.anim.playing = Some(false);
+        a.editor.scene.items[0].transform.translation.x += 1.0;
+        a.poll_preview(&ctx);
+        assert!(!control.cancelled(), "the first frame is still coming");
+        assert!(a.preview.job.is_some());
+    }
+
+    /// Playback Samples is a ceiling, and only while the timeline plays with
+    /// Follow Playhead and Automatic Updates on.
+    #[test]
+    fn playback_samples_is_a_cap_not_a_new_target() {
+        let (mut a, _ctx) = app();
+        a.preview.area_pixels = [640, 360];
+        a.preview.saved.samples = 256;
+        a.preview.saved.playback_samples = 12;
+        a.preview.saved.adaptive_min_samples = 32;
+        assert_eq!(a.preview_request().unwrap().samples, 256);
+        assert_eq!(a.preview_request().unwrap().adaptive_min_samples, 32);
+
+        a.editor.anim.playing = Some(false);
+        let capped = a.preview_request().unwrap();
+        assert_eq!(capped.samples, 12);
+        assert_eq!(capped.adaptive_min_samples, 12);
+        // A lower Samples setting still wins.
+        a.preview.saved.samples = 8;
+        assert_eq!(a.preview_request().unwrap().samples, 8);
+        // Either switch turns the follow and its cap off.
+        a.preview.saved.samples = 256;
+        a.preview.options.follow_playhead = false;
+        assert_eq!(a.preview_request().unwrap().samples, 256);
+        a.preview.options.follow_playhead = true;
+        a.preview.options.automatic_updates = false;
+        assert_eq!(a.preview_request().unwrap().samples, 256);
     }
 
     #[test]

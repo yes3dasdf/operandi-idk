@@ -1021,6 +1021,62 @@ mod native {
         }
     }
 
+    /// C2 measurement: how fast a new SDF pose reaches its first frame
+    /// through the live path, so the playback follow's 80 ms gap is
+    /// grounded. Each pose changes `power`, finishes after the first frame
+    /// and reports that frame's latency.
+    ///
+    /// cargo test --release -p operandi-tetopath --features tetopath -- \
+    ///   playback_plan_rebuild_sweep --ignored --nocapture
+    #[test]
+    #[ignore = "needs a Metal device; run with --ignored --nocapture"]
+    fn playback_plan_rebuild_sweep() {
+        crate::tests::use_installed_resources();
+        let mut scene = operandi_core::Scene::default();
+        scene
+            .add_sdf(operandi_core::sdf::SdfProgram::Mandelbulb, None)
+            .expect("an SDF item");
+        let mut firsts = Vec::new();
+        for step in 0..12 {
+            let mut settings = cube_settings(360);
+            settings.width = 640;
+            settings.height = 360;
+            settings.samples = 16;
+            settings.denoise = false;
+            settings.time_limit = 10.0;
+            settings.sdfs = operandi_render::scene_sdfs(&scene);
+            settings.sdfs[0].power = 3.0 + f64::from(step) * 0.4;
+            let control = RenderControl::default();
+            let started = Instant::now();
+            let mut first = None;
+            render_preview_live(
+                &[cube()],
+                &settings,
+                &control,
+                Backend::Metal,
+                |_| {},
+                |_| {
+                    if first.is_none() {
+                        first = Some(started.elapsed());
+                        control.finish();
+                    }
+                },
+                |_| {},
+            )
+            .expect("the playback pose renders");
+            let ms = first.map_or(f64::NAN, |d| d.as_secs_f64() * 1000.0);
+            firsts.push(ms);
+            println!("pose,{step},{ms:.1}");
+        }
+        firsts.sort_by(|a, b| a.total_cmp(b));
+        println!(
+            "playback first frame ms: min {:.1}, median {:.1}, max {:.1}",
+            firsts[0],
+            firsts[firsts.len() / 2],
+            firsts[firsts.len() - 1]
+        );
+    }
+
     /// The process's resident set in kilobytes. macOS and Linux both report
     /// `ps -o rss` in kB.
     fn resident_kb() -> u64 {

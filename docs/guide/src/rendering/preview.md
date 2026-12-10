@@ -12,6 +12,12 @@ The Preview starts paused, so opening it doesn't take the machine over. With **P
 
 The Preview looks through the scene's **Render Camera** unless you pick another camera in its toolbar. Editing the camera or the scene starts the render again from the first sample. A viewport zone can show the Preview instead of a floating window ([Windows and the Pie Menu](../interface/windows-pie.md)).
 
+## Following playback
+
+While the timeline plays, the Preview follows the playhead: each new pose starts a quick render through its **Playback Samples** cap, so an animated fractal or material changes in the window as it plays. **Options > Follow Playhead While Playing** controls this and is on by default; it needs **Automatic Geometry Updates**. With Automatic Updates off, playback changes the scene but the picture waits for **Reset Render**.
+
+The follow keeps one render in flight. A slow pose keeps the previous picture until its first frame arrives, and the Preview never restarts faster than about twelve times a second. Scrubbing the playhead uses the ordinary restart, a moment after the frame settles.
+
 ## The toolbar
 
 The row under the picture holds:

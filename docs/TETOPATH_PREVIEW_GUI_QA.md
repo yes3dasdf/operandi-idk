@@ -432,6 +432,30 @@ never an installed Operandi or a real user scene.
   control. A build without the `tetopath` feature opens the layout with the
   Preview's "not included" state and a disabled strip, not a crash.
 
+### Item 36, playback follows the playhead (2026-12-10)
+
+Not yet driven in the GUI pass; the follow and cap are covered by
+`playback_follows_the_playhead_at_the_playback_cap`,
+`playback_follow_waits_for_the_first_frame` and
+`playback_samples_is_a_cap_not_a_new_target`.
+
+- Add a Mandelbulb, key `power` 2 → 8 → 2 over frames 0/48/96 with smooth
+  keys, open the Preview and press Play. With **Automatic Geometry Updates**
+  and **Options > Follow Playhead While Playing** on, the fractal changes
+  continuously (about 12 poses a second) instead of stepping roughly three
+  times a second. The status bar's sample target reads the **Playback
+  Samples** value (16).
+- Turn Follow Playhead off: the picture still catches up, but at the
+  ordinary ~5 Hz restart. Turn Automatic Geometry Updates off: playback
+  leaves the picture alone until **Reset Render**.
+- Pause the Preview (status button) while the timeline plays: the picture
+  holds; Resume restarts at the current pose. Scrub while stopped: the
+  picture catches up after the settle.
+- Set **Playback Samples** to 8 and 32: the first pose is noisier and
+  cleaner; the normal **Samples** target is untouched. Set **Samples** below
+  the cap: the cap never raises it.
+- Close the Preview during playback and reopen it: no stale frame or crash.
+
 ### Phase 7 verification, outside the app (2026-12-10)
 
 The automated half of Phase 7 is green; the items above still need a person
