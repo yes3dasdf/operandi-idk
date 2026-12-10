@@ -1,0 +1,9 @@
+tetopath renderer source, maintained in this repository (hard fork).
+This file records the last refresh from an external working checkout by
+scripts/sync-tetopath.sh. The tree is the fork's source of truth; edit it in
+place rather than treating this as a read-only snapshot.
+source: /Volumes/build/devel/projects/tetopath
+commit: ee2086b4cb96
+tag:    operandi-pin-2026-12-04-2-gee2086b
+dirty:  10 path(s) uncommitted in the source checkout when synced
+synced: 2026-12-07T06:23:50Z

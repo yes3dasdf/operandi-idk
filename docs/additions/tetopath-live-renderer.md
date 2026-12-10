@@ -53,30 +53,32 @@ This stays short; the detail is in the sections below.
    unsupported material input, light and environment in the Preview's
    Engine Capabilities panel and renders their constant part; it never
    silently flattens a node graph (built 2026-12-03).
-4. **Source location (§8): one checkout, vendored for builds (2026-12-04).**
-   tetopath is its own Git repository at
-   `/Volumes/build/devel/projects/tetopath` (GitLab remote), committed as
-   `d5e940a` and tagged `operandi-pin-2026-12-04`. It stays the single
-   editable checkout. `scripts/sync-tetopath-vendor.sh` copies its working
-   tree into `vendor/tetopath` (and writes `VENDORED.txt`), which is what a
-   fresh clone builds: `scripts/build-tetopath.sh` copies that snapshot to
+4. **Source location (§8): the renderer is in-tree (updated 2026-12-10).**
+   tetopath was its own Git repository at
+   `/Volumes/build/devel/projects/tetopath` (GitLab remote), tagged
+   `operandi-pin-2026-12-04`, and its working tree was synced into this
+   repository. Since the hard fork
+   ([tetopath-replaces-cycles.md](tetopath-replaces-cycles.md)) the renderer
+   is this repository's own source: it lives in `renderer/tetopath`, which is
+   the source of truth and is edited in place. `PROVENANCE.txt` records the
+   last external checkout, commit and tag.
+   `scripts/build-tetopath.sh` copies the tree to
    `development/tetopath/src`, builds it and installs into
-   `development/tetopath/install`, leaving vendor untouched.
-   `OPERANDI_TETOPATH_SRC` selects a live checkout instead (the maintainer's
-   `development/tetopath/src` symlink does the same). Never edit tetopath
-   through the vendor copy, and keep the tag as the reproducible pin for
-   packaging. On macOS `scripts/bundle-dev.sh` turns the engine on when
-   `vendor/tetopath` is present and builds it on the first run; otherwise
-   `scripts/build-tetopath.sh` then `cargo build --features tetopath`.
+   `development/tetopath/install`, leaving the source untouched.
+   `OPERANDI_TETOPATH_SRC` selects another checkout instead (the maintainer's
+   `development/tetopath/src` symlink does the same), and
+   `scripts/sync-tetopath.sh` refreshes the tree from an external checkout
+   when one is wanted. On macOS `scripts/bundle-dev.sh` turns the engine on
+   when `renderer/tetopath` is present and builds it on the first run;
+   otherwise `scripts/build-tetopath.sh` then `cargo build --features tetopath`.
 
 **Immediate order of work:**
 
 1. ~~Settle licence and engine policy (gates 1–2)~~ — **answered 2026-12-02**
    (see above).
 2. ~~M0 spike only~~ — **done 2026-12-02, rewired 2026-12-04**: the build
-   uses the vendored snapshot of the tetopath checkout at
-   `/Volumes/build/devel/projects/tetopath` (tag
-   `operandi-pin-2026-12-04`); `scripts/build-tetopath.sh`
+   uses the in-tree tetopath source at `renderer/tetopath` (last refreshed
+   from tag `operandi-pin-2026-12-04`); `scripts/build-tetopath.sh`
    builds `liboperandi_tetopath.dylib` (+ metallib and shader manifest) into
    `development/tetopath/install/`; `crates/operandi-tetopath` carries the
    `ot_*` ABI (`native/ot.h`, v1) and a `LiveSession` over it; the exit test

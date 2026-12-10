@@ -1000,7 +1000,7 @@ f 4 5 8
         use_installed_resources();
 
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../vendor/tetopath/tests/fixtures/mandelbulb.mrx");
+            .join("../../renderer/tetopath/tests/fixtures/mandelbulb.mrx");
         assert!(
             fixture.is_file(),
             "the parity fixture is missing: {}",

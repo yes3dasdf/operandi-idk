@@ -10,16 +10,17 @@
 # golden-parity check needs (same .mrx through the CLI and the library). It
 # compiles the core a second time, so it stays off by default.
 #
-# The source comes from vendor/tetopath (the snapshot a fresh clone has) or
-# from a live tetopath checkout while it is developed. OPERANDI_TETOPATH_SRC
-# names a checkout explicitly; a symlink at development/tetopath/src is used
-# as-is (the maintainer's setup points it at the live checkout). Otherwise
-# vendor/tetopath is copied to development/tetopath/src and built there, so
-# the vendor tree stays pristine: fetched MaterialX and build output land in
-# the copy. Refresh the snapshot with scripts/sync-tetopath-vendor.sh; never
-# edit tetopath through the vendor copy. The bridge lives in
+# The source lives in renderer/tetopath, this repository's tetopath renderer
+# (a hard fork; docs/additions/tetopath-replaces-cycles.md). OPERANDI_TETOPATH_SRC
+# names another checkout explicitly; a symlink at development/tetopath/src is
+# used as-is (the maintainer's setup points it at a live checkout). Otherwise
+# renderer/tetopath is copied to development/tetopath/src and built there, so
+# the renderer tree stays pristine: fetched MaterialX and build output land in
+# the copy. scripts/sync-tetopath.sh refreshes the tree from an external
+# working checkout when one is wanted; edit the renderer itself in
+# renderer/tetopath. The bridge lives in
 # crates/operandi-tetopath/native/; tetopath's source is not modified (the
-# snapshot patch is applied to a build copy). Metal kernels compile at build
+# consume-snapshot patch is applied to a build copy). Metal kernels compile at build
 # time (tetopath's contract), and the metallib + shader manifest install
 # under share/tetopath, where the Rust side finds them through
 # TETOPATH_METALLIB / TETOPATH_SHADER_MANIFEST.
@@ -28,27 +29,27 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 INSTALL="$ROOT/development/tetopath/install"
 LIVE_SRC="$ROOT/development/tetopath/src"
-VENDOR_SRC="$ROOT/vendor/tetopath"
+SOURCE_SRC="$ROOT/renderer/tetopath"
 if [ -n "${OPERANDI_TETOPATH_SRC:-}" ]; then
     SRC="$OPERANDI_TETOPATH_SRC"
 elif [ -L "$LIVE_SRC" ]; then
     SRC="$LIVE_SRC"
-elif [ -f "$VENDOR_SRC/build.sh" ]; then
+elif [ -f "$SOURCE_SRC/build.sh" ]; then
     mkdir -p "$LIVE_SRC"
     rsync -a --delete \
         --exclude='build/' \
         --exclude='third_party/MaterialX/' \
         --exclude='third_party/oidn/' \
         --exclude='third_party/oidn-*/' \
-        "$VENDOR_SRC"/ "$LIVE_SRC"/
+        "$SOURCE_SRC"/ "$LIVE_SRC"/
     SRC="$LIVE_SRC"
 else
     SRC="$LIVE_SRC"
 fi
 if [ ! -f "$SRC/build.sh" ]; then
     echo "error: tetopath source not found at $SRC" >&2
-    echo "       vendor/tetopath is missing; run scripts/sync-tetopath-vendor.sh" >&2
-    echo "       with a tetopath checkout, or set OPERANDI_TETOPATH_SRC." >&2
+    echo "       renderer/tetopath is missing; restore it from Git or set" >&2
+    echo "       OPERANDI_TETOPATH_SRC to another checkout." >&2
     exit 1
 fi
 mkdir -p "$INSTALL/lib" "$INSTALL/share/tetopath"

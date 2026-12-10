@@ -157,9 +157,9 @@ None of these is needed for modelling work or for the checks above.
 tetopath is this fork's renderer: the Preview, File > Render Viewport,
 Render Frame Range, preset thumbnails and matcaps all go through it. It is
 macOS/Metal only for now; other platforms have no renderer in this fork
-(`docs/additions/tetopath-replaces-cycles.md`). Its source is vendored in
-`vendor/tetopath` (GPL-3.0-only), so a clone needs no second checkout. It
-needs Xcode's Metal toolchain and OpenSubdiv:
+(`docs/additions/tetopath-replaces-cycles.md`). Its source is part of this
+repository in `renderer/tetopath` (GPL-3.0-only), so a clone needs no
+second checkout. It needs Xcode's Metal toolchain and OpenSubdiv:
 
 ```bash
 brew install opensubdiv   # or build with TETOPATH_SUBDIV=native
@@ -170,12 +170,11 @@ cargo run --locked -p operandi-app --features tetopath
 `scripts/build-tetopath.sh` fetches and builds MaterialX on the first run
 (CMake and network needed) and installs the library into
 `development/tetopath/install`. `scripts/bundle-dev.sh` turns the feature on
-automatically when `vendor/tetopath` is present; set `OPERANDI_TETOPATH=0`
-to leave it out. To build against a live tetopath checkout instead, set
-`OPERANDI_TETOPATH_SRC`; `scripts/sync-tetopath-vendor.sh` copies that
-checkout's working tree back into `vendor/tetopath` when its improvements
-should be published. [DEPENDENCIES.md](DEPENDENCIES.md) records the
-licence and the vendored commit.
+automatically when `renderer/tetopath` is present; set `OPERANDI_TETOPATH=0`
+to leave it out. To build against another tetopath checkout instead, set
+`OPERANDI_TETOPATH_SRC`; `scripts/sync-tetopath.sh` refreshes
+`renderer/tetopath` from an external checkout when that is wanted.
+[DEPENDENCIES.md](DEPENDENCIES.md) records the licence and provenance.
 
 ### USD export (macOS only for now)
 
@@ -256,7 +255,7 @@ scripts/bundle-dev.sh
 
 builds an optimized, double-clickable app with the incremental `qa`
 profile (a rebuild after a small change takes seconds) and prints where it
-put it. tetopath is included on macOS when `vendor/tetopath` is present
+put it. tetopath is included on macOS when `renderer/tetopath` is present
 (`OPERANDI_TETOPATH=0` leaves it out); `OPERANDI_PAINTING=0` leaves painting
 out; USD is included on macOS when its library is built (`OPERANDI_USD=0`
 leaves it out).

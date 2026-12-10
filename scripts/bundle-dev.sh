@@ -11,13 +11,13 @@ CARGO_BIN="${CARGO_BIN:-$HOME/.cargo/bin/cargo}"
 # the app name says which.
 PROFILE="${OPERANDI_DEV_PROFILE:-qa}"
 FEATURES=""
-# The Preview's tetopath engine (macOS) is on when the vendored source is
-# present: the app's Preview defaults to it. scripts/build-tetopath.sh builds
+# The Preview's tetopath engine (macOS) is on when the in-tree renderer source
+# is present: the app's Preview defaults to it. scripts/build-tetopath.sh builds
 # the library once if it is missing; OPERANDI_TETOPATH=0 leaves it out. Its
 # dylib and Metal kernels are staged into the bundle below.
 TETOPATH_FEATURE=""
 if [ "$(uname)" = Darwin ] && [ "${OPERANDI_TETOPATH:-1}" != 0 ] &&
-    { [ "${OPERANDI_TETOPATH:-}" = 1 ] || [ -f vendor/tetopath/build.sh ]; }; then
+    { [ "${OPERANDI_TETOPATH:-}" = 1 ] || [ -f renderer/tetopath/build.sh ]; }; then
     TETOPATH_FEATURE=1
     FEATURES="${FEATURES:+$FEATURES,}tetopath"
     [ -f development/tetopath/install/lib/liboperandi_tetopath.dylib ] ||

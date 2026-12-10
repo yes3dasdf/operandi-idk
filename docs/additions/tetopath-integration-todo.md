@@ -564,7 +564,7 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
       `TETOPATH_CLI=1 scripts/build-tetopath.sh` also installs
       `development/tetopath/install/bin/tetopath`, and the opt-in test
       `tetopath_cli_and_library_render_the_same_film` renders
-      `vendor/tetopath/tests/fixtures/mandelbulb.mrx` through the CLI's
+      `renderer/tetopath/tests/fixtures/mandelbulb.mrx` through the CLI's
       `bench --cpu` and through the library's CPU backend, then compares the
       FNV-1a film hash byte for byte. *Cycles/tetopath:* the ignored test
       `cycles_and_tetopath_agree_on_framing_and_exposure` (in

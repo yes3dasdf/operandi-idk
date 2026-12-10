@@ -32,7 +32,7 @@ cargo test --release -p operandi-tetopath --features tetopath -- \
 ## Results
 
 Environment: Apple M4, macOS 26.7.3, Metal backend, `operandi-pin-2026-12-04`
-with the vendored build (no OpenImageDenoise, so `auto` is tetopath's
+with the in-tree build (no OpenImageDenoise, so `auto` is tetopath's
 bilateral floor).
 
 | spp | arm | denoise status | ms | RMSE (linear RGB) |

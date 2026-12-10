@@ -36,7 +36,7 @@ cargo test --release -p operandi-tetopath --features tetopath -- \
 ## Results
 
 Environment: Apple M4, macOS 26.7.3, Metal backend and the CPU oracle, the
-vendored build from `scripts/build-tetopath.sh`.
+in-tree build from `scripts/build-tetopath.sh`.
 
 ### 1080p frame delivery
 

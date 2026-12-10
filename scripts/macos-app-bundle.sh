@@ -120,7 +120,7 @@ PLIST
            "$TETOPATH_INSTALL"/share/tetopath/shader_manifest.json \
            "$app/Contents/Resources/"
         mkdir -p "$app/Contents/Resources/licenses/tetopath"
-        cp vendor/tetopath/LICENSE "$app/Contents/Resources/licenses/tetopath/LICENSE"
+        cp renderer/tetopath/LICENSE "$app/Contents/Resources/licenses/tetopath/LICENSE"
         # What the dylib links statically (OpenSubdiv, MaterialX), staged by
         # scripts/build-tetopath.sh.
         if [ -d "$TETOPATH_INSTALL/share/tetopath/licenses" ]; then

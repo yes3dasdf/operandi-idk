@@ -26,7 +26,7 @@ You need rustup, CMake and a C++ compiler (on macOS, the Xcode Command Line
 Tools). The full guide for macOS, Windows and Linux, including the optional
 tetopath renderer and the checks, is [docs/SETUP.md](docs/SETUP.md).
 
-The Preview's tetopath engine is vendored in `vendor/tetopath`. On macOS,
+The Preview's tetopath renderer lives in `renderer/tetopath`. On macOS,
 build it once and name the feature:
 
 ```bash

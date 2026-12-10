@@ -21,10 +21,12 @@ older design notes are in [Operandi_Architecture_v0_1.md](Operandi_Architecture_
 | `operandi-mcp` | Operandi's own Model Context Protocol bridge, so AI agents and scripts can drive Operandi (a headless sidecar or the running app over a local socket). | 4k lines |
 | `operandi-preset-convert` | A small command-line converter for material presets. | <1k lines |
 
-Outside the crates: `vendor/egui-winit` (a patched egui-winit for keypad
-keys), `tools/operandi-icons` (the Python icon generator), `tools/blender-export`
-(a Blender-side material exporter), `scripts/` (bundles and release
-builds) and `fixtures/` (original test scenes).
+Outside the crates: `renderer/tetopath` (the tetopath renderer's own source,
+built by `scripts/build-tetopath.sh`), `vendor/egui-winit` (a patched
+egui-winit for keypad keys), `tools/operandi-icons` (the Python icon
+generator), `tools/blender-export` (a Blender-side material exporter),
+`scripts/` (bundles and release builds) and `fixtures/` (original test
+scenes).
 
 ## How an edit flows
 
@@ -131,8 +133,11 @@ plan and drives the renderer through its C interface: the Preview, final
 stills, frame ranges, thumbnails and the icon studio all use the same
 packet and loop. tetopath is linked only with the `tetopath` feature;
 a build without it reports that the renderer is missing instead of
-falling back. The interface is versioned: change `native/ot.h` and bump
-both ABI numbers, then rebuild the dylib with
+falling back. Its source is in `renderer/tetopath`;
+`scripts/build-tetopath.sh` copies it to `development/tetopath/src`, builds
+it there and installs the dylib and Metal kernels under
+`development/tetopath/install`. The interface is versioned: change
+`native/ot.h` and bump both ABI numbers, then rebuild the dylib with
 `scripts/build-tetopath.sh`. See [RENDERING.md](RENDERING.md)
 and [RELEASE_BUILDS.md](RELEASE_BUILDS.md).
 
