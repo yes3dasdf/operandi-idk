@@ -1,15 +1,15 @@
-//! Cycles renders of imported USD files, for checking real scenes by eye
+//! tetopath renders of imported USD files, for checking real scenes by eye
 //! and against Blender (docs/BEHAVIOR-USD-IMPORT.md). Opt-in, needs the
 //! Cycles and USD libraries:
 //! `OPERANDI_USD_FILE=<scene.usdc> OPERANDI_USD_RENDER=<out.png>
 //! [OPERANDI_USD_FRAME=<part of item names to frame>]
-//! cargo test -p operandi-app --features cycles,usd render_a_named_usd_file -- --ignored --nocapture`
+//! cargo test -p operandi-app --features tetopath,usd render_a_named_usd_file -- --ignored --nocapture`
 use glam::DVec3;
 use operandi_core::interchange::{self, UsdImportOptions};
 
 /// A view from above and to the front of the mesh items whose names
 /// contain `only` (every mesh item when empty).
-fn framing(scene: &operandi_core::Scene, only: &str) -> operandi_cycles::View {
+fn framing(scene: &operandi_core::Scene, only: &str) -> operandi_render::View {
     let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
     for i in scene
         .items
@@ -29,11 +29,11 @@ fn framing(scene: &operandi_core::Scene, only: &str) -> operandi_cycles::View {
     let forward = (centre - eye).normalize();
     let right = forward.cross(DVec3::Y).normalize();
     let up = right.cross(forward);
-    operandi_cycles::View::perspective(eye, right, up, forward, 0.45)
+    operandi_render::View::perspective(eye, right, up, forward, 0.45)
 }
 
 #[test]
-#[ignore = "needs OPERANDI_USD_FILE, OPERANDI_USD_RENDER and the Cycles and USD libraries"]
+#[ignore = "needs OPERANDI_USD_FILE, OPERANDI_USD_RENDER and the tetopath and USD libraries"]
 fn render_a_named_usd_file() {
     interchange::set_usd_importer(operandi_usd::import);
     let path = std::path::PathBuf::from(std::env::var("OPERANDI_USD_FILE").unwrap());
@@ -42,7 +42,7 @@ fn render_a_named_usd_file() {
     imported.scene.ensure_camera_and_light().unwrap();
     let scene = &imported.scene;
     let (w, h) = (960, 540);
-    let mut settings = operandi_cycles::Settings::studio(
+    let mut settings = operandi_render::Settings::studio(
         w,
         h,
         framing(
@@ -53,8 +53,14 @@ fn render_a_named_usd_file() {
     .with_scene_lights(scene)
     .with_scene_world(scene);
     settings.samples = 64;
-    let meshes = operandi_cycles::scene_meshes(scene).unwrap();
-    let img = operandi_cycles::render(&meshes, &settings).unwrap();
+    let meshes = operandi_render::scene_meshes(scene).unwrap();
+    let img = crate::render_ui::tetopath_renderer(
+        &meshes,
+        &settings,
+        None,
+        &operandi_render::RenderControl::default(),
+    )
+    .unwrap();
     let encode = |v: f32| {
         let v = v.clamp(0.0, 1.0);
         let s = if v <= 0.003_130_8 {
@@ -71,38 +77,6 @@ fn render_a_named_usd_file() {
     }
     png.save(&out).unwrap();
     println!("{} ({} on {})", out.display(), meshes.len(), img.device);
-    // OPERANDI_USD_STORM=<out.png>: the same view through the bundled
-    // Hydra kit's Storm (scripts/build-hydra-helper.sh first).
-    if let Some(storm_out) = std::env::var_os("OPERANDI_USD_STORM") {
-        let kits =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../development/hydra/kit");
-        let mut state = operandi_core::kit_folder::KitState::default();
-        state.enabled.insert("hydra".into());
-        let caches = std::env::temp_dir().join("oa-usd-storm-caches");
-        let report = operandi_core::kit_render::load(
-            &operandi_core::kit_folder::discover(&kits),
-            &state,
-            &caches,
-        );
-        let storm = report
-            .renderers
-            .into_iter()
-            .find(|r| r.id == "hydra.storm")
-            .expect("the Hydra kit's Storm (scripts/build-hydra-helper.sh)");
-        let names = vec!["combined".to_owned()];
-        let prepared = operandi_cycles::snapshot::prepare(scene, &meshes, &settings, &names);
-        let img = operandi_cycles::kit_renderer::render(
-            &storm,
-            prepared,
-            &meshes,
-            &settings,
-            None,
-            &operandi_cycles::RenderControl::default(),
-        )
-        .unwrap();
-        save_png(&img.rgba, w, h, std::path::Path::new(&storm_out));
-        println!("{}", std::path::Path::new(&storm_out).display());
-    }
 }
 
 /// Mean Rec. 709 luminance of each cell of a `cols` × `rows` grid.
@@ -155,14 +129,20 @@ fn compare_t1(reference: &std::path::Path, lights_only: bool) {
     }
     let scene = &imported.scene;
     let camera = scene.render_camera().unwrap();
-    let view = operandi_cycles::camera_view(scene, camera, w as f64 / h as f64).unwrap();
-    let mut settings = operandi_cycles::Settings::studio(w, h, view)
+    let view = operandi_render::camera_view(scene, camera, w as f64 / h as f64).unwrap();
+    let mut settings = operandi_render::Settings::studio(w, h, view)
         .with_only_scene_lights(scene)
         .with_scene_world(scene);
     settings.samples = 256;
     settings.denoise = false;
-    let meshes = operandi_cycles::scene_meshes(scene).unwrap();
-    let ours = operandi_cycles::render(&meshes, &settings).unwrap();
+    let meshes = operandi_render::scene_meshes(scene).unwrap();
+    let ours = crate::render_ui::tetopath_renderer(
+        &meshes,
+        &settings,
+        None,
+        &operandi_render::RenderControl::default(),
+    )
+    .unwrap();
     let theirs: Vec<f32> = blender.into_raw();
     let stem = reference
         .file_stem()
@@ -214,7 +194,7 @@ fn compare_t1(reference: &std::path::Path, lights_only: bool) {
 /// Blender's `<name>_lights.exr`). `OPERANDI_T1_BLENDER=<blender.exr>`;
 /// writes each pair as PNGs beside it.
 #[test]
-#[ignore = "needs OPERANDI_T1_BLENDER and the Cycles and USD libraries"]
+#[ignore = "needs OPERANDI_T1_BLENDER and the tetopath and USD libraries"]
 fn usd_t1_renders_like_blender() {
     interchange::set_usd_importer(operandi_usd::import);
     let reference = std::path::PathBuf::from(std::env::var("OPERANDI_T1_BLENDER").unwrap());
@@ -256,7 +236,7 @@ fn speckle(rgba: &[f32], w: usize, h: usize) -> (f64, f64) {
 /// `OPERANDI_USD_CAMERA` (part of the camera's name), optional
 /// `OPERANDI_USD_RENDER=<out.png>`.
 #[test]
-#[ignore = "needs OPERANDI_USD_FILE, OPERANDI_USD_CAMERA and the Cycles and USD libraries"]
+#[ignore = "needs OPERANDI_USD_FILE, OPERANDI_USD_CAMERA and the tetopath and USD libraries"]
 fn preview_of_a_named_usd_file() {
     interchange::set_usd_importer(operandi_usd::import);
     let path = std::path::PathBuf::from(std::env::var("OPERANDI_USD_FILE").unwrap());
@@ -271,7 +251,7 @@ fn preview_of_a_named_usd_file() {
         .unwrap()
         .id;
     let (w, h) = (640u32, 400u32);
-    let view = operandi_cycles::camera_view(scene, camera, w as f64 / h as f64).unwrap();
+    let view = operandi_render::camera_view(scene, camera, w as f64 / h as f64).unwrap();
     let saved = crate::preview::Saved::default();
     let request = crate::preview::Request {
         width: w,
@@ -280,6 +260,7 @@ fn preview_of_a_named_usd_file() {
         camera: Some(camera),
         samples: scene.render.preview_samples(saved.samples),
         threshold: saved.threshold,
+        adaptive_min_samples: saved.adaptive_min_samples,
         denoise: std::env::var("OPERANDI_USD_NO_DENOISE").is_err() && saved.denoise,
         denoise_metalfx: false,
         time_limit: scene.render.preview_seconds() as f32,
@@ -306,24 +287,15 @@ fn preview_of_a_named_usd_file() {
         scene.render.preview_convergence,
         scene.render.preview_time_limit
     );
-    let meshes = operandi_cycles::scene_meshes(scene).unwrap();
+    let meshes = operandi_render::scene_meshes(scene).unwrap();
     let start = std::time::Instant::now();
-    // The app's way: the coarse pass, then the full one, through the kept
-    // session.
-    let img = if std::env::var("OPERANDI_USD_KEPT").is_ok() {
-        let control = operandi_cycles::RenderControl::default();
-        let mut coarse = request.coarse(scene);
-        if std::env::var("OPERANDI_USD_COARSE_DENOISE").is_ok() {
-            coarse.denoise = true;
-        }
-        if std::env::var("OPERANDI_USD_COARSE_FULL").is_ok() {
-            coarse = settings.clone();
-        }
-        operandi_cycles::render_kept(&meshes, &coarse, None, &control).unwrap();
-        operandi_cycles::render_kept(&meshes, &settings, None, &control).unwrap()
-    } else {
-        operandi_cycles::render(&meshes, &settings).unwrap()
-    };
+    let img = crate::render_ui::tetopath_renderer(
+        &meshes,
+        &settings,
+        None,
+        &operandi_render::RenderControl::default(),
+    )
+    .unwrap();
     let (hot, rms) = speckle(&img.rgba, w as usize, h as usize);
     println!(
         "preview: {} samples asked, {} done, threshold {}, denoised {}, {:.1} s on {}; speckle {:.5}, rms {:.5}",
@@ -401,9 +373,9 @@ def Xform "root"
 "#;
 
 #[test]
-fn an_imported_preview_surface_normal_map_reaches_cycles_and_the_snapshot() {
-    // Apple's toy biplane lost its normal map on the way to Cycles and
-    // Storm: the importer made the Normal layer, but the mesh's UVs live
+fn an_imported_preview_surface_normal_map_reaches_the_render_packet() {
+    // Apple's toy biplane lost its normal map on the way to the renderer:
+    // the importer made the Normal layer, but the mesh's UVs live
     // in a named map, and the render side only counted the polygons' own
     // UVs, so it dropped the map as "no tangent space".
     interchange::set_usd_importer(operandi_usd::import);
@@ -421,33 +393,14 @@ fn an_imported_preview_surface_normal_map_reaches_cycles_and_the_snapshot() {
     let quad = scene.items.iter().find(|i| i.name == "Quad").unwrap();
     assert!(quad.mesh.faces.iter().all(|f| f.uv.is_none()));
     assert!(!quad.mesh.uv_maps.is_empty(), "the UVs are in a named map");
-    let meshes = operandi_cycles::scene_meshes(scene).unwrap();
+    let meshes = operandi_render::scene_meshes(scene).unwrap();
     // USD meshes are Sub-D unless they say otherwise: the subdivided
     // surface keeps the UVs (it used to render every map at UV 0).
     let mapped = meshes
         .iter()
         .find(|m| m.shader.as_ref().is_some_and(|s| s.normal_map >= 0))
-        .expect("Cycles gets the normal map");
+        .expect("the renderer gets the normal map");
     assert_eq!(mapped.uvs.len(), mapped.triangles.len() * 3);
     assert!(mapped.uvs.iter().any(|uv| uv[0] > 0.5 && uv[1] > 0.5));
-    let view = operandi_cycles::View::perspective(
-        DVec3::new(0., 0., 4.),
-        DVec3::X,
-        DVec3::Y,
-        -DVec3::Z,
-        0.4,
-    );
-    let settings = operandi_cycles::Settings::studio(8, 8, view);
-    let snap = operandi_cycles::snapshot::snapshot(scene, &meshes, &settings, &["combined".into()]);
-    let normal = snap
-        .materials
-        .iter()
-        .find_map(|m| m.openpbr.get("geometry_normal"))
-        .expect("the snapshot carries geometry_normal");
-    let operandi_core::render_snapshot::Param::Image(read) = normal else {
-        panic!("geometry_normal reads the picture: {normal:?}")
-    };
-    assert!(read.image.ends_with("normal.png"), "{read:?}");
-    assert_eq!(read.colour_space, "raw");
     let _ = std::fs::remove_dir_all(&dir);
 }

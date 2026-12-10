@@ -366,7 +366,7 @@ fn every_param_has_a_cycles_target() {
     assert_eq!(
         cycles_target(Param::CoatColor),
         Cycles::Socket("Coat Tint"),
-        "OPM-Q03: coat_color is Cycles' Coat Tint"
+        "OPM-Q03: coat_color is the Coat Tint"
     );
 }
 

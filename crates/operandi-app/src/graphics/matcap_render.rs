@@ -4,7 +4,7 @@
 //!
 //! A plain smooth sphere (core `preset::matcap`) fills a square picture,
 //! seen by an orthographic camera straight on and lit only by one studio
-//! HDRI, rendered with Cycles. Outside the circle is black (or transparent
+//! HDRI, rendered with tetopath. Outside the circle is black (or transparent
 //! with `--transparent`). Toon looks are a clay render whose lightness is
 //! quantised into flat bands afterwards: the renderer has no stepped ramp.
 //!
@@ -151,11 +151,11 @@ fn subject_of(arg: &str) -> Result<Subject, String> {
     })
 }
 
-/// The Cycles view for the matcap framing: orthographic, straight on.
-pub(crate) fn view() -> operandi_cycles::View {
+/// The render view for the matcap framing: orthographic, straight on.
+pub(crate) fn view() -> operandi_render::View {
     use glam::DVec3;
     let f = matcap::framing();
-    let mut view = operandi_cycles::View::perspective(
+    let mut view = operandi_render::View::perspective(
         f.eye,
         DVec3::X,
         DVec3::Y,
@@ -168,10 +168,10 @@ pub(crate) fn view() -> operandi_cycles::View {
 
 /// The world: the HDRI alone, seen by every ray, turned `rotate` degrees
 /// about +Y.
-fn hdri_world(hdri: &Path, rotate: f64, exposure: f64) -> operandi_cycles::EnvironmentLayer {
-    let mut layer = operandi_cycles::EnvironmentLayer::flat([0.; 3], 2f64.powf(exposure) as f32);
-    layer.layers = vec![operandi_cycles::EnvironmentTexture {
-        source: operandi_cycles::EnvironmentTextureSource::Image(hdri.display().to_string()),
+fn hdri_world(hdri: &Path, rotate: f64, exposure: f64) -> operandi_render::EnvironmentLayer {
+    let mut layer = operandi_render::EnvironmentLayer::flat([0.; 3], 2f64.powf(exposure) as f32);
+    layer.layers = vec![operandi_render::EnvironmentTexture {
+        source: operandi_render::EnvironmentTextureSource::Image(hdri.display().to_string()),
         opacity: 1.,
         mix: operandi_core::environment::environment_mix(
             operandi_core::shader_tree::BlendMode::default(),
@@ -187,20 +187,49 @@ fn hdri_world(hdri: &Path, rotate: f64, exposure: f64) -> operandi_cycles::Envir
 /// Renders `scene` as a matcap: premultiplied linear RGBA, alpha the
 /// sphere's coverage.
 fn render_scene(scene: &operandi_core::Scene, o: &Options) -> Result<Vec<f32>, String> {
-    let mut settings = operandi_cycles::Settings::studio(o.size, o.size, view());
+    let mut settings = operandi_render::Settings::studio(o.size, o.size, view());
     settings.samples = o.samples;
     settings.transparent = true;
     // Only the HDRI lights the sphere: no studio sun, no lights.
     settings.lights = Some(Vec::new());
     settings.sun_strength = 0.;
     settings.world = vec![hdri_world(&o.hdri, o.rotate, o.exposure)];
-    let meshes = operandi_cycles::scene_meshes(scene).map_err(|e| e.to_string())?;
-    let image = operandi_cycles::render(&meshes, &settings).map_err(|e| e.to_string())?;
-    Ok(image.rgba)
+    let meshes = operandi_render::scene_meshes(scene).map_err(|e| e.to_string())?;
+    let image = crate::render_ui::tetopath_renderer(
+        &meshes,
+        &settings,
+        None,
+        &operandi_render::RenderControl::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut rgba = image.rgba;
+    // tetopath's film is opaque: the HDRI shows outside the sphere, so the
+    // circle's coverage is laid over the picture geometrically.
+    apply_disc_coverage(&mut rgba, o.size as usize);
+    Ok(rgba)
 }
 
 /// The darkest toon band's sRGB lightness, as a fraction of the brightest.
 const TOON_SHADOW: f32 = 0.45;
+
+/// Premultiplies `rgba` by the sphere disc's coverage in a `size`-pixel
+/// square picture (the sphere fills the frame, as `normal_at` assumes):
+/// outside the circle is black with alpha 0, the rim feathered one pixel.
+fn apply_disc_coverage(rgba: &mut [f32], size: usize) {
+    if size == 0 {
+        return;
+    }
+    let centre = size as f32 / 2.;
+    for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i % size) as f32 + 0.5 - centre;
+        let y = (i / size) as f32 + 0.5 - centre;
+        let a = (centre - (x * x + y * y).sqrt()).clamp(0., 1.);
+        for c in &mut p[..3] {
+            *c *= a;
+        }
+        p[3] = a;
+    }
+}
 
 fn srgb_of(v: f32) -> f32 {
     let v = v.clamp(0., 1.);
@@ -338,7 +367,7 @@ pub(crate) fn finish(mut rgba: Vec<f32>, transparent: bool) -> Vec<u8> {
             p[3] = 1.;
         }
     }
-    operandi_cycles::srgb8(&rgba)
+    operandi_render::srgb8(&rgba)
 }
 
 /// The scene for one subject, and where its material came from (for the
@@ -410,7 +439,7 @@ pub(crate) fn credits(o: &Options, lines: &[(&str, String)]) -> String {
     let mut s = String::from(
         "Operandi matcaps (our own renders)\n\
          ==================================\n\n\
-         Rendered by Operandi (operandi-app --render-matcap) with Cycles: a plain\n\
+         Rendered by Operandi (operandi-app --render-matcap) with tetopath: a plain\n\
          smooth sphere, orthographic camera straight on, lit only by the HDRI below,\n\
          black outside the circle.\n\n\
          Licence of these pictures: CC0-1.0.\n\n",
@@ -458,8 +487,8 @@ pub(crate) fn command(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if !operandi_cycles::available() {
-        eprintln!("This build has no Cycles renderer (build with --features cycles)");
+    if !operandi_tetopath::LiveSession::available() {
+        eprintln!("This build has no tetopath renderer (build with --features tetopath)");
         return 1;
     }
     if !o.hdri.is_file() {
@@ -576,6 +605,18 @@ mod tests {
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad} should fail");
         }
+    }
+
+    #[test]
+    fn disc_coverage_keeps_only_the_sphere() {
+        let mut rgba = vec![1.0f32; 4 * 4 * 4];
+        apply_disc_coverage(&mut rgba, 4);
+        // Corners are outside the disc; the middle four are covered.
+        assert_eq!(rgba[3], 0.);
+        assert_eq!(rgba[0], 0.);
+        let centre = 20; // pixel (1, 1) of the 4x4 picture
+        assert_eq!(rgba[centre + 3], 1.);
+        assert_eq!(rgba[centre], 1.);
     }
 
     #[test]

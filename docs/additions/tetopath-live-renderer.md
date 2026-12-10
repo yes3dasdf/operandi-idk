@@ -12,6 +12,13 @@ way to bring tetopath into Operandi as an **opt-in live renderer that looks
 through the scene's camera**, without replacing Cycles or rewriting tetopath
 in Rust.
 
+**Custom-edits hard fork, 2026-12-09:** this fork departs from the
+"permanent optional second engine" decision below and does not aim to merge
+with upstream. The plan to make tetopath the only renderer and remove Cycles
+entirely is [tetopath-replaces-cycles.md](tetopath-replaces-cycles.md).
+Until that plan's later phases land, the porting notes here still describe
+the existing code.
+
 ## Plan of record (added 2026-12-02)
 
 What is verified, what must be decided, and the immediate order of work.
@@ -195,8 +202,10 @@ The render packet is also already neutral enough:
   adds the camera-like `View`, lights, world/environment, rays, samples,
   denoise, adaptive threshold and region.
 
-What is missing is an engine switch and a second implementation of the
-`Renderer` / `PreviewRenderer` path.
+What was missing was an engine switch and a second implementation of the
+`Renderer` / `PreviewRenderer` path. The 2026-12-09 hard fork supplied both:
+the Preview is tetopath-only (Phase 1) and the Render window's `Renderer` is
+`operandi_tetopath::still::render_still` (Phase 2).
 
 ### tetopath side
 
@@ -644,9 +653,8 @@ Notes:
 - Feature-gate: `--features tetopath`; default builds must not require the
   library. On non-macOS, the feature is unavailable with a clear message
   (tetopath's GPU backend is Metal; its CPU oracle exists but is not a
-  cross-platform product renderer). A build without tetopath offers the
-  longer-standing Cycles Preview path instead, and the Engine picker greys
-  out the engine the build lacks.
+  cross-platform product renderer). Since the 2026-12-09 hard fork there is
+  no Cycles fallback: a build without tetopath says so in the Preview.
 - Codesign and notarise the dylib with the app; keep the rpath relative to
   the bundle. `scripts/bundle-dev.sh` and `scripts/release-macos.sh` stage
   the dylib in `Contents/Frameworks` and the Metal kernels, shader manifest
@@ -681,8 +689,8 @@ Notes:
 | **M1 — live preview** | Scene camera (`scene.render_camera()` / Camera popup), `RenderMesh` → tetopath meshes, constant materials, one sun/sky, progressive frames, pause/resume/finish/cancel. | Move the camera item and the Preview follows; move a cube and it restarts; no viewport-camera fallback. |
 | **M2 — materials/lights** | Principled constants (Specular Ior Level converted to F0, 0.5 → 0.04), plain image textures (landed 2026-12-02), Checker/Noise procedurals on albedo/roughness (landed 2026-12-02), environment layers with HDRI, per-ray visibility and a gradient fallback (landed 2026-12-03), UV-mapped bump/normal maps with their amplitude/scale (landed 2026-12-03), physical light units with a calibration test (landed 2026-12-03) and the capability report panel (landed 2026-12-03); displacement still to do. | A textured, lit test scene matches Cycles closely enough for framing and exposure; unsupported materials say why. |
 | **M3 — quality** | Subdivision, normals/UV seams, denoise, AOVs/EXR, post/display decision, performance and memory. | Golden images, no leaks over repeated starts, 1080p preview at interactive rates. Measured 2026-12-06: a warm 1080p restart puts its first frame up in ~30 ms and RSS stays flat over 12 starts ([preview-performance-2026-12-06.md](preview-performance-2026-12-06.md)). |
-| **M4 — product** | Preferences/engine selector, docs, feature flags, packaging, CI. | Feature-off builds unchanged; feature-on macOS build signed; Windows/Linux still build. Checked 2026-12-06: the Engine picker falls back to Cycles without tetopath, all four feature combinations compile, the release script stages the dylib/kernels/licence, the About licence line follows the GPL-3.0-only combined distribution, and the Guide has a Preview page. A signed/notarized release is still a maintainer-Mac run. |
-| **M5 — optional** | Final Render window, region rendering, temporary camera override, OSL/MaterialX features. | Decide from real use, not upfront. |
+| **M4 — product** | Preferences/engine selector, docs, feature flags, packaging, CI. | Feature-off builds unchanged; feature-on macOS build signed; Windows/Linux still build. Checked 2026-12-06: the Engine picker fell back to Cycles without tetopath; the 2026-12-09 hard fork removed the picker and fallback (tetopath only), all four feature combinations compile, the release script stages the dylib/kernels/licence, the About licence line follows the GPL-3.0-only combined distribution, and the Guide has a Preview page. A signed/notarized release is still a maintainer-Mac run. |
+| **M5 — optional** | Final Render window (done 2026-12-09: Phase 2 of the hard fork made the still tetopath; region rendering was dropped), temporary camera override, OSL/MaterialX features. | Decide from real use, not upfront. |
 
 ## 10. Test plan
 

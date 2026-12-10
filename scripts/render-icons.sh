@@ -1,5 +1,5 @@
 #!/bin/sh
-# Render the icon studio's icons with Cycles (tools/icon-studio/README.md).
+# Render the icon studio's icons with tetopath (tools/icon-studio/README.md).
 #
 #   scripts/render-icons.sh                 every icon in tools/icon-studio/icons
 #   scripts/render-icons.sh <icon.opscene>  just these
@@ -17,7 +17,7 @@
 # rendered-icons/icons.txt: install first, then add an
 # icon's lines there (the build needs the files to exist).
 #
-# Needs the Cycles libraries (scripts/build-cycles.sh once).
+# Needs the tetopath library (scripts/build-tetopath.sh once).
 set -eu
 cd "$(dirname "$0")/.."
 CARGO_BIN="${CARGO_BIN:-cargo}"
@@ -40,8 +40,20 @@ done
 
 # The same optimized, incremental profile as QA builds (bundle-dev.sh).
 # The studio is its own developer-tool crate (crates/operandi-icon-studio).
-"$CARGO_BIN" build --locked --profile qa -p operandi-icon-studio --features cycles
+"$CARGO_BIN" build --locked --profile qa -p operandi-icon-studio --features tetopath
 BIN=target/qa/operandi-icon-studio
+# The Metal kernels and shader manifest install beside the library
+# (scripts/build-tetopath.sh); the studio is a plain binary, not a .app, so
+# tetopath can't find them on its own.
+TETOPATH_SHARE="$PWD/development/tetopath/install/share/tetopath"
+if [ -z "${TETOPATH_METALLIB:-}" ] && [ -f "$TETOPATH_SHARE/tetopath.metallib" ]; then
+    TETOPATH_METALLIB="$TETOPATH_SHARE/tetopath.metallib"
+    export TETOPATH_METALLIB
+fi
+if [ -z "${TETOPATH_SHADER_MANIFEST:-}" ] && [ -f "$TETOPATH_SHARE/shader_manifest.json" ]; then
+    TETOPATH_SHADER_MANIFEST="$TETOPATH_SHARE/shader_manifest.json"
+    export TETOPATH_SHADER_MANIFEST
+fi
 rm -rf "$OUT"
 # shellcheck disable=SC2086
 "$BIN" render $INPUTS --studio "$STUDIO" --out "$OUT" $OPTIONS

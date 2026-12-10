@@ -362,6 +362,6 @@ fn cycles_node_count_boundary() {
     }
     assert_eq!(
         tx.add("value", "").unwrap_err().reason,
-        "A MaterialX material can generate at most 65536 Cycles nodes"
+        "A MaterialX material can generate at most 65536 shader nodes"
     );
 }

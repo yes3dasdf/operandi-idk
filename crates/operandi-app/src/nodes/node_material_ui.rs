@@ -33,6 +33,10 @@ pub(crate) struct GraphWindow {
     /// Bring the Node View panel to the front (or dock it) after this
     /// frame's panels drew: the dock tree is out of `views` while they draw.
     pub(crate) reveal: bool,
+    /// Bring the Shader Tree panel to the front after this frame's panels
+    /// drew, with the Node View (an SDF item's Open Shader Nodes button,
+    /// sdf_ui.rs).
+    pub(crate) reveal_shader_tree: bool,
     /// Editing a Material Group's node view (node_edit_ui.rs).
     pub(crate) board: crate::node_edit_ui::BoardState,
 }
@@ -228,7 +232,9 @@ impl Operandi {
         }
         ui.horizontal(|ui| {
             if graph.materialx.is_some() {
-                ui.weak("MaterialX graph: renders in Cycles; the viewport shows its base colour");
+                ui.weak(
+                    "MaterialX graph: renders with tetopath; the viewport shows its base colour",
+                );
                 return;
             }
             if ui
@@ -304,6 +310,95 @@ impl Operandi {
         }
     }
 
+    /// Open Shader Nodes for material tag `material`: make sure the tag
+    /// has its Shader Tree group (created from its stored settings when it
+    /// has none, one undo step), select its Material, and show the group in
+    /// the Node View. The Default tag's Base Material has no group, so it
+    /// is only selected and the status line says why. Shared by the SDF
+    /// Material section, a polygon item's material and the Shader Tree's
+    /// Shader Nodes button (`operandi.material.showNodes`).
+    pub(crate) fn open_material_nodes(&mut self, material: &str) {
+        use operandi_core::shader_tree::{NodeKind, ShaderTreeEdit};
+        let trimmed = material.trim();
+        let tag = if operandi_core::material::is_default_name(trimmed) {
+            operandi_core::material::DEFAULT_MATERIAL.to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+        // A tag that already has its tree group opens the group's nodes;
+        // a tag with none gets the group first (one undo step).
+        let existed = self
+            .editor
+            .scene
+            .shader_tree
+            .material_for_tag(&tag)
+            .is_some();
+        if !existed
+            && !self.run_ok(Command::ShaderTree(ShaderTreeEdit::EnsureMaterial {
+                tag: tag.clone(),
+            }))
+        {
+            return;
+        }
+        let tree = &self.editor.scene.shader_tree;
+        let Some(material_id) = tree.material_for_tag(&tag) else {
+            self.status = format!("Material '{tag}' still has no Shader Tree group");
+            return;
+        };
+        // The Material Group the Material sits in, if any (Default's
+        // Base Material sits directly under Render).
+        let mut group = None;
+        let mut at = Some(material_id);
+        while let Some(node) = at.and_then(|id| tree.get(id)) {
+            if matches!(node.kind, NodeKind::Group(_)) {
+                group = Some(node.id);
+                break;
+            }
+            at = node.parent;
+        }
+        self.select_shader_layer(material_id);
+        self.graph_window.reveal_shader_tree = true;
+        match group {
+            Some(group) => {
+                self.open_group_nodes(group);
+                self.status = if existed {
+                    format!("Showing '{tag}' nodes")
+                } else {
+                    format!("Created material '{tag}' in the Shader Tree; showing its nodes")
+                };
+            }
+            None => {
+                self.status = "The Default material is selected in the Shader Tree; give this \
+                     item a named material to edit its nodes"
+                    .to_string();
+            }
+        }
+    }
+
+    /// The material tag Shader Nodes opens when the command names none:
+    /// the Shader Tree's selected Material Group/Material comes first
+    /// (opened directly, no tag needed), then the active item's own tag
+    /// (an SDF's Material field or a mesh item's polygons).
+    pub(crate) fn shader_nodes_target(&self) -> Option<String> {
+        if let Some(item) = self.editor.scene.active() {
+            if let Some(sdf) = &item.sdf {
+                let tag = sdf.material.trim();
+                return Some(if operandi_core::material::is_default_name(tag) {
+                    operandi_core::material::DEFAULT_MATERIAL.to_owned()
+                } else {
+                    tag.to_owned()
+                });
+            }
+            if item.is_mesh()
+                && let Ok(target) = self.editor.set_material_target()
+                && let Some(name) = Editor::common_material(&target)
+            {
+                return Some(name);
+            }
+        }
+        None
+    }
+
     pub(crate) fn open_graph_window(&mut self, graph: u64, layer: Option<NodeId>) {
         let w = &mut self.graph_window;
         if w.graph != Some(graph) || w.group.is_some() {
@@ -358,6 +453,11 @@ impl Operandi {
     /// After the panels drew: bring the Node View to the front, docking it
     /// under the views the first time (the dock tree is back in `views`).
     pub(crate) fn node_view_frame(&mut self) {
+        if std::mem::take(&mut self.graph_window.reveal_shader_tree)
+            && let Err(e) = self.reveal_registry_panel(crate::panel_registry::PanelKind::ShaderTree)
+        {
+            self.status = e.to_string();
+        }
         if std::mem::take(&mut self.graph_window.reveal)
             && let Err(e) = self.reveal_registry_panel(crate::panel_registry::PanelKind::NodeView)
         {
@@ -478,7 +578,7 @@ impl Operandi {
                 ui.weak(&note);
                 if w.group.is_some() {
                     ui.checkbox(&mut w.board.as_rendered, "As rendered")
-                        .on_hover_text("The read-only form Cycles renders; untick to edit");
+                        .on_hover_text("The read-only form the renderer uses; untick to edit");
                 }
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -512,7 +612,7 @@ impl Operandi {
                 ui.strong(&name);
                 ui.weak("Right-click to add nodes · drag outputs to inputs");
                 ui.checkbox(&mut w.board.as_rendered, "As rendered")
-                    .on_hover_text("The read-only form Cycles renders");
+                    .on_hover_text("The read-only form the renderer uses");
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     crate::node_edit_ui::board_values(ui, &board, &tree, w, &mut actions);

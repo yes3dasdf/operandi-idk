@@ -929,9 +929,9 @@ Added 2026-11-13, the maintainer's standing rule.
 Applies to every render, material, light,
 camera and environment feature, and to every render comparison.
 
-- **UIC-170** **Cycles is the source of truth for physics.** How light
-  bounces, refracts, scatters and adds up is whatever Cycles does. No
-  fudges layered on top of Cycles to imitate the reference app's look (no
+- **UIC-170** **tetopath is the source of truth for physics.** How light
+  bounces, refracts, scatters and adds up is whatever tetopath does. No
+  fudges layered on top of it to imitate the reference app's look (no
   hidden multipliers, fake glows, tone tweaks or special cases). If a
   render looks wrong, the fix is a real bug fix (units, a missing
   feature, a wrong setting, colour handling), never a cosmetic nudge. [OP]
@@ -945,13 +945,13 @@ camera and environment feature, and to every render comparison.
 - **UIC-173** **Comparisons use a "close enough" bar.** Side-by-side
   renders against the reference app exist to catch real bugs: wrong units or scale,
   missing features, wrong colour space, a setting ignored. A difference
-  that comes from Cycles being a different (correct) renderer is not a
+  that comes from the renderer being different (and correct) is not a
   bug. Comparisons stay research-side; builders get a written fix list
   only (clean room). [OP]
 - **UIC-174** **The shader tree is a friendly front end.** It compiles
-  to ordinary Cycles / OpenPBR materials, nothing secret or Operandi-only
+  to ordinary OpenPBR materials, nothing secret or Operandi-only
   underneath, so a scene's materials stay plain, portable and explainable.
-  A node view of the same materials for Cycles users is a welcome later
+  A node view of the same materials for node-graph users is a welcome later
   feature (not scheduled). [OP]
 
 ## 13. Popovers vs floating windows
@@ -1363,7 +1363,7 @@ Like UIC-220, they forbid new work that would make those harder.
   second selection style (for example objects first) can be added as a
   setting later without touching every tool.
 - **UIC-244** **Materials stay graphable.** Whatever the Shader Tree holds
-  must always be expressible as a Cycles-style node graph, and renderers
+  must always be expressible as a node graph, and renderers
   and viewports read only that combined result, never raw tree layers. The
   Shader Tree is one view of a material and a future node editor will be
   another, with one source of truth between them, never two copies that

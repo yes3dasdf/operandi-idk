@@ -30,9 +30,9 @@ pub struct LayerExtras {
     /// Replace removes it, even renamed. Native version 42.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_preset: Option<Box<String>>,
-    /// A material a kit adds (kits::kit_materials): which kit and kind,
-    /// and its values. The layer is a Material whose channels are the
-    /// kit's stand-in look. Native version 89.
+    /// Legacy: a kit material saved by an older scene (native version 89).
+    /// The renderer-kit path is gone in this fork, so the data is read and
+    /// written back unchanged but no longer used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<Box<crate::kit_item::KitItem>>,
 }

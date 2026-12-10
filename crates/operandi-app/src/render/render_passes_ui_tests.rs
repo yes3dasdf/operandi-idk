@@ -3,7 +3,7 @@
 use crate::Operandi;
 use crate::tests::{box_app, draw};
 use eframe::egui::{self, Vec2};
-use operandi_cycles::{Image, RenderControl, RenderMesh, Settings};
+use operandi_render::{Image, RenderControl, RenderMesh, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 

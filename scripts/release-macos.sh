@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds a signed, notarized macOS release of Operandi with the Cycles
+# Builds a signed, notarized macOS release of Operandi with the tetopath
 # renderer, packed in a disk image:
 #
 #   ~/Developer/Operandi-Builds/Operandi <version> <commit>.dmg
 #
-# Steps: build (release, Cycles on, packaged paths), make the .app, sign
+# Steps: build (release, tetopath on, packaged paths), make the .app, sign
 # every library and then the app with the Developer ID certificate, send the
 # app to Apple for notarization and staple the ticket to it, pack the .dmg,
 # sign it, notarize and staple the .dmg too, then ask Gatekeeper to check
@@ -14,8 +14,6 @@
 #   OPERANDI_BUNDLE_ID      the app's bundle identifier
 #   OPERANDI_SIGN_IDENTITY  the signing certificate's name in the keychain
 #   OPERANDI_NOTARY_PROFILE the notarytool keychain profile
-#   OPERANDI_CYCLES_LIB_DIR a finished Cycles build's lib folder to use
-#                           instead of running scripts/build-cycles.sh
 #   OPERANDI_RELEASE_OUTPUT output folder
 #   OPERANDI_SKIP_NOTARIZE=1 sign and pack only (for a quick local test)
 #   OPERANDI_PAINTING=0     leave 3D painting out (it's in releases since
@@ -57,37 +55,28 @@ fi
 BUILD_NUMBER="$(git rev-list --count HEAD)"
 NAME="Operandi $VERSION $COMMIT"
 
-echo "== Cycles"
-if [ -n "${OPERANDI_CYCLES_LIB_DIR:-}" ]; then
-    CYCLES_INSTALL="$(cd "$OPERANDI_CYCLES_LIB_DIR/.." && pwd)"
-    export OPERANDI_CYCLES_LIB_DIR
-else
-    scripts/build-cycles.sh
-    CYCLES_INSTALL="$PWD/development/cycles/install"
-fi
-
-# Releases carry Cycles, 3D painting (in the first release, Jason
-# 2026-11-19), the Preview's tetopath engine, USD (macOS only for now) and
-# Python scripting (always on, Jason 2026-11-30), like the dev build
-# `OPERANDI_CYCLES=1 scripts/bundle-dev.sh`. Every feature is named, so the
-# default features don't decide.
-FEATURES=cycles
+# Releases carry 3D painting (in the first release, Jason 2026-11-19), the
+# tetopath renderer, USD (macOS only for now) and Python scripting (always
+# on, Jason 2026-11-30), like the dev build `scripts/bundle-dev.sh`. Every
+# feature is named, so the default features don't decide.
+FEATURES=""
 set -- --no-default-features
+add_feature() { FEATURES="${FEATURES:+$FEATURES,}$1"; }
 if [ "${OPERANDI_PAINTING:-1}" = 1 ]; then
-    FEATURES="$FEATURES,painting"
+    add_feature painting
 fi
 # The pinned CPython (scripts/fetch-python.sh): linked, and carried in
 # Contents/Resources/python and Contents/Frameworks.
 [ -f development/python/pyo3-config.txt ] && [ -x development/python/python/bin/python3 ] ||
     scripts/fetch-python.sh
-FEATURES="$FEATURES,python"
+add_feature python
 PYTHON_INSTALL="$(cd development/python/python && pwd -P)"
 PYO3_CONFIG_FILE="$(cd development/python && pwd -P)/pyo3-config.txt"
 OPERANDI_PYTHON_BUILD_HOME="$PYTHON_INSTALL"
 export PYO3_CONFIG_FILE OPERANDI_PYTHON_BUILD_HOME
 USD_INSTALL=""
 if [ "${OPERANDI_USD:-1}" = 1 ]; then
-    FEATURES="$FEATURES,usd"
+    add_feature usd
     [ -f development/usd/install/lib/liboperandi_usd.dylib ] || scripts/build-usd.sh
     USD_INSTALL=development/usd/install
 fi
@@ -95,7 +84,7 @@ fi
 # The Preview's live engine (docs/additions/tetopath-live-renderer.md §8:
 # codesign and notarise the dylib with the app, keep the rpath relative to
 # the bundle). It is the Preview's only engine, so a release carries it.
-FEATURES="$FEATURES,tetopath"
+add_feature tetopath
 # Build it when the dylib or its staged dependency notices are missing, so a
 # release always carries tetopath's licences (the install is otherwise reused).
 [ -f development/tetopath/install/lib/liboperandi_tetopath.dylib ] &&
@@ -114,14 +103,14 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/dmg/Operandi.app"
 mkdir -p "$STAGE/dmg"
 . scripts/macos-app-bundle.sh
-USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$APP" Operandi "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$STAGE" "$CYCLES_INSTALL"
+USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$APP" Operandi "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$STAGE"
 # Packaged builds title their window from OPERANDI_DEV_TITLE.
 /usr/libexec/PlistBuddy -c 'Add :LSEnvironment dict' "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :LSEnvironment:OPERANDI_DEV_TITLE string Operandi" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string Operandi is free software under the GNU GPL v3." "$APP/Contents/Info.plist"
 
-# The linker also left an rpath to this machine's Cycles build folder; a
-# release must only look inside its own Frameworks folder.
+# The linker also left an rpath to this machine's USD or tetopath build
+# folder; a release must only look inside its own Frameworks folder.
 EXE="$APP/Contents/MacOS/operandi-app"
 otool -l "$EXE" | awk '/cmd LC_RPATH/ {getline; getline; print $2}' | while read -r rpath; do
     case "$rpath" in

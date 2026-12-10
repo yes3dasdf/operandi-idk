@@ -15,7 +15,7 @@
 # instead of through the workflow: it copies the tagged commit there with a
 # git bundle, runs scripts/build-release.sh in its checkout
 # (OPERANDI_WINDOWS_SSH_REPO, default Developer/Operandi under its home
-# folder) and copies the zip back. That checkout keeps its Cycles build, so
+# folder) and copies the zip back. That checkout keeps its Rust build, so
 # the machine needs no second copy (docs/RELEASE_BUILDS.md).
 #
 # A Mac disk image already built for the same commit by an earlier run that

@@ -1,6 +1,6 @@
 # Environments: GUI QA checklist (branches environments, env-not-in-items)
 
-Run the QA build with `OPERANDI_CYCLES=1`. Specs:
+Run the QA build with `scripts/bundle-dev.sh` (tetopath is on by default). Specs:
 development/project-files/environments-2026-11-09 and
 development/project-files/ENVIRONMENT-PLACEMENT.md in the worktree.
 

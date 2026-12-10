@@ -330,10 +330,7 @@ pub use kits::kit_progress;
 #[allow(unused_imports)]
 pub use kits::kit_structure;
 #[allow(unused_imports)]
-pub use kits::{
-    kit_commands, kit_folder, kit_import, kit_live, kit_manifest, kit_reference, kit_render,
-    live_delta, render_renderer, render_snapshot,
-};
+pub use kits::{kit_commands, kit_folder, kit_import, kit_manifest, kit_reference};
 pub mod meshblend;
 pub use axis_slice::{AxisSlice, AxisSliceMode, axis_slice_bounds, axis_slice_planes};
 pub use boolean::{BooleanOp, BooleanOptions, BooleanProblem, DriveMesh};

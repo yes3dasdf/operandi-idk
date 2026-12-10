@@ -46,13 +46,13 @@ jobs:
     name: Linux
     if: inputs.linux && github.actor == 'manfriday'
     runs-on: [self-hosted, Linux, X64]
-    # The first build on a machine downloads Cycles' libraries and builds
-    # Cycles (about an hour); later ones take minutes.
+    # The first build on a machine downloads its Rust dependencies; later
+    # ones take minutes. The renderer is macOS-only, so Linux has none.
     timeout-minutes: 240
     steps:
       # Not actions/checkout: CI's checkout on the same machine wipes its
-      # folder (git clean -ffdx) every run, which would throw away the Cycles
-      # build (an hour) each time. This keeps its own folder in the home
+      # folder (git clean -ffdx) every run, which would throw away its
+      # build folder each time. This keeps its own folder in the home
       # folder, and its clean leaves ignored folders (development/,
       # target/) alone.
       - name: Get the tagged code
@@ -110,8 +110,8 @@ jobs:
         shell: bash
         run: git config --global core.longpaths true
       # Not actions/checkout: CI's checkout on the same machine wipes its
-      # folder (git clean -ffdx) every run, which would throw away the Cycles
-      # build (an hour) each time. This keeps its own folder in the home
+      # folder (git clean -ffdx) every run, which would throw away its
+      # build folder each time. This keeps its own folder in the home
       # folder, and its clean leaves ignored folders (development/,
       # target/) alone.
       - name: Get the tagged code

@@ -10,6 +10,7 @@
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::material::{DEFAULT_MATERIAL, is_default_name};
+use operandi_core::osl::{OslRole, OslShader};
 use operandi_core::sdf::{
     MAX_SDF_WARPS, SdfEdit, SdfItem, SdfPeriodicSurface, SdfPlanarRelief, SdfPolyhedron,
     SdfProgram, SdfRow, SdfVariant, SdfWarp, WarpAxis, WarpKind,
@@ -752,6 +753,97 @@ impl Operandi {
                         );
                     }
                     crate::form::rows::note(ui, &note);
+                    // UIC-116: the Material field's button, on the row
+                    // under it. Creates the tag's group when it has none
+                    // (the note says so above), then shows its nodes.
+                    let tip = if !in_tree && !is_default_name(&next.material) {
+                        format!(
+                            "Create the Shader Tree group for '{tag}' and open its nodes \
+                             in the Node View"
+                        )
+                    } else {
+                        format!("Open '{tag}' in the Node View")
+                    };
+                    if crate::option_row::button(ui, "Open Shader Nodes")
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        self.open_sdf_material_nodes(&tag);
+                    }
+
+                    // The tag's OSL program (its source and role live on
+                    // the material table entry, shared with every surface
+                    // wearing the tag): tetopath's Preview compiles it
+                    // (Metal path). Committed on focus loss, like the Name
+                    // row.
+                    let stored_osl = self
+                        .editor
+                        .scene
+                        .material(&tag)
+                        .and_then(|m| m.osl.clone())
+                        .filter(|o| !o.is_empty());
+                    let role_key = egui::Id::new(("sdf-osl-role", item.id, tag.clone()));
+                    let shown_role = stored_osl.as_ref().map(|o| o.role).unwrap_or_else(|| {
+                        ui.data(|d| d.get_temp(role_key))
+                            .unwrap_or(OslRole::Surface)
+                    });
+                    let mut picked_role = None;
+                    crate::option_row::field_row(ui, "OSL Role", |ui| {
+                        ComboBox::from_id_salt(("sdf-osl-role", item.id))
+                            .selected_text(shown_role.label())
+                            .show_ui(ui, |ui| {
+                                for role in OslRole::ALL {
+                                    if ui
+                                        .selectable_label(role == shown_role, role.label())
+                                        .clicked()
+                                    {
+                                        picked_role = Some(role);
+                                    }
+                                }
+                            });
+                    })
+                    .response
+                    .on_hover_text(
+                        "Surface and Closure bind in tetopath; Pattern is reported \
+                         there and refused at plan time",
+                    );
+                    if let Some(role) = picked_role {
+                        ui.data_mut(|d| d.insert_temp(role_key, role));
+                        if let Some(osl) = &stored_osl {
+                            self.set_sdf_material_osl(&tag, &osl.source, role);
+                        }
+                    }
+
+                    let source_key = egui::Id::new(("sdf-osl-source", item.id, tag.clone()));
+                    let shown_source = stored_osl
+                        .as_ref()
+                        .map(|o| o.source.clone())
+                        .unwrap_or_default();
+                    let mut source: String = ui
+                        .data(|d| d.get_temp(source_key))
+                        .unwrap_or_else(|| shown_source.clone());
+                    let source_response = crate::option_row::field_row(ui, "OSL Source", |ui| {
+                        ui.add(
+                            TextEdit::multiline(&mut source)
+                                .code_editor()
+                                .desired_rows(6)
+                                .desired_width(ui.available_width())
+                                .hint_text("shader … (empty: no OSL program)"),
+                        )
+                    })
+                    .inner;
+                    self.text_editors.insert(source_response.id);
+                    crate::numeric_tab::register(ui, &source_response, Some(&source));
+                    if source_response.changed() {
+                        ui.data_mut(|d| d.insert_temp(source_key, source.clone()));
+                    }
+                    if source_response.lost_focus() {
+                        ui.data_mut(|d| d.remove::<String>(source_key));
+                        if crate::numeric_tab::accepted(&source_response) && source != shown_source
+                        {
+                            self.set_sdf_material_osl(&tag, &source, shown_role);
+                        }
+                    }
                 },
             );
         });
@@ -764,10 +856,7 @@ impl Operandi {
                 ),
             );
         }
-        crate::form::rows::note(
-            ui,
-            "tetopath raymarches this item. Cycles can't draw an SDF item and reports it.",
-        );
+        crate::form::rows::note(ui, "tetopath raymarches this item.");
         if next != current {
             for edit in changed_edits(&current, &next) {
                 self.run(Command::EditSdf {
@@ -776,6 +865,36 @@ impl Operandi {
                 });
             }
         }
+    }
+
+    /// Open Shader Nodes (`operandi.sdfMaterial.showNodes`): make the
+    /// SDF item's material tag editable and show its nodes. See
+    /// `open_material_nodes` for what a tag with no Shader Tree group does.
+    pub(crate) fn open_sdf_material_nodes(&mut self, material: &str) {
+        self.open_material_nodes(material);
+    }
+
+    /// Store (or with an empty source, clear) the OSL program on
+    /// material tag `tag`: the SDF Material section's OSL Source/Role
+    /// rows. Existing parameter values stay, as in Set Material.
+    pub(crate) fn set_sdf_material_osl(&mut self, tag: &str, source: &str, role: OslRole) {
+        use operandi_core::shader_tree::ShaderTreeEdit;
+        let parameters = self
+            .editor
+            .scene
+            .material(tag)
+            .and_then(|m| m.osl.clone())
+            .map(|o| o.parameters)
+            .unwrap_or_default();
+        let osl = (!source.trim().is_empty()).then(|| OslShader {
+            source: source.to_owned(),
+            role,
+            parameters,
+        });
+        self.run_ok(Command::ShaderTree(ShaderTreeEdit::SetMaterialOsl {
+            tag: tag.to_owned(),
+            osl,
+        }));
     }
 }
 
@@ -1226,5 +1345,182 @@ mod tests {
                 SdfEdit::BoundsMax([0.5, 0.5, 0.4]),
             ]
         );
+    }
+
+    #[test]
+    fn open_shader_nodes_creates_the_group_and_opens_it() {
+        let mut a = Operandi::empty();
+        let id = a
+            .editor
+            .scene
+            .add_sdf(SdfProgram::Quaternion, None)
+            .unwrap();
+        a.editor
+            .scene
+            .item_mut(id)
+            .unwrap()
+            .sdf
+            .as_mut()
+            .unwrap()
+            .material = "test".into();
+        assert!(
+            a.editor
+                .scene
+                .shader_tree
+                .material_for_tag("test")
+                .is_none()
+        );
+        a.execute(&format!("operandi.sdfMaterial.showNodes item:{id}"));
+        assert!(
+            a.status.starts_with("Created material 'test'"),
+            "{}",
+            a.status
+        );
+        let material = a.editor.scene.shader_tree.material_for_tag("test").unwrap();
+        assert_eq!(a.shading.selected, [material]);
+        let group = a.graph_window.group.expect("the node view's group");
+        assert_eq!(
+            a.editor.scene.shader_tree.get(material).unwrap().parent,
+            Some(group)
+        );
+        assert!(a.graph_window.reveal, "the Node View is brought forward");
+        assert!(
+            a.graph_window.reveal_shader_tree,
+            "the Shader Tree is brought forward"
+        );
+        // Again: the same group and material, nothing new created.
+        a.execute(&format!("operandi.sdfMaterial.showNodes item:{id}"));
+        assert!(a.status.starts_with("Showing 'test'"), "{}", a.status);
+        assert_eq!(
+            a.editor.scene.shader_tree.material_for_tag("test"),
+            Some(material)
+        );
+        // The one creation step undoes cleanly.
+        a.editor.dispatch(Command::Undo).unwrap();
+        assert!(
+            a.editor
+                .scene
+                .shader_tree
+                .material_for_tag("test")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn sdf_osl_rows_store_and_clear_the_tag_program() {
+        let mut a = Operandi::empty();
+        let id = a
+            .editor
+            .scene
+            .add_sdf(SdfProgram::BurningShip, None)
+            .unwrap();
+        a.editor
+            .scene
+            .item_mut(id)
+            .unwrap()
+            .sdf
+            .as_mut()
+            .unwrap()
+            .material = "test".into();
+        // Assign: the program lands on the tag's table entry.
+        a.set_sdf_material_osl(
+            "test",
+            "shader j(output color albedo = 0) { albedo = color(0.9, 0.5, 0.1); }",
+            OslRole::Surface,
+        );
+        let osl = a
+            .editor
+            .scene
+            .material("test")
+            .and_then(|m| m.osl.clone())
+            .expect("the tag's OSL program");
+        assert_eq!(osl.role, OslRole::Surface);
+        assert!(osl.source.contains("shader j"), "{}", osl.source);
+        // Role change keeps the source.
+        a.set_sdf_material_osl("test", &osl.source, OslRole::Closure);
+        let osl = a
+            .editor
+            .scene
+            .material("test")
+            .unwrap()
+            .osl
+            .clone()
+            .unwrap();
+        assert_eq!(osl.role, OslRole::Closure);
+        // Clearing the source removes the program (one step back: undo).
+        a.set_sdf_material_osl("test", "  \n", OslRole::Surface);
+        assert_eq!(a.editor.scene.material("test").unwrap().osl, None);
+        a.editor.dispatch(Command::Undo).unwrap();
+        assert_eq!(
+            a.editor
+                .scene
+                .material("test")
+                .unwrap()
+                .osl
+                .clone()
+                .unwrap()
+                .role,
+            OslRole::Closure
+        );
+    }
+
+    #[test]
+    fn open_shader_nodes_on_the_default_material_selects_the_base_material() {
+        let mut a = Operandi::empty();
+        let id = a
+            .editor
+            .scene
+            .add_sdf(SdfProgram::Quaternion, None)
+            .unwrap();
+        a.execute(&format!("operandi.sdfMaterial.showNodes item:{id}"));
+        assert!(a.status.starts_with("The Default material"), "{}", a.status);
+        let base = a.editor.scene.shader_tree.material_for_tag("").unwrap();
+        assert_eq!(a.shading.selected, [base]);
+        assert!(a.graph_window.group.is_none(), "no group to show as nodes");
+    }
+
+    /// The Shader Tree's Shader Nodes button: with no tag named, a mesh
+    /// item's own polygon material is the target (as an SDF item's tag is),
+    /// so the same front door works for both kinds of surface.
+    #[test]
+    fn shader_nodes_button_opens_a_polygon_tags_nodes() {
+        let mut a = Operandi::empty();
+        a.editor.scene.new_mesh().unwrap();
+        let id = a.editor.scene.selection.item.unwrap();
+        let item = a.editor.scene.item_mut(id).unwrap();
+        item.mesh = operandi_core::Mesh::box_mesh(glam::DVec3::ZERO, glam::DVec3::ONE, 0)
+            .unwrap()
+            .into();
+        for face in &mut item.mesh.faces {
+            face.material = "poly".into();
+        }
+        assert!(
+            a.editor
+                .scene
+                .shader_tree
+                .material_for_tag("poly")
+                .is_none()
+        );
+        a.execute("operandi.material.showNodes");
+        assert!(
+            a.status.starts_with("Created material 'poly'"),
+            "{}",
+            a.status
+        );
+        let material = a
+            .editor
+            .scene
+            .shader_tree
+            .material_for_tag("poly")
+            .expect("the tag's material");
+        assert_eq!(a.shading.selected, [material]);
+        assert_eq!(
+            a.editor.scene.shader_tree.get(material).unwrap().parent,
+            a.graph_window.group
+        );
+        assert!(a.graph_window.reveal, "the Node View is brought forward");
+        // Naming the tag does the same and finds the existing group.
+        a.execute("operandi.material.showNodes tag:poly");
+        assert!(a.status.starts_with("Showing 'poly'"), "{}", a.status);
     }
 }

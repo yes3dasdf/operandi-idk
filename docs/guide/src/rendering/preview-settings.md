@@ -7,16 +7,16 @@ The cog at the top right of the **Preview** window opens **Preview Settings**. I
 
 | Row | What it does | Default |
 |---|---|---|
+| **Quality** | A sampling preset: **Draft**, **Normal**, **Extended** or **High**. Picking one sets **Samples**, **Noise Threshold** and **Adaptive Min Samples** together and restarts a running Preview. Editing any of those three by hand shows **Custom**. | Normal |
 | **Samples** | Samples per pixel the Preview refines to. More is smoother and slower. | 256 |
 | **Noise Threshold** | Stops adding samples once the noise is below this value. 0 keeps refining to the sample count. | 0.05 |
+| **Adaptive Min Samples** | Fewest samples the adaptive sampler takes before a pixel may stop; only used while **Noise Threshold** is above 0. | 16 |
 | **Denoise** | Cleans up the picture's noise once the render settles. | On |
 | **MetalFX Denoise** | Uses the MetalFX temporal denoiser instead of the engine's own filter where the Mac supports it (macOS 26 and an M3 or newer). Elsewhere it falls back to the engine's filter and the status bar names what ran. | Off |
 | **Dither** | Adds an ordered pattern just before the picture is quantized to 8 bits, so smooth gradients show less banding. | Off |
 | **Dither Strength** | How far the pattern moves a pixel: 0 is none, 1 is one 8-bit step. | 1 |
 | **Show Viewport Controls** | Shows the navigation and maximise buttons over the picture. | On |
 | **Show Status Bar** | Shows samples and time under the picture. | On |
-
-**Samples**, **Noise Threshold** and **Denoise** grey out while the Preview draws with a kit renderer. That renderer's own settings are on the Render item.
 
 ## Dither
 
@@ -26,6 +26,6 @@ Banding shows up as steps in a soft gradient, such as a sky or a wall lit by a s
 
 ## Related
 
-- [The Preview](preview.md): the window, its toolbar and the engine picker.
+- [The Preview](preview.md): the window, its toolbar and the engine row.
 - [Image Processing: Bloom and Glare](image-processing.md): effects on a finished render in the Render window.
-- [Rendering with Storm (Hydra)](hydra.md): a kit renderer's own settings.
+- [The Render window](render-window.md): final stills through tetopath.

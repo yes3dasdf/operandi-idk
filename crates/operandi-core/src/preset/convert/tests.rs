@@ -171,7 +171,7 @@ fn colour_maps_read_as_srgb_and_data_maps_as_numbers() {
     ] {
         assert_eq!(colour_space(e), ColourSpace::Linear, "{e:?}");
     }
-    // The renderer side agrees (operandi-cycles reads by input).
+    // The renderer side agrees (operandi-render reads by input).
     assert!(Input::BaseColor.is_colour());
     assert!(!Input::Roughness.is_colour() && !Input::Metallic.is_colour());
 }

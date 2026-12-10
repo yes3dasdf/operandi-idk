@@ -1,17 +1,17 @@
 //! The Render window grown into the Image Viewer, stage 1 (IV-*): its own
 //! OS window (never a tab of the main one; see native::install) with
 //!
-//! - the render controls (Render, Render Region, Pause/Resume, Finish,
-//!   Cancel) and the header (IV-05): Output, Pass and Stereo (greyed until
-//!   later stages), Display transform, Zoom, then the Options (IV-35,
-//!   IV-35a): Display Channels and Show Clipping;
+//! - the render controls (Render, Pause/Resume, Finish, Cancel) and the
+//!   header (IV-05): Output, Pass and Stereo (greyed until later stages),
+//!   Display transform, Zoom, then the Options (IV-35, IV-35a): Display
+//!   Channels and Show Clipping;
 //! - the history strip (IV-08..13b) on the left with Save Image... and
 //!   Load Image... above it (IV-36, IV-38);
 //! - the side panel's tabs on the right: Image Processing (Bloom and Glare,
 //!   post_effects_ui.rs) and Statistics (IV-35b); Compare comes later;
 //! - the picture (IV-06): wheel and Cmd+Alt-drag zoom, middle-drag pan, a
-//!   plain drag that draws the render region (or pans when Region is off),
-//!   and the pixel readout under it (IV-07).
+//!   plain drag that pans a zoomed picture, and the pixel readout under it
+//!   (IV-07).
 //!
 //! Keys while the window has the focus: 1–9 and 0 pick a slot, Space hides
 //! everything but the picture (IV-Q2), and the editable Image Viewer
@@ -1006,8 +1006,7 @@ impl Operandi {
             .show_inside(ui, |ui| self.viewer_picture(ui));
     }
 
-    /// Render, Render Region and Region, or Pause/Finish/Cancel while it
-    /// renders.
+    /// Render, or Pause/Finish/Cancel while it renders.
     fn render_controls(&mut self, ui: &mut egui::Ui) {
         let ppp = ui.ctx().pixels_per_point();
         let pause_hint = self.viewer_hint(PAUSE);
@@ -1049,7 +1048,7 @@ impl Operandi {
                     c.cancel();
                 }
                 let p = c.progress();
-                let kit_status = c.status();
+                let render_status = c.status();
                 let state = if c.cancelled() {
                     "Cancelling…"
                 } else if finishing {
@@ -1061,21 +1060,15 @@ impl Operandi {
                 } else if let Some(step) = p.step {
                     // Group D: the helper render after the main one.
                     step
-                } else if let Some(status) = &kit_status {
-                    // A kit renderer's own status line (`status:`).
+                } else if let Some(status) = &render_status {
+                    // The renderer's own status line (`status:`).
                     status.as_str()
                 } else if p.samples_total == 0 {
                     "Preparing…"
                 } else {
                     "Rendering"
                 };
-                let samples = if kit_status.is_some() && p.samples_total > 0 {
-                    // A kit reports a share done, not samples.
-                    format!(
-                        " · {:.0} %",
-                        100. * p.samples_done as f32 / p.samples_total as f32
-                    )
-                } else if p.samples_total > 0 {
+                let samples = if p.samples_total > 0 {
                     format!(" · sample {} of {}", p.samples_done, p.samples_total)
                 } else {
                     String::new()
@@ -1096,63 +1089,10 @@ impl Operandi {
                     .on_hover_text(format!("Render the scene{render_hint}"))
                     .clicked()
                 {
-                    self.begin_render(ppp, false);
+                    self.begin_render(ppp);
                 }
-                let can_region = self.render.region.is_some() && self.shown_pixels().is_some();
-                if ui
-                    .gated(
-                        crate::unavailable::unless(
-                            can_region,
-                            "Drag on the picture to draw a region first",
-                        ),
-                        egui::Button::new("Render Region"),
-                    )
-                    .on_hover_text("Re-render only the rectangle drawn on the picture")
-                    .clicked()
-                {
-                    self.render_region_of_shown(ppp);
-                }
-                if self.render.region.is_some()
-                    && ui
-                        .button("Clear Region")
-                        .on_hover_text("Forget the rectangle (or click the picture)")
-                        .clicked()
-                {
-                    self.render.region = None;
-                }
-            }
-            let v = &mut self.render.viewer;
-            if ui
-                .selectable_label(v.saved.region_mode, "Region")
-                .on_hover_text(
-                    "On: a plain drag on the picture draws the render region. \
-                     Off: a plain drag pans a zoomed picture. Middle-drag always pans.",
-                )
-                .clicked()
-            {
-                v.saved.region_mode = !v.saved.region_mode;
-                v.mark();
             }
         });
-    }
-
-    /// Render Region over the shown slot: it becomes the picture first.
-    fn render_region_of_shown(&mut self, ppp: f32) {
-        if !self.shows_picture()
-            && let Some(l) = self.render.viewer.loaded.take()
-        {
-            let mut outputs = l.outputs.into_iter();
-            if let Some((_, rgba)) = outputs.next() {
-                self.render.picture = Some(crate::render_ui::Picture {
-                    width: l.width,
-                    height: l.height,
-                    rgba,
-                    slot: Some(l.id),
-                });
-                self.render.outputs = outputs.collect();
-            }
-        }
-        self.begin_render(ppp, true);
     }
 
     /// IV-05, left to right: Output, Pass, Stereo, Display, Zoom; then the
@@ -1849,10 +1789,8 @@ impl Operandi {
                 let shown = picture_rect(area, size, zoom, ppp, v.pan);
                 let bigger =
                     shown.width() > area.width() + 0.5 || shown.height() > area.height() + 0.5;
-                // Plain drag pans only when Region is off (or while it
-                // renders, when no region can be drawn).
-                (primary && bigger && (!v.saved.region_mode || self.render.job.is_some()))
-                    .then_some(Drag::Pan)
+                // A plain drag pans a zoomed picture.
+                (primary && bigger).then_some(Drag::Pan)
             };
         }
         let v = &mut self.render.viewer;
@@ -1882,7 +1820,6 @@ impl Operandi {
             v.drag = None;
         }
         let shown = picture_rect(area, size, zoom, ppp, v.pan);
-        let navigating = v.drag.is_some();
         // The texture: rebuilt when the picture or a display choice changed.
         let options = if zoom > 1.01 {
             TextureOptions::NEAREST
@@ -1936,59 +1873,29 @@ impl Operandi {
                 self.render.viewer.hover = Some(([x, y], [p[0], p[1], p[2], p[3]]));
             }
         }
-        // Drawing the region (not while rendering, so the picture under it
-        // stays the one being rendered into).
-        let region_drag = self.render.viewer.saved.region_mode && !navigating;
-        if !self.render.busy() && region_drag {
-            if response.drag_started_by(PointerButton::Primary)
-                && !zoom_mods
-                && let Some(pos) = response.interact_pointer_pos()
-                && shown.contains(pos)
-            {
-                self.render.drag_from = Some(crate::render_ui::pixel_at(shown, size, pos));
-            }
-            if let (Some(from), Some(pos)) =
-                (self.render.drag_from, response.interact_pointer_pos())
-                && response.dragged_by(PointerButton::Primary)
-            {
-                self.render.region = crate::render_ui::region_between(
-                    from,
-                    crate::render_ui::pixel_at(shown, size, pos),
-                );
-            }
-            if response.clicked() {
-                self.render.region = None;
-            }
-        }
-        if response.drag_stopped() {
-            self.render.drag_from = None;
-        }
+        // The tiles being worked on, over the shown picture. tetopath renders
+        // the whole picture, so there is no region outline any more.
         self.render_outlines(&ui.painter_at(area), shown, size);
     }
 
-    /// The region's outline, and while a render runs the tiles it is
-    /// working on (thin and neutral, not the accent: UIC-01 keeps that
-    /// for on/selected), over the shown picture.
+    /// While a render runs, the tiles it is working on (thin and neutral,
+    /// not the accent: UIC-01 keeps that for on/selected), over the shown
+    /// picture.
     fn render_outlines(&self, painter: &egui::Painter, shown: Rect, size: [u32; 2]) {
-        let job = self.render.job.as_ref();
-        if let Some(r) = job.and_then(|j| j.region).or(self.render.region) {
-            let rect = crate::render_ui::region_rect(shown, size, r);
-            painter.rect_stroke(
-                rect,
-                0.,
-                Stroke::new(1.5_f32, theme::orange()),
-                egui::StrokeKind::Middle,
-            );
-        }
         // Only over the live picture, not a history slot being looked at.
-        let Some(job) = job.filter(|_| self.render.viewer.primary.is_none()) else {
+        let Some(job) = self
+            .render
+            .job
+            .as_ref()
+            .filter(|_| self.render.viewer.primary.is_none())
+        else {
             return;
         };
         for [x, y, w, h] in job.control.tiles() {
             let tile = crate::render_ui::region_rect(
                 shown,
                 size,
-                operandi_cycles::Region {
+                operandi_render::Region {
                     x,
                     y,
                     width: w,
@@ -2094,12 +2001,10 @@ impl Operandi {
 use crate::icons;
 
 /// The x on a hovered thumbnail.
-/// The Statistics tab's Device row: where the picture rendered. Cycles
-/// names its device ("CPU", or a graphics card); a kit renderer only says
-/// which renderer and kit it was, since Operandi doesn't know where it
-/// ran, and claiming "GPU" for a CPU renderer (3Delight) would be wrong.
+/// The Statistics tab's Device row: where the picture rendered. tetopath
+/// says "tetopath (Metal)" or "tetopath (CPU)".
 fn device_text(device: &str) -> String {
-    if operandi_cycles::kit_renderer::is_kit_device(device) || device == "CPU" {
+    if device == "CPU" {
         device.to_owned()
     } else if device.contains("CPU") {
         format!("CPU · {device}")
@@ -2177,9 +2082,7 @@ mod tests {
     }
 
     #[test]
-    fn the_device_row_claims_no_gpu_for_a_kit_renderer() {
-        let kit = operandi_cycles::kit_renderer::kit_device("3Delight (Hydra)", "hydra");
-        assert_eq!(device_text(&kit), "3Delight (Hydra) (kit hydra)");
+    fn the_device_row_names_cpu_and_gpu_renders() {
         assert_eq!(device_text("CPU"), "CPU");
         assert_eq!(
             device_text("Apple M1 Max (Metal)"),

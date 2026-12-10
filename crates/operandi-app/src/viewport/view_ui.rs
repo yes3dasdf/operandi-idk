@@ -71,18 +71,6 @@ impl Operandi {
                 .flatten();
             // HDRI stage 3: an environment picture lights the Advanced style.
             let env_light = self.env_light(ui.ctx());
-            // Hydra H4: a view in the Storm shading mode shows Storm's
-            // picture; Operandi's own fills and plain wire step aside, and
-            // the grid, selection wire, points and handles draw over it,
-            // depth-tested against Storm's surfaces (storm_view.rs).
-            let storm = {
-                let scale = ctx.pixels_per_point();
-                let pixels = [
-                    (r.width() * scale).round() as u32,
-                    (r.height() * scale).round() as u32,
-                ];
-                self.storm_frame(ctx, self.drawing_view, r, pixels)
-            };
             let (backdrops, placeholders) = self.backdrop_frame(r);
             self.draw_backdrop_placeholders(&painter, r, &placeholders);
             let plane = self.actual_plane();
@@ -318,21 +306,7 @@ impl Operandi {
                 }
                 .build()
             });
-            let mut world = world;
-            if self.storm_on(self.drawing_view)
-                && let Some(w) = world.as_mut()
-            {
-                for look in &mut w.looks {
-                    look.style = crate::view_display::Style::Wireframe;
-                    look.overlay = crate::view_display::Overlay::None;
-                }
-                w.shadows = false;
-            }
-            let triangles = if self.storm_on(self.drawing_view) {
-                Vec::new()
-            } else {
-                triangles
-            };
+            let world = world;
             if let Some(gpu) = &mut self.viewport_gpu {
                 if resident_on {
                     gpu.retain_resident(&held);
@@ -365,7 +339,6 @@ impl Operandi {
                     &backdrops,
                     sky.as_ref(),
                     world.as_ref(),
-                    storm.as_ref(),
                 );
                 // The card holds the geometry now: its lists go back
                 // (gpu_scene.rs `release`), but for the meshes being edited.

@@ -1,5 +1,6 @@
 //! Kit reach (docs/KITS.md "Kit reach"): which kinds of thing a kit can
-//! add, so kits keep up with what Operandi offers.
+//! add, so kits keep up with what Operandi offers. Renderer kits and kit
+//! materials left the fork with Cycles; the general kit kinds stay.
 //!
 //! The list below and the doc's table must agree. Every table `kit.toml`
 //! accepts must be listed as something kits can add, and every row's code
@@ -121,39 +122,12 @@ fn reach() -> Vec<Reach> {
             ),
         ),
         r(
-            "Outside renderers",
-            Yes,
-            "[[renderer]]",
-            (
-                "crates/operandi-core/src/kits/kit_render.rs",
-                "pub struct KitRenderer",
-            ),
-        ),
-        r(
-            "Hydra render-delegate plug-ins",
-            Yes,
-            "[hydra]",
-            (
-                "crates/operandi-core/src/kits/kit_hydra.rs",
-                "pub struct HydraDecl",
-            ),
-        ),
-        r(
             "Item kinds",
             Yes,
             "[[item]]",
             (
                 "crates/operandi-core/src/kits/kit_items.rs",
                 "pub struct KitItemKind",
-            ),
-        ),
-        r(
-            "Shader Tree materials",
-            Yes,
-            "[[material]]",
-            (
-                "crates/operandi-core/src/kits/kit_materials.rs",
-                "pub struct KitMaterialKind",
             ),
         ),
         r(
@@ -314,7 +288,7 @@ fn every_kit_toml_table_is_in_the_list() {
         }
     }
     assert!(
-        keys.contains("importer") && keys.contains("renderer"),
+        keys.contains("importer") && keys.contains("item"),
         "{keys:?}"
     );
     let listed: BTreeSet<String> = reach()

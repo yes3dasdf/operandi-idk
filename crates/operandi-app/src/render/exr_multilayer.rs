@@ -8,7 +8,7 @@
 //! Cryptomatte must be, and the outputs keep their exact numbers (RO-Q17).
 use exr::prelude::*;
 use operandi_core::render_outputs::{CryptomatteType, cryptomatte_metadata_prefix};
-use operandi_cycles::CryptoLayers;
+use operandi_render::CryptoLayers;
 use std::path::Path;
 
 /// One output picture for the file: linear (or sRGB-encoded) RGBA floats,

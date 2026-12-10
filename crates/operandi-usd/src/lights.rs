@@ -1,7 +1,7 @@
 //! Cameras, lights and the environment as USD prims (USD stage 3).
 //!
 //! The quantities follow Blender's USD exporter, fed with the same physical
-//! quantities Operandi hands Cycles (operandi-cycles `light_power`):
+//! quantities Operandi hands Cycles (operandi-render `light_power`):
 //! - cameras: USD's lens and film values are in tenths of a scene unit
 //!   (metres here), so millimetres-in-metres × 10;
 //! - point, spot and photometric lights: power P = 4πI, written as P / π

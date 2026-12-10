@@ -66,8 +66,8 @@ Each mesh holds at most 100 million points and 100 million polygons
 - glTF import (stage 1, 2026-11-28, `interchange/gltf_scene.rs`) keeps the
   default scene's node tree: mesh nodes become mesh items with their own
   local transforms (points in the mesh's space), cameras become cameras,
-  KHR_lights_punctual lights become lights (candela and lux to Cycles'
-  watts by 683 lm/W), other nodes Group Locators; a mesh several nodes
+  KHR_lights_punctual lights become lights (candela and lux to the
+  renderer's watts by 683 lm/W), other nodes Group Locators; a mesh several nodes
   show comes in once and the rest are Mesh Instances, and
   EXT_mesh_gpu_instancing copies are Mesh Instances under their node (at
   most 10 000). Points with identical positions are welded; every texture
@@ -241,7 +241,7 @@ layout follows Blender's exporter.
   round disks), cylinder → CylinderLight, portal → PortalLight, dome →
   DomeLight, photometric → SphereLight with its IES file; colour, Affect
   Diffuse/Specular and Dissolve carried. Power in Blender's USD units from
-  the Cycles quantities (USD-Q08). Mesh lights are left out with a note.
+  the renderer's physical quantities (USD-Q08). Mesh lights are left out with a note.
 - The environment that lights the scene becomes a DomeLight in
   `/root/Environment`, its lat-long picture baked from the environment's
   colours at 256 × 128 into `environment.hdr` (USD-Q09).

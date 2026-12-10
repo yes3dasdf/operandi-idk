@@ -5,8 +5,10 @@ backdrops, locators, the Render item's settings, render outputs and post
 effects (Bloom, Glare), render passes, light path expressions, photometry
 (IES files) and the Physical Sun.
 
-Rendering itself is in [`operandi-cycles`](../../../operandi-cycles/README.md)
-and the app's [`render/`](../../../operandi-app/src/render/README.md).
+Rendering itself turns this data into the neutral scene packet
+(`crates/operandi-render`) and draws it with tetopath
+(`crates/operandi-tetopath`); the app's side is
+[`render/`](../../../operandi-app/src/render/README.md).
 
 ## Start here
 
@@ -30,7 +32,7 @@ and the app's [`render/`](../../../operandi-app/src/render/README.md).
 
 ## Gotchas
 
-- Cycles is the source of truth. Don't add fudges to make renders match
+- tetopath is the source of truth. Don't add fudges to make renders match
   another app; fix only real bugs (units, missing features, colour,
   ignored settings). See [RENDERING.md](../../../../docs/RENDERING.md).
 - Backdrops are drawn in the viewport and never rendered.

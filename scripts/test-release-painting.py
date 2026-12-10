@@ -33,8 +33,8 @@ def test_release_painting():
         stub(tools / "security", 'printf \'"%s"\\n\' "$OPERANDI_SIGN_IDENTITY"\n')
         stub(tools / "cargo", 'printf "%s\\n" "$@" > "$TEST_CARGO_ARGS"\nexit 73\n')
         stub(tools / "cmake", "exit 0\n")
-        stub(scripts / "build-cycles.sh", "exit 0\n")
         stub(scripts / "build-usd.sh", "exit 0\n")
+        stub(scripts / "build-tetopath.sh", "exit 0\n")
         stub(
             scripts / "fetch-python.sh",
             "mkdir -p development/python/python/bin && : > development/python/pyo3-config.txt"
@@ -53,8 +53,6 @@ def test_release_painting():
             DEVELOPER_DIR=str(root),
             OPERANDI_RELEASE_OUTPUT=str(root / "out"),
             OPERANDI_SIGN_IDENTITY="Test Signer",
-            OPERANDI_CYCLES_LIB_DIR="",
-            OPERANDI_CYCLES_OUT="",
         )
         for platform, script, usd_values in (
             ("Linux", "build-release.sh", ("0",)),
@@ -72,17 +70,19 @@ def test_release_painting():
                     )
                     assert result.returncode == 73, result.stdout + result.stderr
                     actual = args_path.read_text().splitlines()
-                    features = ["cycles"]
+                    features = []
                     if painting != "0":
                         features.append("painting")
                     if script == "release-macos.sh":
                         features.append("python")
                     if usd == "1":
                         features.append("usd")
-                    expected = [
-                        "build", "--locked", "--release", "-p", "operandi-app",
-                        "--features", ",".join(features), "--no-default-features",
-                    ]
+                    if script == "release-macos.sh":
+                        features.append("tetopath")
+                    expected = ["build", "--locked", "--release", "-p", "operandi-app"]
+                    if features:
+                        expected += ["--features", ",".join(features)]
+                    expected.append("--no-default-features")
                     assert actual == expected, (platform, usd, painting, actual)
 
                     graph = subprocess.check_output(

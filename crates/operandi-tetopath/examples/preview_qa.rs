@@ -32,18 +32,18 @@ fn main() {
         ..Editor::default()
     };
     let scene = editor.evaluated(Purpose::Final).into_owned();
-    let meshes = operandi_cycles::scene_meshes_at(&scene, true).expect("meshes");
+    let meshes = operandi_render::scene_meshes_at(&scene, true).expect("meshes");
 
     let eye = DVec3::new(0.0, 1.2, 3.2);
     let target = DVec3::new(0.0, 0.3, 0.0);
-    let view = operandi_cycles::View::perspective(
+    let view = operandi_render::View::perspective(
         eye,
         DVec3::X,
         DVec3::Y,
         (target - eye).normalize(),
         0.35,
     );
-    let mut settings = operandi_cycles::Settings::studio(160, 160, view)
+    let mut settings = operandi_render::Settings::studio(160, 160, view)
         .with_only_scene_lights(&scene)
         .with_scene_world(&scene);
     settings.samples = 4;
@@ -59,7 +59,7 @@ fn main() {
         println!("packet: {}", packet.base_dir.display());
         println!("SUMMARY: {:?}", packet.report.summary());
     }
-    let control = operandi_cycles::RenderControl::default();
+    let control = operandi_render::RenderControl::default();
     let result = render_preview(&meshes, &settings, &control, backend, |report| {
         println!("SUMMARY: {:?}", report.summary());
         for entry in &report.unsupported {

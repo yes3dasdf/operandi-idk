@@ -824,7 +824,6 @@ impl crate::Operandi {
         if folder_before.is_some() {
             self.load_render_history();
         }
-        results.push(self.reset_kit_library_folders());
         results
     }
 

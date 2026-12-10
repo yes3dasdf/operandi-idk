@@ -10,10 +10,7 @@ CARGO_BIN="${CARGO_BIN:-$HOME/.cargo/bin/cargo}"
 # OPERANDI_DEV_PROFILE=debug only on purpose. Either way other than `qa`,
 # the app name says which.
 PROFILE="${OPERANDI_DEV_PROFILE:-qa}"
-# OPERANDI_CYCLES=1 adds the Cycles renderer (File > Render Viewport);
-# run scripts/build-cycles.sh once first.
 FEATURES=""
-[ "${OPERANDI_CYCLES:-0}" = 1 ] && FEATURES="cycles"
 # The Preview's tetopath engine (macOS) is on when the vendored source is
 # present: the app's Preview defaults to it. scripts/build-tetopath.sh builds
 # the library once if it is missing; OPERANDI_TETOPATH=0 leaves it out. Its
@@ -34,15 +31,6 @@ fi
 if [ "${OPERANDI_USD:-0}" = 1 ]; then
     FEATURES="${FEATURES:+$FEATURES,}usd"
     [ -f development/usd/install/lib/liboperandi_usd.dylib ] || scripts/build-usd.sh
-    # The bundled Hydra renderer kit (Storm) shares that OpenUSD. Its
-    # build is incremental (seconds when nothing changed). OPERANDI_HYDRA=0
-    # leaves it out.
-    if [ "${OPERANDI_HYDRA:-1}" = 1 ]; then
-        scripts/build-hydra-helper.sh >/dev/null
-        HYDRA_KIT=development/hydra/kit/hydra
-        # Nothing of Arnold's goes into the app: Arnold is its own kit
-        # (operandi-kit-arnold), installed like any other.
-    fi
 fi
 # Python scripting is always on (default feature `python`, Jason
 # 2026-11-30). The app links and carries the pinned CPython, which
@@ -101,16 +89,14 @@ STAGED_BUNDLE="$STAGE/$APP_NAME.app"
 OUTPUT_ROOT="${OPERANDI_DEV_OUTPUT:-$HOME/Developer/Operandi-Builds}"
 BUNDLE="$OUTPUT_ROOT/$APP_NAME.app"
 mkdir -p "$OUTPUT_ROOT"
-# Shared with scripts/release-macos.sh: binary, Info.plist, icons, Cycles
+# Shared with scripts/release-macos.sh: binary, Info.plist, icons, tetopath
 # libraries and licence texts.
 . scripts/macos-app-bundle.sh
-CYCLES_INSTALL=""
-[ "${OPERANDI_CYCLES:-0}" = 1 ] && CYCLES_INSTALL=development/cycles/install
 TETOPATH_INSTALL=""
 [ -n "$TETOPATH_FEATURE" ] && TETOPATH_INSTALL=development/tetopath/install
 USD_INSTALL=""
 [ "${OPERANDI_USD:-0}" = 1 ] && USD_INSTALL=development/usd/install
-PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" HYDRA_KIT="${HYDRA_KIT:-}" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE" $CYCLES_INSTALL
+PROFILE="$PROFILE" USD_INSTALL="$USD_INSTALL" PYTHON_INSTALL="$PYTHON_INSTALL" TETOPATH_INSTALL="$TETOPATH_INSTALL" assemble_app "$STAGED_BUNDLE" "$DEV_BUNDLE_NAME" "$DEV_BUNDLE_ID" 0.1.1 1 "$STAGE"
 PLIST="$STAGED_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSEnvironment dict' "$PLIST"
 # The window title names the build (commit and time) so QA can tell
@@ -124,10 +110,6 @@ for lib in "$STAGED_BUNDLE"/Contents/Frameworks/*.dylib; do
     [ -e "$lib" ] || continue
     codesign --force --sign - "$lib"
 done
-# The Hydra kit's helper is code too.
-if [ -d "$STAGED_BUNDLE/Contents/Resources/kits" ]; then
-    find "$STAGED_BUNDLE/Contents/Resources/kits" -type f -perm -u+x -path '*/bin/*' -exec codesign --force --sign - {} +
-fi
 # Python's extension modules are code too.
 if [ -n "$PYTHON_INSTALL" ]; then
     find "$STAGED_BUNDLE/Contents/Resources/python" -name '*.so' -exec codesign --force --sign - {} +

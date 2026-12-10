@@ -1,4 +1,4 @@
-<!-- help-ids: item.create sdf.apollonian sdf.bicomplex sdf.bicomplexJulia sdf.bulbJulia sdf.burningShip sdf.celtic sdf.julia sdf.kleinian sdf.koch sdf.kochSurface sdf.mandelbar sdf.mandelbox sdf.mandelbulb sdf.menger sdf.periodicSurface sdf.planarRelief sdf.polyhedral sdf.quaternion sdf.sierpinski ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: item.create operandi.sdfMaterial.showNodes sdf.apollonian sdf.bicomplex sdf.bicomplexJulia sdf.bulbJulia sdf.burningShip sdf.celtic sdf.julia sdf.kleinian sdf.koch sdf.kochSurface sdf.mandelbar sdf.mandelbox sdf.mandelbulb sdf.menger sdf.periodicSurface sdf.planarRelief sdf.polyhedral sdf.quaternion sdf.sierpinski ; template: concept ; since: 0.1.0 -->
 # SDF items
 
 An **SDF item** is a fractal surface described by a formula instead of polygons. The renderer marches a ray until it meets the surface, so the shape stays smooth and detailed at any size, with no mesh to subdivide or build.
@@ -96,6 +96,52 @@ Warps are structural: changing one rebuilds the field, and they are not keyable 
 
 The note under the rows says which material shades the surface and whether it uses that material's OSL surface.
 
+**Open Shader Nodes** creates the material's group in the Shader Tree when it has none (one undo step, from the material's stored settings), selects its Material there and opens its nodes in the Node View, ready to edit how tetopath shades the surface. A named material that already has a group just opens it. The **Default** material has no group, so the button selects its Material in the Shader Tree instead; give the item a named material to edit nodes. The command form is `operandi.sdfMaterial.showNodes item:<id>` (without an item, the active SDF item's material). The Shader Tree's **Shader Nodes** button and `operandi.material.showNodes` reach the same editor, and also work on a mesh item's polygon material.
+
+**OSL Role** and **OSL Source** put an inline OSL program on the same material tag (shared with every surface wearing the tag; one undo step, cleared by emptying the source). The tetopath Preview compiles it on its Metal path and it shades the fractal; the CPU oracle refuses OSL plans by name. On an SDF hit, `P` is the world hit point and `u`/`v` are 0. **Surface** and **Closure** bind; **Pattern** is reported and refused when the Preview plans. Parameter values already stored on the tag stay as they are — edit a shader's defaults in its source.
+
+A Julia escape-time colouring of the surface (over `P.x`/`P.y`, centred and scaled by `Zoom`) as a starting point:
+
+```osl
+shader sdf_julia(
+    float Zoom = 1.4,
+    float CenterX = 0.0,
+    float CenterY = 0.0,
+    int MaxIterations = 48,
+    float SeedX = -0.4,
+    float SeedY = 0.6,
+    output color albedo = color(0.5),
+    output float roughness = 0.35,
+    output float emissionWeight = 0)
+{
+    point p = P / (2.0 * Zoom);
+    p[0] += CenterX;
+    p[1] += CenterY;
+    point pa = p;
+    point pb = p;
+    point pc = point(0.0);
+    int i = 0;
+    int prevIteration = MaxIterations;
+    do
+    {
+        pc[0] = pa[0]*pb[0] - pa[1]*pb[1];
+        pc[1] = pa[0]*pb[1] + pa[1]*pb[0];
+        pa[0] = pc[0] + SeedX;
+        pa[1] = pc[1] + SeedY;
+        pb[0] = pa[0];
+        pb[1] = pa[1];
+        i++;
+        if ((prevIteration == MaxIterations) && (sqrt(pa[0]*pa[0] + pa[1]*pa[1]) > 2.0))
+        {
+            prevIteration = i + 1;
+        }
+    } while (i < prevIteration);
+    float f = float(i) / float(MaxIterations);
+    albedo = mix(color(0.95, 0.5, 0.12), color(0.05, 0.0, 0.12), f);
+    roughness = 0.35;
+}
+```
+
 ## Placement and animation
 
 - Position and uniform scale move and size the fractal. The field is isotropic, so a rotated or non-uniformly scaled item can't be rendered as the same shape: a note in **Properties** names the problem, and the item stays where it is rather than drawing a different fractal.
@@ -104,7 +150,7 @@ The note under the rows says which material shades the surface and whether it us
 ## Rendering
 
 - The Preview's **tetopath** engine raymarches the item. With **Only Selected** or **Only Visible** on, the Preview follows the same filter as the rest of the scene.
-- With **Cycles** selected, the item is not drawn. The warning badge and the Engine Capabilities window name it, so the picture is never silently missing it.
+- tetopath reports anything it cannot draw in this scene in the warning badge and the Engine Capabilities window, so the picture is never silently missing it.
 - The item's material tag uses the same material pipeline as a mesh, including an OSL surface.
 
 ## Tips

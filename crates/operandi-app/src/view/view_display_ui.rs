@@ -105,24 +105,12 @@ impl Operandi {
             })
             .fold(0., f32::max);
         let padding = ui.spacing().button_padding.x * 2.;
-        // Hydra H4: the Storm mode names the renderer on the button.
-        let storm = crate::storm_view::available();
-        let storm_on = self.storm_on(self.active_view);
-        let storm_label = storm.as_ref().map(crate::storm_view::short_label);
-        let shown = match (&storm_label, storm_on) {
-            (Some(name), true) => name.clone(),
-            _ => self.display.menu_label().to_owned(),
-        };
-        let button = Button::new(shown).min_size(vec2(widest + padding, 0.));
-        let tip = match (&storm_label, storm_on) {
-            (Some(name), true) => {
-                format!("This view is drawn live by {name} (Hydra); pick a style to go back")
-            }
-            _ => format!(
-                "Shading style for this view's active meshes: {} (inactive meshes: Viewport Properties)",
-                self.display.settings.active.style.label()
-            ),
-        };
+        let button =
+            Button::new(self.display.menu_label().to_owned()).min_size(vec2(widest + padding, 0.));
+        let tip = format!(
+            "Shading style for this view's active meshes: {} (inactive meshes: Viewport Properties)",
+            self.display.settings.active.style.label()
+        );
         let response = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.set_min_width(240.);
             // VP-30..34: only the display styles, no active/inactive split;
@@ -132,7 +120,7 @@ impl Operandi {
             for style in Style::ALL {
                 let text = format!(
                     "{} {}",
-                    if style == active && !storm_on { "✔" } else { "   " },
+                    if style == active { "✔" } else { "   " },
                     style.label()
                 );
                 if ui
@@ -140,29 +128,8 @@ impl Operandi {
                     .on_hover_text("This view's active meshes")
                     .clicked()
                 {
-                    // A style takes the view back from Storm.
-                    self.set_storm(false);
                     self.display.set_style(style, false);
                     self.status = format!("Shading style: {}", style.label());
-                    ui.close();
-                }
-            }
-            // Hydra H4: Storm draws the whole view, so it sits after the
-            // styles, one more choice of the same group (UIC-24: the
-            // ticked entry is the view's look). Left out where the Hydra
-            // kit is off or can't run (UIC-117's exception for what isn't
-            // built for this computer).
-            if let Some(name) = &storm_label {
-                ui.separator();
-                let text = format!("{} {name}", if storm_on { "✔" } else { "   " });
-                if ui
-                    .add(Button::new(text).frame(false))
-                    .on_hover_text(format!(
-                        "Draw this view live with {name}, the Hydra kit's renderer: real materials and the environment's light, Operandi's grid, selection and handles on top. Shadows and bounced light: use Cycles"
-                    ))
-                    .clicked()
-                {
-                    self.set_storm(true);
                     ui.close();
                 }
             }

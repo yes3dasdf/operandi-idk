@@ -20,8 +20,8 @@ Operandi is free software under the GNU General Public License v3 or later
 and share it freely. If you build on its code, your version has to stay
 free and open too.
 
-Rendering is by [Cycles](https://www.cycles-renderer.org), from the Blender
-project. Full credits are in [DEPENDENCIES.md](DEPENDENCIES.md).
+Rendering is by **tetopath**, the renderer built for this project. Full
+credits are in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## Ideas we were given
 

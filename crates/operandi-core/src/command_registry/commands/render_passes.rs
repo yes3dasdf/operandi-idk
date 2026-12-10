@@ -241,7 +241,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.pass.clearValue pass:Red channel:3:visible"),
     script("operandi.pass.render", Render, "Batch render: one picture per pass whose Render is on (or the ticked combinations).")
         .on_editor(
-            "Render passes one after another with Cycles, each to <name>_<pass>.<format>; the passes active before come back at the end. The app runs it; cancel:true stops after the current picture.",
+            "Render passes one after another with tetopath, each to <name>_<pass>.<format>; the passes active before come back at the end. The app runs it; cancel:true stops after the current picture.",
             &[
                 jopt("group", "string", "Group id or name (default the current group)."),
                 jopt("passes", "string", "Pass ids or names (default every pass whose Render is on)."),

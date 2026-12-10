@@ -8,10 +8,10 @@ links = "operandi_tetopath"
 build = "build.rs"
 
 [dependencies]
-# Types only (View, Dof, Panorama, RenderMesh, Settings). The `cycles`
-# feature stays off here: the render data is pure Rust and needs no Cycles
-# library.
-operandi-cycles = { path = "../operandi-cycles" }
+# Types only (View, Dof, Panorama, RenderMesh, Settings). The render data
+# is pure Rust and needs no native library; only `operandi-tetopath`'s own
+# `tetopath` feature links liboperandi_tetopath.
+operandi-render = { path = "../operandi-render" }
 # Shader inputs and environment ray kinds for the packet translation.
 operandi-core = { path = "../operandi-core" }
 glam.workspace = true

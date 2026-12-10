@@ -269,7 +269,7 @@ impl AppPaths {
     pub fn kits(&self) -> PathBuf {
         self.data_root.join("Kits")
     }
-    /// The kits shipped inside the app (Hydra): `Contents/Resources/kits`
+    /// The kits shipped inside the app: `Contents/Resources/kits`
     /// in a macOS app, `kits` beside `Operandi.exe` in a Windows build,
     /// `usr/lib/operandi/kits` in the Linux AppImage, or
     /// `OPERANDI_BUNDLED_KITS` (development runs). On until the user turns
@@ -345,10 +345,6 @@ impl AppPaths {
     /// Saved values behind numeric fields' preset arrows (value_presets.rs).
     pub fn value_presets(&self) -> PathBuf {
         self.data_root.join("value-presets.json")
-    }
-    /// Rendering > Renderer Libraries (kit_library_preferences.rs).
-    pub fn kit_library_preferences(&self) -> PathBuf {
-        self.data_root.join("kit-library-preferences.json")
     }
     /// Rendering (render_preferences.rs).
     pub fn render_preferences(&self) -> PathBuf {
@@ -518,7 +514,7 @@ mod tests {
         assert!(root.join("development").is_dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
-    /// A Windows build keeps its bundled kits (Hydra) in `kits` beside
+    /// A Windows build keeps its bundled kits in `kits` beside
     /// `Operandi.exe`; a macOS app in `Contents/Resources/kits`; the Linux
     /// AppImage in `usr/lib/operandi/kits`.
     #[test]
@@ -526,7 +522,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("operandi-bundled-kits-{}", std::process::id()));
         let windows = root.join("Operandi test");
-        std::fs::create_dir_all(windows.join("kits/hydra")).unwrap();
+        std::fs::create_dir_all(windows.join("kits/sample")).unwrap();
         assert_eq!(
             bundled_kits_for_exe(&windows.join("Operandi.exe")),
             Some(windows.join("kits"))
@@ -542,7 +538,7 @@ mod tests {
         let appimage = root.join("squashfs-root/usr");
         std::fs::create_dir_all(appimage.join("bin")).unwrap();
         assert_eq!(bundled_kits_for_exe(&appimage.join("bin/operandi")), None);
-        std::fs::create_dir_all(appimage.join("lib/operandi/kits/hydra")).unwrap();
+        std::fs::create_dir_all(appimage.join("lib/operandi/kits/sample")).unwrap();
         assert_eq!(
             bundled_kits_for_exe(&appimage.join("bin/operandi")),
             Some(appimage.join("lib").join("operandi").join("kits"))

@@ -19,9 +19,7 @@ The user guide's page for people installing kits is
 | 2 | add commands made of command lines Operandi already runs | [Kit commands](guide/src/kits/commands.md) |
 | 2 | run a Python part: commands, timers, mesh operations, permissions (`[python]`, `[[python.command]]`) | [Kit API 2: a Python part](#kit-api-2-a-python-part) |
 | 2 | add entries to a Kits menu, panels with values, buttons and pictures, and views (`[[menu]]`, `[[panel]]`, `[[view]]`) | [Kit menus and panels](guide/src/kits/ui.md), [Kit UI](#kit-ui-menu-and-panel-api-2) |
-| 3 | add an outside renderer to the Render item's **Renderer** choice, run by a helper program that reads a render snapshot | [Renderers](guide/src/kits/renderers.md), [The render snapshot](guide/src/kits/ors.md) |
 | 3 | add item kinds with their own values, edited in Properties and listed in the scene snapshot (`[[item]]`) | [Item kinds](guide/src/kits/items.md) |
-| 3 | add materials to the Shader Tree that their renderer draws, with a stand-in look in Cycles (`[[material]]`) | [Kit materials](guide/src/kits/materials.md) |
 
 Kits written for an older API keep working unchanged: an
 `api_version = 1` or `2` kit loads and behaves exactly as it always did.
@@ -50,10 +48,7 @@ when it has a command: kit commands and Python run any command line.
 | Entries in the Kits menu | Yes | `[[menu]]` | `kits/kit_manifest.rs` |
 | Panels | Yes | `[[panel]]` | `kits/kit_manifest.rs` |
 | Views | Yes | `[[view]]` | `kits/kit_manifest.rs` |
-| Outside renderers | Yes | `[[renderer]]` | `kits/kit_render.rs` |
-| Hydra render-delegate plug-ins | Yes | `[hydra]` | `kits/kit_hydra.rs` |
 | Item kinds | Yes | `[[item]]` | `kits/kit_items.rs` |
-| Shader Tree materials | Yes | `[[material]]` | `kits/kit_materials.rs` |
 | File exporters | Planned | - | `interchange/mod.rs` |
 | Entries in Operandi's own menus, pies and toolbars | Planned | - | app `window_layout/form/command_form.rs` |
 | Key bindings | Planned | - | app `window_layout/layout_keys.rs` |
@@ -90,10 +85,10 @@ Modo "the reference app", as the whole User Guide does.
    what causes it, how to fix it.
 8. **[Porting a Modo kit](guide/src/kits/porting.md)**: `operandi.kit.check` and
    its port report, what works today, porting by hand.
-8. **[Renderers and helper protocol 2](guide/src/kits/renderers.md)**: the
-   `[[renderer]]` table, protocol 2, cancel, outputs and cheap textures.
-9. **[The render snapshot (ORS)](guide/src/kits/ors.md)**: the published
-   scene format a renderer reads.
+
+Renderer kits (`[[renderer]]`, `[hydra]`) and kit materials were part of
+the pre-fork renderer path. This fork renders only with tetopath, so those
+tables are gone; a kit that uses one is refused when it loads.
 
 ## Examples
 
@@ -102,8 +97,6 @@ Modo "the reference app", as the whole User Guide does.
 | [`examples/kits/tri_import`](../examples/kits/tri_import) | The tutorial's kit: a Python helper importer plus a command (API 2). |
 | [`examples/kits/off_import`](../examples/kits/off_import) | An importer with a compiled Rust helper and a `build-kit.sh` (API 1). |
 | [`examples/kits/command_macro`](../examples/kits/command_macro) | Commands only, no helper (API 2). |
-| [`examples/kits/snapshot_preview`](../examples/kits/snapshot_preview) | A renderer: a Rust helper that reads the render snapshot and writes EXR (API 3). |
-| [`kits/hydra`](../kits/hydra) | The bundled Hydra renderer (Storm): a C++ helper on OpenUSD, Apache-2.0, built by `scripts/build-hydra-helper.sh` (API 3). |
 | [`fixtures/kits/reference_demo`](../fixtures/kits/reference_demo) | A hand-written Modo-style kit for `operandi.kit.check`. |
 
 ## Where the old sections went
@@ -130,13 +123,9 @@ They now live here:
 | `crates/operandi-core/src/kits/kit_import.rs` | The importer table, helper protocol 1 |
 | `crates/operandi-core/src/kits/kit_reference.rs` | Modo-style kits: index.cfg, imports, conditions, `PART_RULES`, the port report |
 | `crates/operandi-core/src/kits/kit_commands.rs` | `[[command]]` tables, their checks, the kit command table (one per editor, `Editor::added_commands`), running them headless |
+| `crates/operandi-core/src/kits/kit_items.rs` | `[[item]]` kinds (kit API 3): the turned-on table, `item.create`, values |
 | `crates/operandi-core/src/commands/command_runtime.rs` | `Registry::register_kit` / `unregister_kit`, the API 2 name rule |
 | `crates/operandi-core/src/interchange/mod.rs` | `import` hands kit file types to the table |
-| `crates/operandi-core/src/kits/kit_render.rs` | The renderer table (built-ins and kits), helper protocol 2 |
-| `crates/operandi-core/src/kits/render_snapshot.rs` | The ORS snapshot format: writer, reader, output names |
-| `crates/operandi-core/src/kits/render_renderer.rs` | `operandi.render.renderer`, `renderers`, `snapshot` |
-| `crates/operandi-cycles/src/snapshot.rs` | Building a snapshot from the Cycles hand-off's own data (KIT-2) |
-| `crates/operandi-cycles/src/kit_renderer.rs`, `kit_outputs.rs` | Running a kit renderer, its pictures back into Render Outputs |
 | `crates/operandi-app/src/kits/kit_commands.rs` | `operandi.kit.*`, loading kits at start-up |
 | `crates/operandi-app/src/kits/kit_command_run.rs` | Kit commands in the app's registry, running their lines |
 | `crates/operandi-app/src/kits/kit_manager.rs` | The install dialog, the Kit Manager, new kits |
@@ -149,24 +138,22 @@ They now live here:
 
 Tests: `crates/operandi-core/tests/kits.rs` (manifest, folder, importers),
 `kit_commands.rs` (commands, and the tutorial kit end to end),
-`kit_reference.rs` (Modo-style kits); in the app,
+`kit_item_kinds.rs` (item kinds), `kit_reference.rs` (Modo-style kits); in the app,
 `kit_command_run_tests.rs` runs `command_macro` typed, from a script and
 over the MCP bridge; `kit_packages.rs` (core) and `kit_manager_tests.rs`
 (app) cover packages, the install dialog, the Kit Manager, menus and
-panels. Renderer kits: `kit_renderers.rs` in core (manifest, table,
-protocol 2 with stand-in helpers), `snapshot_tests.rs` and the opt-in
-`kit_renderer_tests.rs` (the example kit end to end) in operandi-cycles,
-`render_kit_tests.rs` in the app.
+panels.
 
-## Rules that don't change (KIT-1..KIT-4, approved 2026-11-17)
+## Rules that don't change (KIT-1, KIT-4, approved 2026-11-17)
 
 - **KIT-1**: each new kind of thing (file formats, items, MeshOps, panels,
   render outputs) comes from one table that built-ins and kits share, and
   an unknown kind loads, shows as missing and saves back unchanged.
-- **KIT-2**: renderers, the viewport and bridges read one evaluated scene.
-- **KIT-3**: outside renderers connect only through a published protocol,
-  in their own process.
 - **KIT-4**: kits don't draw their own UI pixels; they describe forms.
+
+The old KIT-2 and KIT-3 (one evaluated scene, outside renderers in their
+own process) described the removed renderer kits; tetopath is in-process
+and reads the same neutral packet as everything else.
 
 Scene files never carry runnable code (D5).
 
@@ -295,8 +282,8 @@ and `operandi.py` (jobs, `post`, `every`), `operandi-app/src/kits/kit_commands.r
 (starting, commands). Tests: `operandi-python/src/tests.rs`
 (`a_kit_starts...`, `a_kit_mesh_operation...`).
 
-**Scene snapshot for bridges.** A kit that hands the scene to an
-outside renderer (KIT-2, KIT-3) reads it with the query
+**Scene snapshot for bridges.** A kit that hands the scene to an outside
+program (a bridge, a live-link process) reads it with the query
 `operandi.scene.snapshot [geometry:<ids>|all]`, in Python
 `operandi.scene_snapshot(geometry=None)`: render size, the render camera
 (world rows, horizontal field of view, lens shift, depth of field),
@@ -484,11 +471,6 @@ through all of them:
   icons (step 3), forms such as menus, toolbars and pies (step 4), Python
   scripts (step 5), Python commands and user values (step 6), then scene
   access;
-- renderer kits slice B (live, progressive frames in the Preview, a
-  change feed, renderer settings declared as data) and slice C
-  (renderer-owned nodes and outputs; kit item kinds and materials are
-  done), then USD
-  snapshots;
 - an in-app list of kits to download.
 
 If your kit needs one of these sooner, say so in an issue: the order

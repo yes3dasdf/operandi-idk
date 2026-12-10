@@ -724,9 +724,8 @@ pub fn surface(doc: &Document, material: Option<&str>, folder: &Path) -> Result<
 /// [`surface`] as far as simple chains read it: a surface input (or the
 /// displacement) whose network isn't simple is left at its default and
 /// named in a note, rather than refusing the whole material. For
-/// renderers that take only flat values and image reads (the Hydra kit's
-/// render snapshot form); never for import, where such a material stays
-/// a graph.
+/// renderers that take only flat values and image reads; never for
+/// import, where such a material stays a graph.
 pub fn surface_partial(
     doc: &Document,
     material: Option<&str>,

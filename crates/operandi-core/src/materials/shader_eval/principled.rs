@@ -2,7 +2,7 @@
 use super::*;
 
 /// Inputs of Cycles' principled surface, in the order the C bridge names
-/// them (operandi_cycles.h, `OC_INPUT_*`).
+/// them (operandi_render.h, `OC_INPUT_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     BaseColor,
@@ -41,7 +41,7 @@ pub enum Input {
 impl Input {
     pub const COUNT: usize = 27;
     /// Cycles' Principled BSDF socket (OC_INPUT_* order in
-    /// operandi_cycles.h, checked against the pinned Cycles, OPM-Q07).
+    /// operandi_render.h, checked against the pinned Cycles, OPM-Q07).
     pub fn socket(self) -> &'static str {
         use Input::*;
         match self {

@@ -9,11 +9,8 @@
 //! own commands ([`PythonCommandDecl`]) and mesh operations
 //! ([`MeshOpDecl`]), UI described as data (Kits menu entries,
 //! [`MenuDecl`], panels, [`PanelDecl`], and views, [`ViewDecl`]), and
-//! declares what the kit reaches outside its folder ([`Permissions`]);
-//! version 3 adds outside renderers run by a helper program
-//! ([`RendererDecl`], `kit_render`) and Hydra plug-ins for the bundled
-//! Hydra kit (`[hydra]`, `kit_hydra`); later versions add more kinds of
-//! parts.
+//! declares what the kit reaches outside its folder ([`Permissions`]).
+//! Later versions add more kinds of parts.
 //!
 //! The manifest is strict: an unknown field is refused, so a typo shows
 //! up when the kit is loaded rather than as a part that silently does
@@ -32,9 +29,10 @@ use std::sync::OnceLock;
 /// meaning (adding an optional field doesn't). Version 1: `[kit]` and
 /// `[[importer]]`, helper protocol 1 (docs/KITS.md). Version 2 adds
 /// `[[command]]` (`kit_commands`), `[python]` with `[[python.command]]`,
-/// `[[meshop]]`, `[permissions]`, menus, panels and views; version 3 adds
-/// `[[renderer]]` and helper protocol 2 (`kit_render`,
-/// docs/RENDER_SNAPSHOT.md). API 1 and 2 kits load as before.
+/// `[[meshop]]`, `[permissions]`, menus, panels and views. Version 3
+/// adds `[[item]]`. API 1 and 2 kits load as before. The renderer-kit
+/// parts of version 3 (`[[renderer]]`, `[hydra]`, `[[material]]`) are
+/// gone in this fork, which renders only with tetopath.
 pub const KIT_API_VERSION: u32 = 3;
 
 /// The Operandi release this build is, which a kit's `min_operandi` is
@@ -72,9 +70,6 @@ fn at_least(have: &[u64], need: &[u64]) -> bool {
         .find(|o| o.is_ne())
         .is_none_or(std::cmp::Ordering::is_gt)
 }
-
-/// The first kit API with `[[renderer]]`.
-pub const RENDERER_API: u32 = 3;
 
 /// The manifest's file name, at the top of the kit's folder.
 pub const MANIFEST_FILE: &str = "kit.toml";
@@ -135,44 +130,9 @@ pub struct KitManifest {
     /// the kit's outside program writes, drawn by Operandi.
     #[serde(default, rename = "view")]
     pub views: Vec<ViewDecl>,
-    /// Outside renderers the kit adds (`[[renderer]]` tables, kit API 3).
-    #[serde(default, rename = "renderer")]
-    pub renderers: Vec<RendererDecl>,
-    /// Hydra render-delegate plug-ins for the bundled Hydra kit's helper
-    /// (`[hydra]`, kit API 3; `kit_hydra`).
-    #[serde(default)]
-    pub hydra: Option<crate::kits::kit_hydra::HydraDecl>,
     /// Item kinds the kit adds (`[[item]]`, kit API 3; `kit_items`).
     #[serde(default, rename = "item")]
     pub items: Vec<ItemKindDecl>,
-    /// Material kinds the kit adds to the Shader Tree (`[[material]]`,
-    /// kit API 3; `kit_materials`).
-    #[serde(default, rename = "material")]
-    pub materials: Vec<MaterialKindDecl>,
-}
-
-/// One `[[material]]`: a material kind a kit's renderer draws (an Octane
-/// material): a name, a label, the stand-in colour Cycles shows and its
-/// values (`[[material.field]]`). `operandi.shader.create <kit>.<name>` adds one.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MaterialKindDecl {
-    /// lowerCamelCase letters and digits (`universal`).
-    pub name: String,
-    pub label: String,
-    /// The kind's data version, saved on its layers (default 1).
-    #[serde(default = "default_item_version")]
-    pub version: u32,
-    /// The stand-in Diffuse Color, linear RGB 0-1 (default mid grey).
-    #[serde(default = "default_material_color")]
-    pub color: [f64; 3],
-    /// Its values, in Properties order.
-    #[serde(default, rename = "field")]
-    pub fields: Vec<MeshOpField>,
-}
-
-fn default_material_color() -> [f64; 3] {
-    [0.5; 3]
 }
 
 /// One `[[item]]`: an item kind (an Octane light, a proxy): a name, a
@@ -626,7 +586,7 @@ pub struct KitInfo {
     #[serde(default)]
     pub homepage: Option<String>,
     /// A known issue people should hear about before they turn the kit
-    /// on (`3Delight currently renders materials too shiny ...`): one or
+    /// on (`the STEP importer needs its helper rebuilt ...`): one or
     /// two sentences the install and turn-on dialogs show. Optional, so
     /// kits without it load unchanged; no new kit API.
     #[serde(default)]
@@ -676,135 +636,6 @@ pub const OPTION_KINDS: [&str; 8] = [
 
 fn default_timeout() -> u64 {
     600
-}
-
-/// One `[[renderer]]` (kit API 3): an outside renderer the kit's helper
-/// program runs, one process per frame, reading a render snapshot
-/// (docs/RENDER_SNAPSHOT.md) and writing pictures back (`kit_render`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RendererDecl {
-    /// Its id within the kit, shaped like a kit id; the full id is
-    /// `<kit id>.<name>` (`moonray.moonray`).
-    pub name: String,
-    /// What the Render item's Renderer choice shows (`MoonRay`).
-    pub label: String,
-    /// The scene form the helper reads: only `ors` (the default) so far;
-    /// `usd` is reserved.
-    #[serde(default = "default_snapshot")]
-    pub snapshot: String,
-    /// The outputs it can make, from [`crate::render_snapshot::OUTPUT_NAMES`];
-    /// `combined` is always implied.
-    #[serde(default = "default_outputs")]
-    pub outputs: Vec<String>,
-    /// Seconds one frame may take before the helper is stopped.
-    #[serde(default = "default_render_timeout")]
-    pub timeout_seconds: u64,
-    /// Seconds a cancelled helper gets to write what it has and exit.
-    #[serde(default = "default_cancel_grace")]
-    pub cancel_grace_seconds: u64,
-    /// The helper lists its renderers itself (`<helper> list`,
-    /// `kit_render::discover`): each one it lists becomes a Renderer
-    /// entry, with the settings and outputs it declares. This entry's
-    /// own name, label and outputs stand in when the list can't be read.
-    #[serde(default)]
-    pub discover: bool,
-    /// The helper also runs live sessions (`<helper> live <folder>`,
-    /// `kit_live`), so the Preview window can draw with this renderer
-    /// rather than Cycles.
-    #[serde(default)]
-    pub live: bool,
-    /// The helper program per platform, as for `[importer.helper]`.
-    pub helper: BTreeMap<String, String>,
-}
-
-fn default_snapshot() -> String {
-    "ors".into()
-}
-fn default_outputs() -> Vec<String> {
-    vec!["combined".into()]
-}
-fn default_render_timeout() -> u64 {
-    MAX_TIMEOUT
-}
-fn default_cancel_grace() -> u64 {
-    5
-}
-
-/// Longest a renderer may ask for per frame: 7 days.
-const MAX_RENDER_TIMEOUT: u64 = 7 * MAX_TIMEOUT;
-/// Longest cancel grace: a minute.
-const MAX_CANCEL_GRACE: u64 = 60;
-
-impl RendererDecl {
-    /// The helper for `platform`, else the `any` one.
-    pub fn helper_for(&self, platform: &str) -> Option<&str> {
-        self.helper
-            .get(platform)
-            .or_else(|| self.helper.get("any"))
-            .map(String::as_str)
-    }
-
-    /// The outputs it makes, `combined` first and each once.
-    pub fn output_names(&self) -> Vec<String> {
-        let mut out = vec!["combined".to_owned()];
-        for o in &self.outputs {
-            if !out.contains(o) {
-                out.push(o.clone());
-            }
-        }
-        out
-    }
-
-    fn check(&self, api_version: u32) -> Result<()> {
-        let who = format!("Renderer \"{}\"", self.name);
-        if api_version < RENDERER_API {
-            return Err(format!(
-                "{who}: renderers need kit API {RENDERER_API} (api_version = {RENDERER_API})"
-            ));
-        }
-        if !id_shaped(&self.name) {
-            return Err(format!(
-                "{who}: name must be 1 to {MAX_ID_LEN} lower-case letters, digits or _, starting with a letter"
-            ));
-        }
-        if self.label.trim().is_empty() {
-            return Err(format!("{who} needs a label"));
-        }
-        match self.snapshot.as_str() {
-            "ors" => {}
-            "usd" => {
-                return Err(format!(
-                    "{who}: snapshot = \"usd\" isn't available yet; use \"ors\""
-                ));
-            }
-            other => {
-                return Err(format!("{who}: snapshot must be \"ors\", not \"{other}\""));
-            }
-        }
-        for o in &self.outputs {
-            if !crate::render_snapshot::OUTPUT_NAMES.contains(&o.as_str()) {
-                return Err(format!(
-                    "{who}: unknown output \"{o}\" (outputs come from: {})",
-                    crate::render_snapshot::OUTPUT_NAMES.join(", ")
-                ));
-            }
-        }
-        if self.timeout_seconds == 0 || self.timeout_seconds > MAX_RENDER_TIMEOUT {
-            return Err(format!(
-                "{who}: timeout_seconds must be 1 to {MAX_RENDER_TIMEOUT}"
-            ));
-        }
-        if self.cancel_grace_seconds > MAX_CANCEL_GRACE {
-            return Err(format!(
-                "{who}: cancel_grace_seconds must be 0 to {MAX_CANCEL_GRACE}"
-            ));
-        }
-        if self.helper.is_empty() {
-            return Err(format!("{who} names no helper"));
-        }
-        check_helpers(&self.helper)
-    }
 }
 
 /// Longest wait a manifest may ask for: a day.
@@ -1009,45 +840,6 @@ impl KitManifest {
             check_fields(
                 &format!("Item kind {}", item.name),
                 &item.fields,
-                &FIELD_KINDS,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// `[[material]]`: names shaped and unique, labels given, colours in
-    /// 0-1, fields checked.
-    fn check_materials(&self) -> Result<()> {
-        if !self.materials.is_empty() && self.kit.api_version < 3 {
-            return Err("[[material]] needs api_version = 3".into());
-        }
-        let mut names = std::collections::BTreeSet::new();
-        for m in &self.materials {
-            let shaped = !m.name.is_empty()
-                && m.name.len() <= MAX_ID_LEN
-                && m.name.starts_with(|ch: char| ch.is_ascii_lowercase())
-                && m.name.chars().all(|ch| ch.is_ascii_alphanumeric());
-            if !shaped {
-                return Err(format!(
-                    "Material kind \"{}\" must be 1 to {MAX_ID_LEN} letters and digits, starting lower case",
-                    m.name
-                ));
-            }
-            if !names.insert(m.name.as_str()) {
-                return Err(format!("Material kind {} is listed twice", m.name));
-            }
-            if m.label.trim().is_empty() {
-                return Err(format!("Material kind {} needs a label", m.name));
-            }
-            if !m.color.iter().all(|c| (0.0..=1.0).contains(c)) {
-                return Err(format!(
-                    "Material kind {}: color must be three numbers 0 to 1",
-                    m.name
-                ));
-            }
-            check_fields(
-                &format!("Material kind {}", m.name),
-                &m.fields,
                 &FIELD_KINDS,
             )?;
         }
@@ -1279,7 +1071,6 @@ impl KitManifest {
         self.permissions.check()?;
         self.check_meshops()?;
         self.check_items()?;
-        self.check_materials()?;
         self.check_menus()?;
         self.check_panels()?;
         self.check_views()?;
@@ -1332,22 +1123,7 @@ impl KitManifest {
             }
             check_helpers(&imp.helper)?;
         }
-        self.check_renderers()?;
-        if let Some(hydra) = &self.hydra {
-            hydra.check(k.api_version)?;
-        }
         crate::kit_commands::check_decls(k.api_version, &self.commands)?;
-        Ok(())
-    }
-
-    fn check_renderers(&self) -> Result<()> {
-        let mut names = std::collections::BTreeSet::new();
-        for r in &self.renderers {
-            r.check(self.kit.api_version)?;
-            if !names.insert(r.name.as_str()) {
-                return Err(format!("Two renderers are named \"{}\"", r.name));
-            }
-        }
         Ok(())
     }
 

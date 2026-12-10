@@ -25,8 +25,8 @@ Everyone needs:
   default (since 2026-11-30), so a normal build links against the Python it
   finds; see "Python scripting" in step 5.
 
-Git LFS and Ninja are only needed for the optional Cycles renderer
-(step 5).
+Git LFS and Ninja are only needed for the optional USD build and for
+tetopath (step 5).
 
 ### macOS
 
@@ -152,39 +152,12 @@ dependency features and rebuilds core a second time. Use the scripts,
 
 None of these is needed for modelling work or for the checks above.
 
-### Cycles renderer (final rendering)
+### tetopath renderer (macOS)
 
-You build Cycles yourself from its public source; nothing from the
-maintainer's machine is needed. It needs Python 3, Git LFS (for Blender's
-library download), optionally Ninja (faster), and about 10 GB of disk, and
-takes about an hour the first time.
-
-- macOS: `brew install git-lfs ninja python`, then `git lfs install`.
-- Linux: `sudo apt install -y git-lfs ninja-build python3`, then
-  `git lfs install`.
-- Windows: Git for Windows already includes Git LFS; install Python 3 from
-  python.org (tick "Add python.exe to PATH"), then `git lfs install`.
-
-```bash
-scripts/build-cycles.sh
-```
-
-It downloads Cycles at a pinned commit and Blender's precompiled libraries
-(macOS, Windows, Linux x64), applies Operandi's patches and puts the result
-in `development/cycles/install`. `scripts/build-cycles.sh --system` uses
-libraries already installed on your machine instead. Then:
-
-```bash
-cargo run --locked -p operandi-app --features cycles
-```
-
-On Windows, run `scripts/build-cycles.sh` in Git Bash. The maintainer's
-Windows release builds do this, but a contributor build with
-`cargo run --features cycles` is **not yet tested on Windows**.
-
-### tetopath live preview (macOS)
-
-tetopath is the engine the Preview uses. Its source is vendored in
+tetopath is this fork's renderer: the Preview, File > Render Viewport,
+Render Frame Range, preset thumbnails and matcaps all go through it. It is
+macOS/Metal only for now; other platforms have no renderer in this fork
+(`docs/additions/tetopath-replaces-cycles.md`). Its source is vendored in
 `vendor/tetopath` (GPL-3.0-only), so a clone needs no second checkout. It
 needs Xcode's Metal toolchain and OpenSubdiv:
 
@@ -206,7 +179,8 @@ licence and the vendored commit.
 
 ### USD export (macOS only for now)
 
-Build Cycles first: USD comes from the same Blender library download.
+USD comes from Blender's prebuilt library pack;
+`scripts/fetch-library-pack.sh` downloads it the first time.
 
 ```bash
 scripts/build-usd.sh
@@ -282,9 +256,10 @@ scripts/bundle-dev.sh
 
 builds an optimized, double-clickable app with the incremental `qa`
 profile (a rebuild after a small change takes seconds) and prints where it
-put it. Add features with environment variables: `OPERANDI_CYCLES=1`
-(renderer), `OPERANDI_PAINTING=0` (leave painting out); USD is included on macOS when
-its library is built (`OPERANDI_USD=0` leaves it out).
+put it. tetopath is included on macOS when `vendor/tetopath` is present
+(`OPERANDI_TETOPATH=0` leaves it out); `OPERANDI_PAINTING=0` leaves painting
+out; USD is included on macOS when its library is built (`OPERANDI_USD=0`
+leaves it out).
 
 ## 6. Branches and worktrees
 

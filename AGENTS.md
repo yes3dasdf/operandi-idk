@@ -69,7 +69,6 @@ specifications/         only the command-name map (command-names/). The behavior
                         specs and their oracle data live in the private
                         ../Operandi-specs checkout (moved 2026-11-23); tests that
                         read them build only when it's found (cfg `operandi_specs`)
-kits/hydra/             the bundled Hydra renderer kit (C++ helper, Apache-2.0)
 tools/icon-studio/      icon studio: rendered icon scenes (all new icons)
 tools/operandi-icons/   old flat icon generator (deprecated; keeps existing SVGs)
 docs/                   status (PROGRESS.md), open questions
@@ -132,12 +131,11 @@ main merged in, and main moves only when both halves pass (2026-11-29):
   build (Python included, with the bundled CPython) on GitHub's Mac and
   Linux.
 - **The Mac half**, `scripts/merge-check.sh` on the maintainer's Mac: only
-  what the cloud can't run. That's the Cycles and USD extras (they only
-  build with `--features cycles` / `usd`, and their libraries are only
-  built there), the private spec tests and the real Apple GPU: one clippy
-  build and one test run with Cycles and USD on. Its last line says
-  whether cloud CI is green for the same commit.
-Each extra on its own (Cycles alone, USD alone) is the nightly's job
+  what the cloud can't run. That's the USD extra (it builds only with
+  `--features usd`, and its libraries are only built there), the private
+  spec tests and the real Apple GPU: one clippy build and one test run with
+  USD on. Its last line says whether cloud CI is green for the same commit.
+The USD extra on its own is the nightly's job
 (`scripts/nightly.sh`). A docs-only branch (Markdown, `docs/guide/`,
 `.github/`) needs only green cloud CI; `merge-check.sh` says so and stops.
 Several approved branches can be checked as one merge train with
@@ -308,15 +306,16 @@ debug builds.
   return errors, not panics.
 - Write readable code: clear names, comments for non-obvious decisions.
   Make the changes a tool needs; save refactors for when the maintainer asks.
-- Rendering (the maintainer, 2026-11-13): Cycles is the source of truth for physics;
-  no Modo-imitating fudges on top of it. Fix render differences only when
-  they are real bugs (units, missing feature, colour, ignored setting). The
-  shader tree compiles to plain Cycles / OpenPBR materials. See
-  `docs/RENDERING.md`.
+- Rendering (the maintainer, 2026-11-13; renderer changed in the hard fork,
+  2026-12-09): tetopath is the source of truth for physics; no
+  Modo-imitating fudges on top of it. Fix render differences only when they
+  are real bugs (units, missing feature, colour, ignored setting). The
+  shader tree compiles to plain OpenPBR materials for the neutral packet
+  (`operandi-render`). See `docs/RENDERING.md`.
 - Record new dependencies with their licenses in `docs/DEPENDENCIES.md`.
-- Changing the Cycles C interface (`operandi_cycles.h`: a struct, enum value
-  or function)? Bump `OC_ABI_VERSION` there and in `operandi-cycles/src/lib.rs`,
-  then rerun `scripts/build-cycles.sh`.
+- Changing the renderer's C interface (`operandi-tetopath/native/ot.h`: a
+  struct, enum value or function)? Bump both ABI numbers there and in
+  `operandi-tetopath/src/lib.rs`, then rerun `scripts/build-tetopath.sh`.
 
 ### Code style
 
@@ -346,7 +345,7 @@ details and reasons are in "Code style" in
 ### Icons
 
 **Every new icon is rendered with the icon studio** (the maintainer,
-2026-11-20): a small 3D scene in `tools/icon-studio` rendered with Cycles,
+2026-11-20): a small 3D scene in `tools/icon-studio` rendered with tetopath,
 so the whole set shares one camera, light rig and set of materials. Read
 `tools/icon-studio/README.md` before touching icons.
 
@@ -468,7 +467,7 @@ These describe the maintainer's own setup. Nothing above depends on them;
 skip them on your machine.
 
 - `scripts/new-worktree.sh` clones the main checkout's Cargo build folder
-  and its built Cycles and USD libraries into the new worktree (an instant
+  and its built USD libraries into the new worktree (an instant
   copy on APFS). Without those, the worktree simply builds from scratch.
 - The Cargo build folder can live on another disk (an external drive, set
   with Cargo's `build-dir`); paths under `target/` above then mean that

@@ -108,7 +108,7 @@ fn rows(name: &str, names: Vec<String>) -> Vec<form::Row> {
             "Surface is the only role tetopath links to a material tag today; Closure and Pattern are stored and reported",
         ),
         Row::code("osl_source", "OSL Source", "", 8).tip(
-            "Inline OSL for this tag. Cycles ignores it and renders the Principled values; tetopath compiles it (Metal only)",
+            "Inline OSL for this tag. tetopath compiles it (Metal only); otherwise the Principled values render",
         ),
         Row::check("smoothing", "Smoothing", true).tip("Off shades this material's polygons flat"),
         Row::check("make_default", "Make Default", false)

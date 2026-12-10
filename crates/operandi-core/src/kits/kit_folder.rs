@@ -7,7 +7,7 @@
 //! (`operandi.kit.enable`), and that choice is kept in `kits.toml` beside
 //! the Kits folder.
 //!
-//! **Bundled kits** ship inside the app (Hydra, 2026-11-29): the app vouches
+//! **Bundled kits** ship inside the app: the app vouches
 //! for them, so they are on until the user turns one off, and `kits.toml`
 //! keeps that choice in `disabled`. A kit the user installs with a bundled
 //! kit's id replaces the bundled one (a newer version, say).
@@ -301,11 +301,10 @@ impl Package {
                 }
             }
             // Entries made on Windows, or zipped without modes, carry none:
-            // the declared helpers (importers' and renderers') are always
-            // runnable.
+            // the declared helpers (importers') are always runnable.
             let m = &self.manifest;
             let helpers = m.importers.iter().map(|i| &i.helper);
-            for table in helpers.chain(m.renderers.iter().map(|r| &r.helper)) {
+            for table in helpers {
                 for helper in table.values() {
                     make_runnable(&staging.join(helper))?;
                 }

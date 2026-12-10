@@ -50,7 +50,6 @@ pub(crate) mod splat_cache;
 #[cfg(test)]
 pub(crate) mod splat_draw_tests;
 pub(crate) mod splat_gpu;
-pub(crate) mod storm_gpu;
 pub(crate) mod subd_gpu;
 #[cfg(test)]
 pub(crate) mod subd_gpu_tests;

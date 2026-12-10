@@ -180,19 +180,15 @@ pub struct RenderSettings {
     /// left out of files while off at their defaults.
     #[serde(skip_serializing_if = "crate::post_effects::PostEffects::is_default")]
     pub post: crate::post_effects::PostEffects,
-    /// The Renderer choice (renderer kits): the full id of the renderer
-    /// Render uses, `cycles` or `<kit id>.<name>` (`kit_render`). A kit
-    /// renderer that is missing is kept as it is (KIT-1). Native version
-    /// 70; left out of files while Cycles.
-    #[serde(skip_serializing_if = "is_cycles")]
+    /// Legacy: the Renderer choice saved by a scene made with renderer
+    /// kits (the full id, `cycles` or `<kit id>.<name>`). This fork
+    /// always renders with tetopath: the value is read so older files
+    /// load, and never written back. Native version 70.
+    #[serde(default, skip_serializing)]
     pub renderer: String,
-    /// Kit renderers' own settings (the rows a renderer declares, shown
-    /// under the Renderer choice; `kit_render::RendererSetting`): by
-    /// renderer id, then setting key. Only values the user set are kept;
-    /// the rest are the renderer's defaults. Kept for renderers that
-    /// aren't chosen or installed, so switching back finds them again.
-    /// Native version 77; left out of files while empty.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    /// Legacy: kit renderers' own settings, read so older files load and
+    /// never written back. Native version 77.
+    #[serde(default, skip_serializing)]
     pub renderer_settings: BTreeMap<String, BTreeMap<String, SettingValue>>,
 }
 
@@ -238,44 +234,6 @@ impl std::fmt::Display for SettingValue {
     }
 }
 
-fn is_cycles(id: &String) -> bool {
-    id == DEFAULT_RENDERER
-}
-
-/// Built-in renderers: (id, label). A kit renderer's id always has a dot
-/// in it (`<kit>.<name>`, `kit_render`), so it can't take one of these.
-pub const BUILT_IN_RENDERERS: [(&str, &str); 1] = [("cycles", "Cycles")];
-
-/// The renderer a scene uses unless it says otherwise.
-pub const DEFAULT_RENDERER: &str = "cycles";
-
-/// Whether `id` is a built-in renderer.
-pub fn is_built_in_renderer(id: &str) -> bool {
-    BUILT_IN_RENDERERS.iter().any(|(b, _)| *b == id)
-}
-
-/// A renderer id a scene may store: a built-in one or `<kit>.<name>`
-/// (each part shaped like a kit id). Unknown kits' ids are kept (KIT-1).
-pub fn check_renderer_id(id: &str) -> crate::Result<()> {
-    if is_built_in_renderer(id) {
-        return Ok(());
-    }
-    let shaped = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 32
-            && s.starts_with(|c: char| c.is_ascii_lowercase())
-            && s.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    };
-    match id.split_once('.') {
-        Some((kit, name)) if shaped(kit) && shaped(name) => Ok(()),
-        _ => Err(format!(
-            "Renderer \"{id}\" isn't a renderer id: use {} or <kit id>.<renderer name>",
-            BUILT_IN_RENDERERS.map(|(b, _)| b).join(", ")
-        )),
-    }
-}
-
 impl Default for RenderSettings {
     fn default() -> Self {
         Self {
@@ -299,7 +257,7 @@ impl Default for RenderSettings {
             adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             ray_cone_filtering: false,
             post: Default::default(),
-            renderer: DEFAULT_RENDERER.into(),
+            renderer: String::new(),
             renderer_settings: BTreeMap::new(),
         }
     }
@@ -385,25 +343,7 @@ impl RenderSettings {
                 "Adaptive Min Samples must be {MIN_ADAPTIVE_SAMPLES} to {MAX_ADAPTIVE_SAMPLES}"
             ));
         }
-        check_renderer_id(&self.renderer)?;
-        for (renderer, values) in &self.renderer_settings {
-            check_renderer_id(renderer)?;
-            for (key, value) in values {
-                if key.trim().is_empty() || key.len() > 256 {
-                    return Err(format!("{renderer}: a renderer setting needs a key"));
-                }
-                if matches!(value, SettingValue::Float(v) if !v.is_finite()) {
-                    return Err(format!("{renderer}: {key} must be a finite number"));
-                }
-            }
-        }
         self.post.validate()
-    }
-
-    /// Whether the scene renders with a kit's renderer rather than a
-    /// built-in one (the Cycles-only rows then grey out).
-    pub fn uses_kit_renderer(&self) -> bool {
-        !is_built_in_renderer(&self.renderer)
     }
 
     pub fn is_default(&self) -> bool {

@@ -2,17 +2,16 @@
 # The Mac half of the check before a merge (testing plan item 1, Jason
 # 2026-11-18; split 2026-11-29). It runs, on this branch with main merged
 # in, only what needs Jason's Mac:
-# - the Cycles and USD extras (their libraries are only built here; their
-#   code only compiles with `--features cycles` / `usd`, so plain builds
-#   and CI never build it): one clippy build and every test with both on;
+# - the USD extra (its libraries are only built here; its code only compiles
+#   with `--features usd`, so plain builds and CI never build it): one clippy
+#   build and every test with it on;
 # - the spec-backed tests (the private specs checkout is only here);
 # - the GPU tests on a real Apple GPU (they're in the same test run).
 # Cloud CI (.github/workflows/ci.yml) is the other half: fmt, clippy and
 # every test of the default build (Python included) on GitHub's Mac and
 # Linux. A merge
 # needs both green; the last thing this prints is CI's result for this
-# commit. Each extra on its own (Cycles alone, USD alone) is no longer
-# compiled here: the nightly builds and tests each alone (scripts/nightly.sh).
+# commit. USD alone is also built and tested by the nightly (scripts/nightly.sh).
 #
 # Before 2026-11-29 this built the workspace six ways (plain clippy, each
 # extra alone, two test builds) and ran every test twice; now it's two
@@ -37,7 +36,7 @@
 # worktree. Each run checks out this branch's commit there (plus any
 # uncommitted changes to tracked files) and runs the steps in it. Git
 # rewrites only the files that differ from the last branch checked, so
-# Cargo rebuilds only what those files touch, and the Cycles/USD/Python
+# Cargo rebuilds only what those files touch, and the USD/Python
 # builds are warm too. A fresh worktree's first merge check otherwise
 # rebuilds every Operandi crate, its C++ and every feature set.
 # - Correct: the merge checkout's files are exactly this commit's, and a
@@ -147,8 +146,8 @@ if [ "$MC" != here ] && [ "$SRC" != "$(cd "$MC" 2>/dev/null && pwd -P)" ]; then
     if [ -s "$PATCH" ]; then
         git -C "$MC" apply --whitespace=nowarn "$PATCH"
     fi
-    # The built Cycles and USD this checkout tests with (git-ignored).
-    for lib in cycles/install usd/install; do
+    # The built USD this checkout tests with (git-ignored).
+    for lib in usd/install; do
         if [ -d "development/$lib" ]; then
             mkdir -p "$MC/development/$lib"
             rsync -a --delete "development/$lib/" "$MC/development/$lib/"
@@ -194,15 +193,10 @@ step() {
 }
 RUN_START=$(date +%s)
 
-# The extras whose libraries are built here. The Mac half is meant to have
-# both; without them it's only a plain build, which CI already covers.
+# The extra whose libraries are built here. The Mac half is meant to have
+# it; without it, it's only a plain build, which CI already covers.
 FEATURES=""
 add_feature() { FEATURES="${FEATURES:+$FEATURES,}operandi-app/$1"; }
-if [ -d development/cycles/install/lib ]; then
-    add_feature cycles
-else
-    echo "merge-check: WARNING, no development/cycles (scripts/build-cycles.sh): Cycles isn't checked."
-fi
 if [ -d development/usd/install/lib ]; then
     add_feature usd
 else
@@ -225,13 +219,12 @@ step "fmt"
 step "area dependencies"
 python3 scripts/area-deps.py --self-test
 python3 scripts/area-deps.py --check --strict --no-report
-# Clippy with Cycles and USD on, warnings as errors: compiles their code
-# (tests and examples too) and lints it. The plain build's clippy is CI's.
+# Clippy with USD on, warnings as errors: compiles its code (tests and
+# examples too) and lints it. The plain build's clippy is CI's.
 step "clippy (${FEATURES:-no extras})"
 "$CARGO_BIN" clippy --locked --workspace --all-targets ${FEATURES:+--features "$FEATURES"} -- -D warnings
-# Every test, once, with Cycles and USD on (and Python, a default
-# feature): the spec-backed tests, the GPU tests and the Cycles, USD and
-# Python tests among them. All three together used to stop Python
+# Every test, once, with USD on (and Python, a default feature): the
+# spec-backed tests, the GPU tests and the USD and Python tests among them. All three together used to stop Python
 # starting (2026-11-26: the app's Python calls bound to the USD bridge's
 # static Python); operandi-usd/build.rs now always links our libpython
 # first.

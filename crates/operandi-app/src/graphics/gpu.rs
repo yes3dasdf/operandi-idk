@@ -1064,8 +1064,6 @@ pub struct ViewportGpu {
     grid: crate::grid::Renderer,
     backdrops: crate::backdrop_gpu::Renderer,
     sky: crate::environment_gpu::Renderer,
-    /// Hydra H4: Storm's picture in views in the Storm shading mode.
-    storm: crate::storm_gpu::Renderer,
     /// Item kinds that aren't meshes (item_kinds_gpu.rs): VDB Volumes.
     kinds: Vec<Box<dyn crate::item_kinds_gpu::KindRenderer>>,
     /// One render target per view (views.rs), by view key.
@@ -1180,7 +1178,6 @@ impl ViewportGpu {
         let grid = crate::grid::Renderer::new(device, samples);
         let backdrops = crate::backdrop_gpu::Renderer::new(device, samples);
         let sky = crate::environment_gpu::Renderer::new(device, samples);
-        let storm = crate::storm_gpu::Renderer::new(device, samples);
         let kinds = kind_renderers(device, &state.queue, samples);
         let placement_layout = placement_layout(device);
         let (shadow_sample_layout, patch_scene_layout, shadow_pass_layout, shadow_pass) =
@@ -1276,7 +1273,6 @@ impl ViewportGpu {
             grid,
             backdrops,
             sky,
-            storm,
             kinds,
             state,
             triangles,
@@ -1996,11 +1992,6 @@ impl ViewportGpu {
         }
         self.cameras.remove(&view);
         self.looks.remove(&view);
-        self.storm.forget(view);
-    }
-    /// Free a view's Storm picture (its Storm shading mode turned off).
-    pub fn forget_storm(&mut self, view: u32) {
-        self.storm.forget(view);
     }
     pub fn sample_count(&self) -> u32 {
         self.samples
@@ -2017,7 +2008,6 @@ impl ViewportGpu {
         backdrops: &crate::backdrop_gpu::Frame,
         sky: Option<&crate::environment_gpu::SkyDraw>,
         world: Option<&WorldDraw>,
-        storm: Option<&crate::storm_gpu::StormDraw>,
     ) -> TextureId {
         let size = size.map(|x| x.clamp(1, 8192));
         if let Some(world) = world {
@@ -2035,20 +2025,14 @@ impl ViewportGpu {
             .backdrops
             .prepare(&self.state.device, &self.state.queue, backdrops);
         // HDRI stage 2: the environment picture behind everything.
-        let sky = sky.filter(|_| storm.is_none()).map(|s| {
+        let sky = sky.map(|s| {
             self.sky
                 .prepare(&self.state.device, &self.state.queue, &backdrops_camera, s)
-        });
-        // Hydra H4: Storm's picture and depth, under everything else.
-        let storm = storm.map(|s| {
-            self.storm
-                .prepare(&self.state.device, &self.state.queue, view, s)
         });
         let under = UnderLayers {
             grids,
             backdrops,
             sky,
-            storm,
         };
         let tb = self.snapshot_buffer(triangles);
         let eb = self.snapshot_buffer(edges);
@@ -2156,13 +2140,12 @@ struct TargetViews {
     mv: Option<wgpu::TextureView>,
 }
 
-/// What draws under the meshes this frame: grids, backdrops, the
-/// environment picture and Storm's picture.
+/// What draws under the meshes this frame: grids, backdrops and the
+/// environment picture.
 struct UnderLayers {
     grids: Vec<wgpu::BindGroup>,
     backdrops: Option<crate::backdrop_gpu::Prepared>,
     sky: Option<crate::environment_gpu::Prepared>,
-    storm: Option<crate::storm_gpu::Prepared>,
 }
 
 /// The steps of `draw`, in the order it runs them.
@@ -2488,7 +2471,7 @@ impl ViewportGpu {
             occlusion_query_set: None,
         })
     }
-    /// The sky, Storm's picture, backdrops, the grid and this frame's own
+    /// The sky, backdrops, the grid and this frame's own
     /// triangles. Returns whether the grid still has to draw, after the
     /// solid meshes.
     fn draw_under(
@@ -2503,13 +2486,9 @@ impl ViewportGpu {
             grids,
             backdrops,
             sky,
-            storm,
         } = under;
         if let Some(sky) = &sky {
             self.sky.draw(pass, sky);
-        }
-        if let Some(storm) = &storm {
-            self.storm.draw(pass, storm);
         }
         match &backdrops {
             // Original-compatible A5 (Perspective): the pictures first,

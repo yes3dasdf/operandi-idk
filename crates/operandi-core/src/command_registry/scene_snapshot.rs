@@ -227,13 +227,7 @@ fn snapshot(scene: &crate::Scene, geometry: &Geometry) -> Value {
                     locators: &locators,
                 };
                 let p = tree.evaluate(&ctx).principled();
-                let mut m = material(scene, &p);
-                // The kit material that shades the tag (kit_materials.rs).
-                if let Some(id) = tree.kit_material_at(&ctx)
-                    && let Value::Object(o) = &mut m
-                {
-                    o.insert("kit_layer".into(), json!(id));
-                }
+                let m = material(scene, &p);
                 materials.insert(face.material.clone(), m);
             }
         }
@@ -264,7 +258,6 @@ fn snapshot(scene: &crate::Scene, geometry: &Geometry) -> Value {
         "lights": lights(scene),
         "scatters": scatters(scene),
         "kit_items": scene.kit_items_snapshot(rows),
-        "kit_layers": tree.kit_layers_snapshot(),
         "outputs": outputs(&tree),
         "meshes": meshes,
     })
@@ -378,7 +371,7 @@ fn lights(scene: &crate::Scene) -> Value {
 }
 
 /// The evaluated shape: subdivision at its render level, shading normals
-/// as the viewport (and Cycles) shade it, the polygon's UVs from its named
+/// as the viewport and the renderer shade it, the polygon's UVs from its named
 /// first map, else its own.
 fn mesh_geometry(scene: &crate::Scene, item: &crate::Item) -> Map<String, Value> {
     use crate::subdivision;

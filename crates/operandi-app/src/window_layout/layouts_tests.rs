@@ -50,7 +50,20 @@ pub(crate) fn data_root() -> PathBuf {
 }
 
 /// An app on `root` launched the way main() launches it (layout part).
+/// Most layout tests predate the Tetopath first-run default and check the
+/// Model arrangement, so this records Model as the open layout (what an
+/// existing profile's state file holds); tests about what a fresh install
+/// shows call `launch_fresh`.
 pub(crate) fn launch(root: &Path, ctx: &Context) -> Operandi {
+    let state = root.join("layouts.json");
+    if !state.exists() {
+        std::fs::write(&state, r#"{"version":1,"current":"Model"}"#).unwrap();
+    }
+    launch_fresh(root, ctx)
+}
+
+/// A fresh install's launch: the first-run layout (Tetopath) opens.
+pub(crate) fn launch_fresh(root: &Path, ctx: &Context) -> Operandi {
     theme::install(ctx);
     let mut a = Operandi::empty_at(root.to_path_buf());
     a.run(Command::NewMesh);
@@ -104,7 +117,7 @@ fn migration_turns_the_old_files_into_model_unchanged() {
     let root = data_root();
     let old_views = write_old_files(&root);
     let ctx = Context::default();
-    let mut a = launch(&root, &ctx);
+    let mut a = launch_fresh(&root, &ctx);
     frames(&mut a, &ctx, 3);
     // What the old loaders made of the same files (the build before).
     let old_ctx = Context::default();
@@ -167,7 +180,39 @@ fn migration_turns_the_old_files_into_model_unchanged() {
 }
 
 #[test]
-fn a_fresh_install_opens_model_and_writes_no_copy_until_it_changes() {
+fn a_fresh_install_opens_tetopath_and_writes_no_copy_until_it_changes() {
+    let root = data_root();
+    let ctx = Context::default();
+    let mut a = launch_fresh(&root, &ctx);
+    frames(&mut a, &ctx, 3);
+    // Phase 6: the recommended workspace is a new install's first screen.
+    assert_eq!(a.layouts.current, "Tetopath");
+    assert!(a.layouts.stars.contains("Tetopath"));
+    assert_eq!(a.views.viewports().len(), 1);
+    // The layout's open command starts the live render.
+    assert!(
+        a.preview.open,
+        "the layout's open_command starts the Preview"
+    );
+    // Shader Tree, Items and Groups on the right above Properties.
+    assert_eq!(
+        a.upper_frame.tabs,
+        [PanelKind::ShaderTree, PanelKind::Items, PanelKind::Groups]
+    );
+    assert_eq!(a.lower_frame.tabs, [PanelKind::Properties]);
+    // LAY-41: no user copy while it matches the shipped one.
+    assert!(!root.join("Layouts/Tetopath.json").exists());
+    // LAY-40: a tab change is kept without saving.
+    a.upper_frame.show_page(1);
+    frames(&mut a, &ctx, 1);
+    assert!(root.join("Layouts/Tetopath.json").exists());
+    a.upper_frame.show_page(0);
+    frames(&mut a, &ctx, 1);
+    assert!(!root.join("Layouts/Tetopath.json").exists());
+}
+
+#[test]
+fn the_model_layout_keeps_its_arrangement_and_no_copy_until_it_changes() {
     let root = data_root();
     let ctx = Context::default();
     let mut a = launch(&root, &ctx);
@@ -244,13 +289,62 @@ fn shipped_layouts_are_files_model_and_uv() {
         "{names:?}"
     );
     let layouts = Layouts::read(SHIPPED, None);
-    assert_eq!(layouts.names(), ["Model", "UV", "Animate", "Render"]);
+    assert_eq!(
+        layouts.names(),
+        ["Tetopath", "Model", "UV", "Animate", "Render"]
+    );
     for entry in &layouts.list {
         let doc = entry.doc();
         assert!(doc.starred, "LAY-21: {} is starred", doc.name);
         assert!(doc.open_command.is_some());
         assert!(doc.key_context.is_none(), "LAY-20 is reserved");
     }
+}
+
+#[test]
+fn tetopath_layout_is_first_starred_and_built_around_the_live_strip() {
+    let root = data_root();
+    let ctx = Context::default();
+    let mut a = launch_fresh(&root, &ctx);
+    frames(&mut a, &ctx, 2);
+    // Recommended: starred, first in the switcher by order, and what a
+    // fresh install opens (Phase 6).
+    assert_eq!(a.layouts.current, "Tetopath");
+    assert_eq!(
+        a.layouts.names().first().map(String::as_str),
+        Some("Tetopath")
+    );
+    assert!(a.layouts.stars.contains("Tetopath"));
+    // The layout's open command starts the live render.
+    assert!(
+        a.preview.open,
+        "the layout's open_command starts the Preview"
+    );
+    // The Live Render strip is a registered panel and is in this layout.
+    assert_eq!(
+        crate::layouts::kind_named("Live Render"),
+        Some(PanelKind::LiveRender)
+    );
+    assert!(
+        a.views
+            .panes()
+            .iter()
+            .any(|p| matches!(p, Pane::DockTab(_))),
+        "the dock tree carries registry panels (the strip, Preview, tabs)"
+    );
+    // Shader Tree above Properties on the right.
+    assert_eq!(a.upper_frame.tabs[0], PanelKind::ShaderTree);
+    assert_eq!(a.lower_frame.tabs, [PanelKind::Properties]);
+    // Switching away and back restores each layout as it was left
+    // (LAY-33), so the open command above is what starts the live view.
+    a.execute("layout.restore Model");
+    assert_eq!(a.layouts.current, "Model", "{}", a.status);
+    a.execute("layout.restore Tetopath");
+    assert_eq!(a.layouts.current, "Tetopath", "{}", a.status);
+    assert!(
+        a.preview.open,
+        "the Preview's live state comes back with the layout"
+    );
 }
 
 #[test]
@@ -393,10 +487,10 @@ fn every_way_in_runs_layout_restore() {
         .find(|m| m.title == "Layout")
         .expect("a Layout menu");
     let leaves = layouts_submenu(layout).leaves();
-    assert_eq!(leaves.len(), 4);
+    assert_eq!(leaves.len(), 5);
     a.menu_action(
         &ctx,
-        app_menu::line_action(&Operandi::restore_line(&a.layouts.names()[1])),
+        app_menu::line_action(&Operandi::restore_line(&a.layouts.names()[2])),
     );
     assert_eq!(a.layouts.current, "UV");
     // Window > Layouts uses the same live list and command actions.
@@ -408,8 +502,8 @@ fn every_way_in_runs_layout_restore() {
         std::slice::from_ref(layouts_submenu(layout)),
         std::slice::from_ref(layouts_submenu(window)),
     ));
-    assert!(window_layouts[1].checked);
-    a.menu_action(&ctx, window_layouts[0].action);
+    assert!(window_layouts[2].checked);
+    a.menu_action(&ctx, window_layouts[1].action);
     assert_eq!(a.layouts.current, "Model", "{}", a.status);
     // A name that isn't a layout only reports it.
     a.execute("layout.restore Nowhere");
@@ -455,7 +549,7 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     frames(&mut a, &ctx, 2);
     assert_eq!(
         a.layouts.names(),
-        ["Model", "UV", "Animate", "Render", "Third"]
+        ["Tetopath", "Model", "UV", "Animate", "Render", "Third"]
     );
     assert!(
         a.layouts_pie()
@@ -469,7 +563,7 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     let layout = menus.iter().find(|m| m.title == "Layout").unwrap();
     assert_eq!(
         layouts_submenu(layout).leaves().len(),
-        5,
+        6,
         "and a menu entry"
     );
     a.execute("layout.restore Third");
@@ -496,7 +590,7 @@ fn lay70_a_third_layout_is_added_by_adding_a_file() {
     let b = launch(&root, &ctx2);
     assert_eq!(
         b.layouts.names(),
-        ["Model", "UV", "Animate", "Render", "Third"]
+        ["Tetopath", "Model", "UV", "Animate", "Render", "Third"]
     );
 }
 
@@ -808,7 +902,7 @@ fn migrated_model_paints_exactly_what_the_old_loaders_paint() {
             .collect::<Vec<_>>()
     };
     let ctx = Context::default();
-    let mut new = launch(&root, &ctx);
+    let mut new = launch_fresh(&root, &ctx);
     let new_shapes = shapes(&mut new, &ctx);
     let old_ctx = Context::default();
     theme::install(&old_ctx);

@@ -26,13 +26,6 @@ The environment picture in the 3D view (HDRI, 2026-11-12) names half 2.7.1
 (MIT OR Apache-2.0) directly for its Rgba16Float texture; it was already in
 the tree through exr. No new crate.
 
-Renderer kits (2026-11-28, `operandi-cycles/src/kit_renderer.rs`) name exr
-1.74.2 and png 0.18 directly in operandi-cycles, to read a kit renderer's
-pictures; both were already in the tree (the app and core use them). No
-new crate. The example kit's helper (`examples/kits/snapshot_preview`) is
-its own workspace and uses serde_json only; it doesn't build with
-Operandi.
-
 The dependency inventory below includes platform-conditional dependencies; inclusion
 does not mean that every package is linked into the macOS binary. Cargo.lock pins
 checksums and sources. Upstream license texts remain in the Cargo registry source
@@ -71,12 +64,11 @@ glTF export (2026-11-28) makes operandi-core depend directly on image
 features, to convert pictures that glTF cannot hold as they are and to bake
 packed metal/roughness and occlusion maps. No new crates enter the tree.
 
-Cycles built-in Render Outputs (2026-11-20, branch cycles-render-outputs)
+Multilayer Render Outputs (2026-11-20, branch cycles-render-outputs)
 make operandi-app depend directly on exr 1.74.2 (BSD-3-Clause), already in
 the tree through image, pinned `=1.74.2` with default features off (no
-rayon), to write OpenEXR multilayer files with Cryptomatte metadata.
-operandi-cycles now uses serde_json (workspace version) to read Cycles'
-Cryptomatte manifests. No new crate.
+rayon), to write OpenEXR multilayer files with Cryptomatte metadata. No
+new crate.
 
 Heavy meshes on every core (2026-11-24, branch heavy-mesh-speed) make
 operandi-core and operandi-app depend directly on rayon 1.12.0 (MIT OR
@@ -803,84 +795,37 @@ in `docs/licenses/blender-gpu-shaders/`. The reflection table is
 Operandi's own integration. Thank you to the Blender developers. No new
 crates.
 
-## Cycles renderer
+## Adapted Cycles shader code (still shipped)
 
-Operandi renders with **Cycles**, the path tracer made by the Blender
-Foundation and the Cycles contributors as part of the Blender project
-(<https://www.cycles-renderer.org>). Thank you to everyone who built it.
-Cycles is Apache-2.0 (copyright Blender Authors / Blender Foundation), used
-at commit `3eb35f85996baa6c1b2e19bf297b22745c85e321` (2026-10-26, 5.3.0
-alpha), pinned in `scripts/build-cycles.sh`, with Operandi's changes in
-`crates/operandi-cycles/cycles/patches/` (each file says what it changes
-and why; Apache-2.0 §4(b): changed files carry an "Operandi:" comment).
-Today that is one: caustics-only lights (Direct Caustics, 2026-11-13). `crates/operandi-cycles`
-links it only when built with `--features cycles`; default builds contain
-none of it. Its licence, contributor list and the licences of the parts
-inside it (MikkTSpace, sky model, OSL shader code) are in
-`docs/licenses/cycles/`.
-
-**GPU kernels on Linux and Windows** (2026-12-01): when the build machine
-has the compilers, `scripts/build-cycles.sh` compiles Cycles' own
-(Apache-2.0) kernel sources for NVIDIA cards with nvcc from NVIDIA's CUDA
-Toolkit, and for AMD cards with hipcc from AMD's ROCm / HIP SDK (MIT and
-Apache-2.0 LLVM), and ships the results in `share/cycles/lib`. Only that
-compiled output ships; no CUDA or ROCm file is copied in. NVIDIA's CUDA
-licence lets programs distribute what nvcc compiles. At run time Cycles
-loads the graphics driver's own libraries (`libcuda` / `nvcuda.dll`,
-`libamdhip64` / `amdhip64.dll`) from the user's system, the way Blender
-does, as GPL v3's system library rule allows.
-
-**OptiX** (NVIDIA's ray tracing API, same date): the CUDA build also
-compiles Cycles' OptiX kernels against NVIDIA's OptiX 8.0 headers
-(<https://github.com/NVIDIA/optix-dev>, downloaded at build time, never
-committed or shipped as files). Those headers come under NVIDIA's "Software
-Developer Kits, Samples and Tools License Agreement", which lets their
-compiled form ship inside a product but also says they mustn't be used in a
-way that makes them subject to an open source licence. Blender ships OptiX
-the same way; the maintainer chose to follow it (2026-12-01).
-`OPERANDI_CYCLES_OPTIX=0` builds without it. The OptiX runtime itself is
-part of NVIDIA's driver on the user's machine.
+The tetopath renderer replaced Cycles in this fork
+([additions/tetopath-replaces-cycles.md](additions/tetopath-replaces-cycles.md)).
+No Cycles library, kernel or C++ bridge is built, linked or bundled any
+more. Some shader code adapted from Cycles still ships in the viewport's
+material evaluation and is recorded here.
 
 The viewport's drawing of node graph layers (MaterialX stage 5,
-2026-11-20) rewrites some of Cycles' kernel sums in Operandi's own
-source, in every build: `operandi-core/src/materials/cycles_noise.rs` (hashes,
-Perlin noise and the Noise, White Noise, Checker, Gradient and Wave
-textures; the Perlin part is BSD-3-Clause, from Open Shading Language via
-Cycles' `noise.h`), `shader_func.rs` (Math, Vector Math, colour blends,
-Map Range, Mapping, Fresnel...) and their WGSL twin `shader_func.wgsl`,
-and `cycles_voronoi.rs`/`.wgsl` (the Voronoi texture, MIT after Inigo
-Quilez, plus Apache-2.0 hashes).
-Apache-2.0, BSD-3-Clause and MIT are compatible with GPL v3; each file carries
-the SPDX notices, and `docs/licenses/cycles/README.md` lists what came
-from where. No new crate.
+2026-11-20) follows sums from Cycles' kernel sources:
+`operandi-core/src/materials/cycles_noise.rs` (hashes, Perlin noise and
+the Noise, White Noise, Checker, Gradient and Wave textures; the Perlin
+part is BSD-3-Clause, from Open Shading Language via Cycles' `noise.h`),
+`shader_func.rs` (Math, Vector Math, colour blends, Map Range, Mapping,
+Fresnel...) and their WGSL twin `shader_func.wgsl`, and
+`cycles_voronoi.rs`/`.wgsl` (the Voronoi texture, MIT after Inigo
+Quilez, plus Apache-2.0 hashes). Cycles is Apache-2.0, copyright Blender
+Authors / Blender Foundation; the adapted code was taken at commit
+`3eb35f85996baa6c1b2e19bf297b22745c85e321` (2026-10-26, 5.3.0 alpha).
+Apache-2.0, BSD-3-Clause and MIT are compatible with GPL v3; each file
+carries the SPDX notices, and `docs/licenses/cycles/README.md` lists what
+came from where. The hostile-licence check is in the release scripts.
 
-The Preview's kept renderer (`OcSession` in `operandi_cycles.cpp`) follows
-the design of Blender's own Cycles sync, `intern/cycles/blender` in the
-Blender source (Apache-2.0): build each piece once under a key, reuse it,
-delete what the next scene no longer uses, and pass meshes in their own
-space with corner normals. The code is Operandi's own; nothing was copied.
+## Native libraries from Blender's library pack
 
-Linux and Windows release builds (`scripts/build-release.sh`) take the same
-libraries from the Linux and Windows packs, next to the program (`usr/lib/` in
-the AppImage, beside `Operandi.exe` on Windows). Those packs can differ in
-versions and in which libraries are shared rather than static, so re-check
-the table below against the first Linux and Windows builds. The release
-builds also ship:
+The renderer and the USD bridge link these C/C++ libraries from Blender's
+precompiled library pack. Release bundles carry them in
+`Contents/Frameworks/` (or built into one of those files) beside
+`liboperandi_tetopath.dylib` and `liboperandi_usd.dylib`. Licence texts,
+exactly as published at each version, are in `docs/licenses/native/`.
 
-- the AppImage type2 runtime (MIT, AppImage project,
-  https://github.com/AppImage/type2-runtime), the start of the Linux file;
-- the Microsoft Visual C++ runtime DLLs (`msvcp140.dll`, `vcruntime140*.dll`
-  and friends) from Visual Studio's `Redist` folder, which Microsoft's
-  Visual Studio licence lets applications ship.
-
-Cycles brings these C/C++ libraries from Blender's precompiled library pack.
-A Cycles build of the app ships them in `Contents/Frameworks/` (or built into
-one of those files). Licence texts, exactly as published at each version, are
-in `docs/licenses/native/`. The `image` crate (already listed) is a
-dev-dependency of operandi-cycles for its example renderer.
-
-| Library | Version | Licence | Ships as / inside | Upstream |
-|---|---|---|---|---|
 | OpenImageIO | 3.1.16.0 | Apache-2.0 | libOpenImageIO, libOpenImageIO_Util | [source](https://github.com/AcademySoftwareFoundation/OpenImageIO) |
 | OpenImageDenoise | 2.5.0 | Apache-2.0 | libOpenImageDenoise* | [source](https://github.com/RenderKit/oidn) |
 | Embree | 4.4.1 | Apache-2.0 | libembree4 | [source](https://github.com/RenderKit/embree) |
@@ -899,7 +844,7 @@ dev-dependency of operandi-cycles for its example renderer.
 | robin-map | 1.3.0 | MIT | inside OpenImageIO | [source](https://github.com/Tessil/robin-map) |
 | libdeflate | 1.18 | MIT | inside OpenImageIO, OpenEXRCore | [source](https://github.com/ebiggers/libdeflate) |
 | zlib | 1.3.1 | Zlib | inside OpenImageIO, OpenColorIO | [source](https://zlib.net) |
-| zstd | 1.5.7 | BSD-3-Clause | inside OpenImageIO, OpenColorIO, liboperandi_cycles | [source](https://github.com/facebook/zstd) |
+| zstd | 1.5.7 | BSD-3-Clause | inside OpenImageIO, OpenColorIO, liboperandi_tetopath | [source](https://github.com/facebook/zstd) |
 | yaml-cpp | 0.8.0 | MIT | inside OpenColorIO | [source](https://github.com/jbeder/yaml-cpp) |
 | Expat | 2.7.5 | MIT | inside OpenColorIO | [source](https://github.com/libexpat/libexpat) |
 | minizip-ng | 4.2.2 | Zlib | inside OpenColorIO | [source](https://github.com/zlib-ng/minizip-ng) |
@@ -908,13 +853,13 @@ dev-dependency of operandi-cycles for its example renderer.
 Versions come from the pack's `deps.md`; "inside" entries were confirmed by
 the version strings in the built libraries (2026-11-05). OpenImageIO's own
 list of code it borrows is in `docs/licenses/native/openimageio-3.1.16.0/THIRD-PARTY.md`.
-Re-check this table whenever `build-cycles.sh` changes its pinned commit.
+Re-check this table when the shared library pack changes.
 
 ## USD export (2026-11-11, `crates/operandi-usd`)
 
 USD files are written by **OpenUSD** (Pixar Animation Studios and the
 OpenUSD contributors, <https://openusd.org>), version 26.08, taken prebuilt
-from Blender's library pack (the same download as Cycles). Thank you to
+from Blender's library pack. Thank you to
 everyone who built it. OpenUSD is licensed under the **Tomorrow Open Source
 Technology License 1.0 (TOST-1.0)**: the Apache License 2.0 with section 6
 (Trademarks) reworded to cover the licensor's affiliates too. That section
@@ -954,8 +899,8 @@ runs.
 
 A USD build of the app ships these in `Contents/Frameworks/` beside the
 bridge (`liboperandi_usd`), plus OpenUSD's plugin descriptions in
-`Contents/Resources/usd/`. Libraries already listed under Cycles (oneTBB,
-Imath, OpenEXR, OpenImageIO, OpenColorIO, OpenJPH) are the same files.
+`Contents/Resources/usd/`. Libraries already listed above (oneTBB, Imath, OpenEXR, OpenImageIO,
+OpenColorIO, OpenJPH) are the same files.
 
 | Library | Version | Licence | Ships as / inside | Upstream |
 |---|---|---|---|---|
@@ -964,38 +909,6 @@ Imath, OpenEXR, OpenImageIO, OpenColorIO, OpenJPH) are the same files.
 | MaterialX | 1.39.4 | Apache-2.0 | libMaterialX* | [source](https://github.com/AcademySoftwareFoundation/MaterialX) |
 | OpenVDB | 13.0.0 | Apache-2.0 | libopenvdb | [source](https://github.com/AcademySoftwareFoundation/openvdb) |
 | CPython | 3.13.13 | PSF-2.0 | inside liboperandi_usd (symbols only) | [source](https://github.com/python/cpython) |
-
-## Hydra renderer kit (2026-11-29, `kits/hydra`)
-
-The bundled Hydra kit's helper, **operandi-hydra** (`kits/hydra/helper`),
-is a separate program under **Apache-2.0** (`kits/hydra/LICENSE`), not part
-of Operandi's GPL code: Operandi only runs it, as it runs any renderer
-kit's helper. It is new code written for Operandi and contains nothing
-from `crates/operandi-usd/bridge` (Blender-derived, GPL). It renders with
-**Storm**, OpenUSD's own Hydra renderer, and links only the same OpenUSD
-26.08 (TOST-1.0) listed under USD export above, plus the same CPython
-symbols for the same reason. No new library: inside the app the helper
-uses `Contents/Frameworks/libusd_ms.dylib`, the copy USD import and export
-use.
-
-The kit folder also carries, unchanged from Blender's library pack:
-OpenUSD's plugin descriptions for Storm and its image readers and writers
-(`usd-plugins/`, TOST-1.0) and **MaterialX** 1.39.4's standard node
-library (`materialx/libraries/`, Apache-2.0, text in
-`docs/licenses/native/materialx-1.39.4/`).
-
-## Arnold (its own kit, never shipped with Operandi; 2026-12-01)
-
-Arnold support is a separate kit, **operandi-kit-arnold** (its own
-repository, Apache-2.0), not part of Operandi. That kit builds Autodesk's
-**arnold-usd** (github.com/Autodesk/arnold-usd, tag Arnold-7.5.4.0,
-**Apache-2.0**): only its Hydra render delegate (`hdArnold`) and shader
-registry (`nodeRegistryArnold`), with its licence beside them. The user
-installs **Arnold** itself (closed source, Autodesk's licence) from
-Autodesk; the Hydra kit's helper loads it from the folder in Preferences
-> Rendering. Neither arnold-usd nor Arnold is in Operandi's repository,
-releases or test builds; `scripts/bundle-dev.sh` copies nothing of
-Arnold's.
 
 ## Booleans (2026-11-11, `operandi-core/src/slicing/boolean.rs`)
 

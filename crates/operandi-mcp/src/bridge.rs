@@ -378,7 +378,7 @@ impl Bridge {
                 "panel_show",
                 "Running app only: bring a side panel to the front of its tab group so a viewport_capture or a screen shot shows it, as clicking its tab does; a panel that was closed is added back to its group (Properties to the lower group, the others to the upper). Panel layout only: no undo step, no scene change, never opens a dialog. Answers each group's tabs and which is in front.",
                 json!({"type": "object", "properties": {
-                    "panel": {"enum": PANEL_NAMES, "description": "items (Items list), shader_tree (Shader Tree), groups, properties, mesh_stack (Mesh Stack), preset_browser (Preset Browser), uv_maps (UV Maps), vertex_maps (Vertex Maps), command_history (Command History), vertex_normal_tools (Vertex Normal Tools), statistics (Statistics), import_structure (Import Structure), render_passes (Render Passes), tool_properties (Tool Properties), node_view (Node View), schematic (Schematic), preview (Preview), render (Render)."}
+                    "panel": {"enum": PANEL_NAMES, "description": "items (Items list), shader_tree (Shader Tree), groups, properties, mesh_stack (Mesh Stack), preset_browser (Preset Browser), uv_maps (UV Maps), vertex_maps (Vertex Maps), command_history (Command History), vertex_normal_tools (Vertex Normal Tools), statistics (Statistics), import_structure (Import Structure), render_passes (Render Passes), tool_properties (Tool Properties), node_view (Node View), schematic (Schematic), preview (Preview), render (Render), live_render (Live Render)."}
                 }, "required": ["panel"], "additionalProperties": false}),
             ),
             def(
@@ -413,7 +413,7 @@ impl Bridge {
             ),
             def(
                 "render",
-                "Running app only: a final Cycles render (Render > Render Viewport) to an image file, from the scene's render camera (or the given camera). Waits for the picture up to timeout seconds and returns it as an image (scaled to max_size; include_image false leaves it out), or returns while the render goes on; render_status reports it (include_image for its picture). Needs a build with Cycles.",
+                "Running app only: a final tetopath render (Render > Render Viewport) to an image file, from the scene's render camera (or the given camera). Waits for the picture up to timeout seconds and returns it as an image (scaled to max_size; include_image false leaves it out), or returns while the render goes on; render_status reports it (include_image for its picture). Needs a build with tetopath.",
                 json!({"type": "object", "properties": {
                     "path": {"type": "string", "description": "Output file (.png, .jpg); default the next 'Render NNN' in ~/Pictures/Operandi Renders."},
                     "width": {"type": "integer", "description": "Picture width in pixels (default the camera's render size). Give both width and height, or neither."},
@@ -1002,7 +1002,7 @@ pub const SHADING_STYLES: [&str; 10] = [
 
 /// Side panels `panel_show` names (the app's panel registry; a test there
 /// keeps the two alike).
-pub const PANEL_NAMES: [&str; 18] = [
+pub const PANEL_NAMES: [&str; 19] = [
     "items",
     "shader_tree",
     "groups",
@@ -1021,6 +1021,7 @@ pub const PANEL_NAMES: [&str; 18] = [
     "schematic",
     "preview",
     "render",
+    "live_render",
 ];
 
 /// Settings `shader_layer_set` and `shader_layer_add` share.

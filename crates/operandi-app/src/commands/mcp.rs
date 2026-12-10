@@ -876,7 +876,7 @@ impl Operandi {
         })
     }
 
-    /// `render`: start a Cycles render with the call's settings.
+    /// `render`: start a tetopath render with the call's settings.
     fn mcp_render(&mut self, args: &Value) -> std::result::Result<Option<Wait>, String> {
         check_keys(
             "render",
@@ -942,7 +942,7 @@ impl Operandi {
             pass: None,
         });
         let before = self.render.finished;
-        self.begin_render(self.render.pixels_per_point, false);
+        self.begin_render(self.render.pixels_per_point);
         self.render.overrides = None;
         if !self.render.busy() {
             return Err(self.status.clone());
@@ -1050,6 +1050,7 @@ fn panel_name(kind: panel_registry::PanelKind) -> &'static str {
         PanelKind::Schematic => "schematic",
         PanelKind::Preview => "preview",
         PanelKind::Render => "render",
+        PanelKind::LiveRender => "live_render",
         // A layout's tab of a kind this build lacks (LAY-49).
         PanelKind::Missing(_) => "missing",
     }
@@ -1600,12 +1601,12 @@ mod tests {
     }
 
     fn fake_render(
-        _meshes: &[operandi_cycles::RenderMesh],
-        s: &operandi_cycles::Settings,
+        _meshes: &[operandi_render::RenderMesh],
+        s: &operandi_render::Settings,
         _base: Option<Vec<f32>>,
-        _control: &operandi_cycles::RenderControl,
-    ) -> operandi_core::Result<operandi_cycles::Image> {
-        Ok(operandi_cycles::Image {
+        _control: &operandi_render::RenderControl,
+    ) -> operandi_core::Result<operandi_render::Image> {
+        Ok(operandi_render::Image {
             width: s.width,
             height: s.height,
             rgba: vec![0.5; s.width as usize * s.height as usize * 4],
@@ -1749,11 +1750,11 @@ mod tests {
         a.camera.view = View::Perspective;
         let dir = temp("render-wait");
         fn slow(
-            m: &[operandi_cycles::RenderMesh],
-            s: &operandi_cycles::Settings,
+            m: &[operandi_render::RenderMesh],
+            s: &operandi_render::Settings,
             b: Option<Vec<f32>>,
-            c: &operandi_cycles::RenderControl,
-        ) -> operandi_core::Result<operandi_cycles::Image> {
+            c: &operandi_render::RenderControl,
+        ) -> operandi_core::Result<operandi_render::Image> {
             while !c.cancelled() {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1871,11 +1872,11 @@ mod tests {
     }
 
     fn probe_render(
-        _meshes: &[operandi_cycles::RenderMesh],
-        s: &operandi_cycles::Settings,
+        _meshes: &[operandi_render::RenderMesh],
+        s: &operandi_render::Settings,
         _base: Option<Vec<f32>>,
-        _control: &operandi_cycles::RenderControl,
-    ) -> operandi_core::Result<operandi_cycles::Image> {
+        _control: &operandi_render::RenderControl,
+    ) -> operandi_core::Result<operandi_render::Image> {
         // Records the denoise switch in the samples it reports.
         let mut image = fake_render(_meshes, s, _base, _control)?;
         image.samples = s.samples * 10 + u32::from(s.denoise);

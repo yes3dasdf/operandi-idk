@@ -3024,10 +3024,10 @@ dependencies = [
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "operandi-core",
- "operandi-cycles",
  "operandi-layout",
  "operandi-mcp",
  "operandi-python",
+ "operandi-render",
  "operandi-tetopath",
  "operandi-usd",
  "rayon",
@@ -3078,18 +3078,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "operandi-cycles"
-version = "0.1.0"
-dependencies = [
- "exr",
- "glam 0.30.10",
- "image",
- "operandi-core",
- "png",
- "serde_json",
-]
-
-[[package]]
 name = "operandi-files"
 version = "0.1.0"
 
@@ -3102,7 +3090,8 @@ dependencies = [
  "glam 0.30.10",
  "image",
  "operandi-core",
- "operandi-cycles",
+ "operandi-render",
+ "operandi-tetopath",
 ]
 
 [[package]]
@@ -3165,12 +3154,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "operandi-render"
+version = "0.1.0"
+dependencies = [
+ "exr",
+ "glam 0.30.10",
+ "image",
+ "operandi-core",
+ "png",
+ "serde_json",
+]
+
+[[package]]
 name = "operandi-tetopath"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
  "operandi-core",
- "operandi-cycles",
+ "operandi-render",
  "serde_json",
 ]
 

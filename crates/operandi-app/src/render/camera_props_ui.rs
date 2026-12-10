@@ -296,10 +296,10 @@ impl Operandi {
                 self.camera_number(ui, id, "aov", "Angle of View", |c| c.angle_of_view(), 0.01..=179.9, "°", deg, 3, CameraEdit::AngleOfView);
                 ui.gated_ui(crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"), |ui| {
                     self.camera_number(ui, id, "distortion", "Lens Distortion", |c| c.lens_distortion, -1.0..=1.0, "", 1., 3, CameraEdit::LensDistortion)
-                        .on_hover_text("Positive barrel, negative pincushion. The tetopath Preview renders it; Cycles still ignores it (provisional)");
+                        .on_hover_text("Positive barrel, negative pincushion. The Preview renders it (provisional)");
                 });
                 self.camera_number(ui, id, "pixel-aspect", "Pixel Aspect", |c| c.pixel_aspect, 0.01..=100.0, "", 1., 3, CameraEdit::PixelAspect)
-                    .on_hover_text("X:Y ratio of one pixel. Above 1 stretches the horizontal film coverage and keeps the vertical field of view (tetopath only; Cycles ignores it)");
+                    .on_hover_text("X:Y ratio of one pixel. Above 1 stretches the horizontal film coverage and keeps the vertical field of view");
                 ui.gated_ui(crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"), |ui| {
                     self.camera_check(ui, id, "Perspective Correction", |c| c.perspective_correction, CameraEdit::PerspectiveCorrection);
                     ui.weak("Perspective Correction levels the view axis so verticals stay parallel (tetopath only)");
@@ -341,7 +341,7 @@ impl Operandi {
                 crate::option_row::label(ui, "");
                 if ui
                     .gated(crate::unavailable::unless(!is_render, "This is already the render camera"), Button::new(if is_render { "Render Camera" } else { "Set as Render Camera" }))
-                    .on_hover_text("Cycles renders and Camera view look through the render camera")
+                    .on_hover_text("Renders and Camera view look through the render camera")
                     .clicked()
                 {
                     self.run(Command::SetRenderCamera(id));
@@ -742,7 +742,7 @@ impl Operandi {
                         1,
                         CameraEdit::EdgeWeighting,
                     )
-                    .on_hover_text("Stored; Cycles has no matching control (provisional)");
+                    .on_hover_text("Stored; no matching render control yet (provisional)");
                 });
                 ui.weak("Renders only; views stay sharp");
             });
@@ -787,7 +787,7 @@ impl Operandi {
                     self.camera_number(ui, id, "field-curvature", "Field Curvature", |c| c.field_curvature, -1.0..=1.0, "", 1., 3, CameraEdit::FieldCurvature)
                         .on_hover_text("Petzval-like focus shift toward the corners (tetopath only)");
                 });
-                ui.weak("Renders only; Cycles ignores the lens shape");
+                ui.weak("Stored; the renderer ignores the lens shape");
             });
             Self::camera_section(ui, "Clipping Plane", id, true, |ui| {
                 self.camera_check(ui, id, "Enable", |c| c.clipping, CameraEdit::Clipping);

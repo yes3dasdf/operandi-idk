@@ -74,7 +74,7 @@ fn the_windows_pie_has_the_zones_west_east_south_and_layouts_elsewhere() {
     assert_eq!(slot(6), Some(("Left Viewport".into(), Zone::Left.line())));
     assert_eq!(slot(2), Some(("Right Viewport".into(), Zone::Right.line())));
     assert_eq!(slot(4), Some(("Lower Viewport".into(), Zone::Lower.line())));
-    // N, NE, SE, SW, NW: the first layouts, Model on top.
+    // N, NE, SE, SW, NW: the first layouts, the recommended one on top.
     let names = a.layouts.shown_names();
     for (i, at) in [0, 1, 3, 5, 7].into_iter().enumerate() {
         match names.get(i) {
@@ -82,9 +82,10 @@ fn the_windows_pie_has_the_zones_west_east_south_and_layouts_elsewhere() {
             None => assert_eq!(slot(at), None),
         }
     }
-    assert_eq!(slot(0).map(|s| s.0).as_deref(), Some("Model"));
+    assert_eq!(slot(0).map(|s| s.0).as_deref(), Some("Tetopath"));
+    assert_eq!(slot(1).map(|s| s.0).as_deref(), Some("Model"));
     // The open layout is marked, as in the Layouts pie (UIC-223).
-    assert!(lit(&a, &slot(0).unwrap().1));
+    assert!(lit(&a, &slot(1).unwrap().1));
     for i in 0..crate::pie_menu::SLOTS {
         if let Some(e) = pie.slot(i) {
             assert!(a.line_state(&e.command).is_some(), "unknown {}", e.command);
@@ -297,9 +298,7 @@ fn preview_and_render_draw_in_a_zone_not_their_windows() {
     let (mut a, ctx) = app();
     run(&mut a, &ctx, &format!("{ZONE} zone:left show:Preview"));
     assert!(a.registry_panel_open(PanelKind::Preview));
-    if operandi_cycles::available() {
-        assert!(a.preview.open, "showing it starts the Preview");
-    }
+    assert!(a.preview.open, "showing it starts the Preview");
     run(&mut a, &ctx, &format!("{ZONE} zone:left show:Render"));
     assert!(a.registry_panel_open(PanelKind::Render));
     assert!(!a.registry_panel_open(PanelKind::Preview));

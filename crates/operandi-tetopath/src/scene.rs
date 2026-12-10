@@ -6,7 +6,7 @@
 //! a tetopath `Camera` item, and refuses what tetopath cannot represent
 //! rather than guessing.
 
-use operandi_cycles::{LensShape, View};
+use operandi_render::{LensShape, View};
 use serde_json::{Value, json};
 
 /// What the adapter needs beyond the `View` to make a tetopath camera.
@@ -258,7 +258,7 @@ pub fn camera_item(spec: &CameraSpec<'_>) -> Result<Value, String> {
 mod tests {
     use super::*;
     use glam::DVec3;
-    use operandi_cycles::{Dof, Panorama, View};
+    use operandi_render::{Dof, Panorama, View};
 
     fn view() -> View {
         View::perspective(

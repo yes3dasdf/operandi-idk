@@ -100,9 +100,10 @@ fn has_v90_locator_shapes(scene: &Scene) -> bool {
         .iter()
         .any(|i| i.is_plain_locator() || i.common.locator_shape.is_some())
 }
-/// Version 89: kit materials in the Shader Tree (`LayerExtras::kit`,
-/// kit_materials.rs). A v88 build would refuse the unknown field; a scene
-/// with none keeps its older number.
+/// Version 89: kit materials in the Shader Tree (`LayerExtras::kit`). The
+/// kit material kinds are gone in this fork, but an older scene's saved
+/// stand-in layer still reads and writes back. A v88 build would refuse the
+/// unknown field; a scene with none keeps its older number.
 const KIT_MATERIAL_VERSION: u32 = 89;
 fn has_v89_kit_material(scene: &Scene) -> bool {
     scene
@@ -224,13 +225,6 @@ fn has_v78_pass_items(scene: &Scene) -> bool {
         .iter()
         .any(|g| !g.items.is_empty())
 }
-/// Version 77: kit renderers' own settings (`RenderSettings::
-/// renderer_settings`, Hydra step H2). A v76 build would refuse the
-/// unknown field.
-const RENDERER_SETTINGS_VERSION: u32 = 77;
-fn has_v77_renderer_settings(scene: &Scene) -> bool {
-    !scene.render.renderer_settings.is_empty()
-}
 /// Version 76: Auto Rig controllers (`CharacterRig::controllers` and
 /// Controller locators, acs3_controllers.rs). A v75 build would refuse the
 /// unknown field and locator kind.
@@ -296,13 +290,6 @@ fn has_v72_splats(scene: &Scene) -> bool {
 const VOLUME_VERSION: u32 = 71;
 fn has_v71_volumes(scene: &Scene) -> bool {
     scene.items.iter().any(|i| i.volume.is_some())
-}
-/// Version 70: the Render item's Renderer choice (`RenderSettings::
-/// renderer`, renderer kits). A v69 build would refuse the unknown field;
-/// a scene rendering with Cycles keeps its older number.
-const RENDERER_VERSION: u32 = 70;
-fn has_v70_renderer(scene: &Scene) -> bool {
-    scene.render.uses_kit_renderer()
 }
 /// Version 69: falloff items and the Mesh Stack ops' Tool Chain links
 /// (`Item::falloff`, `MeshOp::falloffs`, meshop_tool_chain.rs). A v68
@@ -969,8 +956,6 @@ fn native_version(
         PORT_GAPS_VERSION
     } else if has_v78_pass_items(scene) {
         PASS_GROUP_ITEMS_VERSION
-    } else if has_v77_renderer_settings(scene) {
-        RENDERER_SETTINGS_VERSION
     } else if has_v76_controllers(scene) {
         RIG_CONTROLLERS_VERSION
     } else if has_v75_selection_items(scene) {
@@ -983,8 +968,6 @@ fn native_version(
         SPLATS_VERSION
     } else if has_v71_volumes(scene) {
         VOLUME_VERSION
-    } else if has_v70_renderer(scene) {
-        RENDERER_VERSION
     } else if has_v69_falloffs(scene) {
         FALLOFF_ITEMS_VERSION
     } else if has_v68_post_effects(scene) {
@@ -1199,9 +1182,6 @@ fn decode_document(
     }
     if doc.version < VOLUME_VERSION && has_v71_volumes(&doc.scene) {
         return Err("VDB Volumes require native version 71".into());
-    }
-    if doc.version < RENDERER_VERSION && has_v70_renderer(&doc.scene) {
-        return Err("A kit renderer requires native version 70".into());
     }
     if doc.version < FALLOFF_ITEMS_VERSION && has_v69_falloffs(&doc.scene) {
         return Err("Falloff items require native version 69".into());
@@ -1538,9 +1518,6 @@ fn check_newer_features(doc: &Document) -> Result<()> {
     }
     if doc.version < PASS_GROUP_ITEMS_VERSION && has_v78_pass_items(&doc.scene) {
         return Err("Items in render pass groups require native version 78".into());
-    }
-    if doc.version < RENDERER_SETTINGS_VERSION && has_v77_renderer_settings(&doc.scene) {
-        return Err("Renderer settings require native version 77".into());
     }
     if doc.version < RIG_CONTROLLERS_VERSION && has_v76_controllers(&doc.scene) {
         return Err("Auto Rig controllers require native version 76".into());

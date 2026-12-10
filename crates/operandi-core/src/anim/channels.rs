@@ -326,8 +326,6 @@ fn item_tag_command(
 fn kit(scene: &Scene, target: Target) -> Option<&crate::kit_item::KitItem> {
     match target {
         Target::Item(id) => scene.item(id)?.kit.as_deref(),
-        // A kit material (kit_materials.rs).
-        Target::Layer(id) => scene.shader_tree.get(id)?.extras.kit.as_deref(),
         _ => None,
     }
 }

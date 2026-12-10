@@ -916,9 +916,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .quiet()
         .operandi()
         .example("operandi.eval.graph"),
-    script("operandi.render.frameRange", Render, "Renders a frame range with Cycles, one numbered image per frame, into the project's renders folder (TL-70); needs the running app.")
+    script("operandi.render.frameRange", Render, "Renders a frame range with tetopath, one numbered image per frame, into the project's renders folder (TL-70); needs the running app.")
         .on_editor(
-            "Render frames start..end (default the current range) with Cycles into folder (default the project's renders/) as <name>_0000.png; needs the running app. operandi.anim.query reports progress (job).",
+            "Render frames start..end (default the current range) with tetopath into folder (default the project's renders/) as <name>_0000.png; needs the running app. operandi.anim.query reports progress (job).",
             &[
             jopt("start", "number", "First frame (default the current range's)."),
             jopt("end", "number", "Last frame (default the current range's)."),

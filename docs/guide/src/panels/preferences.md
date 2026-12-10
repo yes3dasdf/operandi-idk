@@ -124,51 +124,21 @@ instead.
 ## Render Device
 
 On the **Rendering** page, under **Final Rendering**. **Render Device**
-picks what Cycles renders on: final renders, the Preview and material
+picks what tetopath renders on: final renders, the Preview and material
 thumbnails alike. It is a preference rather than a render setting
 because it belongs to your computer, not the scene.
 
-- **Automatic** (the default): the best graphics card in the computer.
-  A graphics card built into the processor is skipped, because it is
-  often slower than the processor itself. With no other card, Cycles
-  uses the CPU.
-- **CPU**: always the processor. Pick this when your graphics card turns
-  out slower than your CPU, or when it runs out of memory on big scenes.
-- **Graphics Card**: the best graphics card, built-in ones included.
-  With no graphics card at all, Cycles still uses the CPU.
+- **Automatic** (the default): the graphics card (Metal). A graphics
+  card built into the processor is skipped, because it is often slower
+  than the processor itself.
+- **CPU**: always the processor. This is tetopath's CPU path: it is
+  useful for checking a result, but slower than Metal.
+- **Graphics Card**: Metal, built-in cards included.
 
 "Best" means a card of its own before a built-in one, then an NVIDIA RTX
 card, then the card with the most processing units. On a Mac there is
 only one graphics card, so **Automatic** and **Graphics Card** both use
 it.
-
-If a graphics card fails partway (a driver too old, not enough memory),
-Cycles finishes on the CPU and stays there until you restart Operandi.
-The Render window's **Device** statistics show what rendered each
-picture.
-
-## Renderer Libraries
-
-On the **Rendering** page. Some renderer kits connect software you
-install yourself: the **Arnold kit** needs Arnold. For each
-such kit that is on, this section has a **<name> Folder** row (**Arnold
-Folder**) showing where Operandi found it, with:
-
-- **Choose...**: pick the folder yourself (the one with `bin` in it).
-- **Automatic**: forget your choice and look in the usual install places
-  again.
-- A note with the version found, or what's wrong ("wasn't found", "has
-  no bin/libai.dylib", or a version other than the one the kit was
-  built for).
-
-**Get Arnold Kit…** downloads and installs the Arnold kit when it isn't
-installed yet. It gets only the kit; Arnold itself comes from Arnold's download site.
-See [Rendering with Storm (Hydra)](../rendering/hydra.md#arnold).
-
-**Get 3Delight Kit…** does the same for the 3Delight kit, which adds a
-**3Delight Folder** row once it's installed. 3Delight itself is a free
-download from its maker. See [Rendering with Storm
-(Hydra)](../rendering/hydra.md#3delight).
 
 ## Common tasks
 

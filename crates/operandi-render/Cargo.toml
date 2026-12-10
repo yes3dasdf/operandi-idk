@@ -1,0 +1,18 @@
+[package]
+name = "operandi-render"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "The neutral render packet: scene translation for tetopath and renderer kits (hard fork Phase 4)"
+
+[dependencies]
+operandi-core = { path = "../operandi-core" }
+glam.workspace = true
+serde_json.workspace = true
+# Reading kit renderers' pictures (kit_renderer.rs); the same pinned
+# versions the app and core already use.
+exr = { version = "=1.74.2", default-features = false }
+png = "0.18"
+
+[dev-dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["png", "exr"] }

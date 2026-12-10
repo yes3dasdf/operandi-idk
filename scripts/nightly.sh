@@ -53,9 +53,9 @@ if ! git -C "$TREE" checkout --quiet --detach main || [ ! -f "$TREE/Cargo.toml" 
     echo "# Nightly $STAMP: could not set up $TREE" >"$OUT/latest.md"
     exit 1
 fi
-# The Cycles and USD libraries and the pinned CPython are built or fetched
-# once in the main checkout.
-for lib in cycles usd python; do
+# The USD libraries and the pinned CPython are built or fetched once in the
+# main checkout.
+for lib in usd python; do
     if [ -d "$REPO/development/$lib/install" ] && [ ! -e "$TREE/development/$lib" ]; then
         mkdir -p "$TREE/development"
         ln -s "$REPO/development/$lib" "$TREE/development/$lib"
@@ -102,11 +102,6 @@ run tests "$CARGO_BIN" test --locked --workspace --no-fail-fast
 TESTS_RESULT=$result
 # Monkey-user sessions (monkey_tests.rs): 2,000 random sessions, ~10 min.
 run monkey env OPERANDI_MONKEY_SEEDS=2000 "$CARGO_BIN" test --locked -p operandi-app monkey_sessions_long -- --ignored
-if [ -d development/cycles/install/lib ]; then
-    run cycles "$CARGO_BIN" test --locked --workspace --no-fail-fast --features operandi-app/cycles
-else
-    skip cycles "Cycles library not built (scripts/build-cycles.sh)"
-fi
 if [ -d development/usd/install/lib ]; then
     run usd "$CARGO_BIN" test --locked --workspace --no-fail-fast --features operandi-app/usd
 else

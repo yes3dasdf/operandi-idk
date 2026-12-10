@@ -604,9 +604,9 @@ pub fn cycles_target(p: Param) -> Cycles {
         CoatWeight => Socket("Coat Weight"),
         CoatColor => Socket("Coat Tint"),
         CoatRoughness => Socket("Coat Roughness"),
-        CoatRoughnessAnisotropy => Unsupported("Cycles' coat is isotropic"),
+        CoatRoughnessAnisotropy => Unsupported("the coat is isotropic"),
         CoatIor => Socket("Coat IOR"),
-        CoatDarkening => Unsupported("Cycles always darkens under the coat"),
+        CoatDarkening => Unsupported("the coat always darkens"),
         ThinFilmWeight => Converted("Thin Film Thickness", "0 when the weight is 0"),
         ThinFilmThickness => Converted("Thin Film Thickness", "micrometres x 1000"),
         ThinFilmIor => Socket("Thin Film IOR"),
@@ -617,7 +617,7 @@ pub fn cycles_target(p: Param) -> Cycles {
         GeometryNormal => Socket("Normal"),
         GeometryCoatNormal => Socket("Coat Normal"),
         GeometryTangent => Socket("Tangent"),
-        GeometryCoatTangent => Unsupported("Cycles' coat has no tangent"),
+        GeometryCoatTangent => Unsupported("the coat has no tangent"),
     }
 }
 
@@ -835,7 +835,7 @@ pub fn to_material(v: &Values) -> (MaterialChannels, Vec<String>) {
         m.more.use_refractive_index = true;
         if (weight - 1.).abs() > 1e-6 {
             notes.push(format!(
-                "specular_weight {weight:.3} with specular_ior {ior:.3}: Cycles reflects at weight 1"
+                "specular_weight {weight:.3} with specular_ior {ior:.3}: the renderer reflects at weight 1"
             ));
         }
     } else if v.f(TransmissionWeight) > 0. {
@@ -849,7 +849,7 @@ pub fn to_material(v: &Values) -> (MaterialChannels, Vec<String>) {
         m.more.use_refractive_index = true;
         if (weight - 1.).abs() > 1e-6 {
             notes.push(format!(
-                "specular_weight {weight:.3} with specular_ior {ior:.3}: Cycles reflects at weight 1"
+                "specular_weight {weight:.3} with specular_ior {ior:.3}: the renderer reflects at weight 1"
             ));
         }
     }
@@ -889,10 +889,10 @@ pub fn to_material(v: &Values) -> (MaterialChannels, Vec<String>) {
     o.thin_walled = v.get(GeometryThinWalled).bool();
 
     if m.clearcoat_amount > 0. && o.coat_darkening < 1. {
-        notes.push("coat_darkening below 1: Cycles always darkens under the coat".into());
+        notes.push("coat_darkening below 1: the coat always darkens".into());
     }
     if m.clearcoat_amount > 0. && o.coat_roughness_anisotropy > 0. {
-        notes.push("coat_roughness_anisotropy: Cycles' coat is isotropic".into());
+        notes.push("coat_roughness_anisotropy: the coat is isotropic".into());
     }
     if o.thin_film_weight > 0. && o.thin_film_weight < 1. {
         notes.push("thin_film_weight between 0 and 1 renders as a whole film".into());

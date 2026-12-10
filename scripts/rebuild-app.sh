@@ -7,7 +7,6 @@
 # Usage:
 #   ./scripts/rebuild-app.sh                 # rebuild with defaults
 #   OPERANDI_DEV_NAME="My Build" ./scripts/rebuild-app.sh
-#   OPERANDI_CYCLES=1 ./scripts/rebuild-app.sh   # include Cycles renderer
 #
 # The app lands in ~/Developer/Operandi-Builds/ and a symlink is kept at
 # development/<name>.app. Set OPERANDI_DEV_DATA to point the app at a scratch
@@ -17,10 +16,10 @@ cd "$(dirname "$0")/.."
 
 # Defaults (override via environment before calling):
 : "${OPERANDI_DEV_PROFILE:=qa}"
-: "${OPERANDI_CYCLES:=0}"
+# The renderer (tetopath) is on by default in bundle-dev.sh.
 # USD is off by default here: bundle-dev.sh's macOS default would try
 # scripts/build-usd.sh, which needs Blender's library pack from
-# scripts/build-cycles.sh. Enable with OPERANDI_USD=1 once that exists.
+# scripts/fetch-library-pack.sh. Enable with OPERANDI_USD=1 once that exists.
 : "${OPERANDI_USD:=0}"
 : "${OPERANDI_PYTHON_BUILD:=0}"
 : "${OPERANDI_PAINTING:=1}"
@@ -32,9 +31,9 @@ if [ "${OPERANDI_OFFLINE:-0}" = 1 ]; then
 fi
 # Export so bundle-dev.sh sees the values (its own macOS default for USD
 # would otherwise turn an unexported 0 back into 1).
-export OPERANDI_DEV_PROFILE OPERANDI_CYCLES OPERANDI_USD OPERANDI_PYTHON_BUILD OPERANDI_PAINTING
+export OPERANDI_DEV_PROFILE OPERANDI_USD OPERANDI_PYTHON_BUILD OPERANDI_PAINTING
 
-echo "==> Rebuilding Operandi .app (profile=$OPERANDI_DEV_PROFILE, cycles=$OPERANDI_CYCLES, usd=$OPERANDI_USD, python=$OPERANDI_PYTHON_BUILD)" >&2
+echo "==> Rebuilding Operandi .app (profile=$OPERANDI_DEV_PROFILE, usd=$OPERANDI_USD, python=$OPERANDI_PYTHON_BUILD)" >&2
 # bundle-dev.sh's final stdout line is the bundle path. Keep build chatter on
 # stderr and emit only that path on stdout, so callers can capture it safely.
 OUT="$(mktemp)"

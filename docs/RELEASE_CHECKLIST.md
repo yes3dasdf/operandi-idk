@@ -62,7 +62,7 @@ GPL v3 was decided on 2026-11-04. The repo doesn't say so yet.
 | [x] | Decided 2026-11-05: GPL v3 or later. Was: "GPL v3 only" or "GPL v3 or later". "Or later" lets the code move to a future GPL v4 without asking every contributor; "only" doesn't. Most projects (Blender included) pick "or later". | Decide |
 | [ ] | Set `license = "GPL-3.0-or-later"` (or `-only`) in each `Cargo.toml`. | To do |
 | [ ] | Fix `docs/DEPENDENCIES.md`: its first line still says "No project-wide license is selected." | To do |
-| [ ] | Add Cycles and everything it pulls in to `docs/DEPENDENCIES.md` and `docs/licenses/`. Today the crate table covers the Rust side only. The app bundle ships these extra libraries: Cycles itself (Apache-2.0, pinned commit `3eb35f8`), OpenImageIO, OpenImageDenoise, Embree, oneTBB (all Apache-2.0), OpenEXR, Imath, OpenColorIO (BSD-3-Clause) and OpenJPH (BSD-2-Clause). Copy each one's licence text and any `NOTICE` file. All are GPL v3 compatible. | To do |
+| [ ] | The renderer and everything it pulls in are in `docs/DEPENDENCIES.md` and `docs/licenses/`, with each library's licence text and any `NOTICE` file. The bundle ships tetopath and its native libraries (OpenImageIO, OpenImageDenoise, Embree, oneTBB, OpenEXR, Imath, OpenColorIO, OpenJPH and the rest listed under "Native libraries from Blender's library pack"). All are GPL v3 compatible. | Done |
 | [ ] | Credit any other open-source program whose code was read (the AGENTS.md rule); keep the list in `docs/DEPENDENCIES.md`. | Partly |
 | [x] | `CONTRIBUTING.md` with the clean-room rule for contributors and the sign-off rule (DCO), which doubles as their clean-room promise. On branch `about-clean-room`. | Done |
 
@@ -101,7 +101,7 @@ to report it. Nothing is sent without the user pressing Submit.
 
 | | Item | Status |
 |---|---|---|
-| [x] | Report Bug button, crash files, next-launch prompt, native (Cycles) crash pick-up on macOS. | Done |
+| [x] | Report Bug button, crash files, next-launch prompt, native renderer crash pick-up on macOS. | Done |
 | [x] | `REPORT_REPO_URL` in `crates/operandi-app/src/files/bug_report.rs` points at the public code repo, `https://github.com/operandi3d/operandi` (2026-11-22). | Done |
 | [ ] | Issues must be switched on in the GitHub repo settings. | To do |
 | [ ] | Add `.github/ISSUE_TEMPLATE/` for bug reports and crash reports, plus `bug` and `crash` labels, so reports from the app land tidily. Keep the fields matching what the app fills in. | To do |
@@ -122,7 +122,7 @@ confused by half-built bits.
 | [ ] | Undo and redo are reliable for every tool that ships. | Partly |
 | [ ] | Import and export at least OBJ and glTF. | Done |
 | [ ] | No crash in a 30-minute normal session on two different Macs. | To do |
-| [ ] | Anything unfinished is hidden or clearly marked "Preview" in the UI, including Render (Cycles) if it isn't solid yet. | Decide |
+| [ ] | Anything unfinished is hidden or clearly marked "Preview" in the UI, including Render (tetopath) if it isn't solid yet. | Decide |
 | [ ] | A short Getting Started page (README or Help) with the default keys and mouse controls. | To do |
 | [ ] | About window with version, commit and licences (stage 2). | To do |
 | [ ] | Version number set on purpose: the app crate says `0.1.0` while the bundle script says `0.1.1`. Pick one and tag releases `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, … | To do |
@@ -156,7 +156,7 @@ ones. (Price as of this writing; check developer.apple.com before paying.)
 | [ ] | In Xcode > Settings > Accounts, create a **Developer ID Application** certificate. It lands in your Keychain. Back it up (export as `.p12` with a password) somewhere safe. | To do |
 | [ ] | Make an app-specific password at account.apple.com for the notarization tool, and save it once: `xcrun notarytool store-credentials operandi --apple-id <you> --team-id <TEAMID>`. | To do |
 | [ ] | Release bundle script: today `bundle-dev.sh` signs with `-` (a blank, local-only signature). A release script must sign every library in `Contents/Frameworks/` first, then the app, with `codesign --force --timestamp --options runtime --sign "Developer ID Application: <name> (<TEAMID>)"`. `--options runtime` (Apple's "hardened runtime") is required for notarization. | To do |
-| [ ] | Test the signed app with Cycles rendering. If the hardened runtime blocks something Cycles needs, add only that permission in an entitlements file. | To do |
+| [ ] | Test the signed app with tetopath rendering. If the hardened runtime blocks something the renderer needs, add only that permission in an entitlements file. | To do |
 | [ ] | Pack it as a `.dmg` (or `.zip`), then send it to Apple: `xcrun notarytool submit Operandi.dmg --keychain-profile operandi --wait`. Takes a few minutes. | To do |
 | [ ] | Attach Apple's approval to the file so it works offline: `xcrun stapler staple Operandi.dmg`. | To do |
 | [ ] | Check it like a stranger would: download it from the GitHub Release on another Mac (or another user account) and open it. It should open with only the usual "downloaded from the internet" question. `spctl -a -vv Operandi.app` should say "Notarized Developer ID". | To do |

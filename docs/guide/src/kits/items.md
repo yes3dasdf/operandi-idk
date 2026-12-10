@@ -15,7 +15,7 @@ proxy that stands for a big file, a settings object. Once the kit is on:
   step), and so is `item.channel <key> <value> item:<id>`, which scripts
   and kit commands use. `item.channel <key> ? item:<id>` reads a value.
 - `operandi.scene.snapshot` lists every kit item under `kit_items`, so
-  the kit's renderer or bridge can use it (below).
+  the kit's bridge or other outside program can use it (below).
 
 A scene with kit items opens without the kit, too. The items keep their
 values, show **Needs kit** in the Items list, can't be edited, and save

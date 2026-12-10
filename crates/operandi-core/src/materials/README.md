@@ -2,7 +2,7 @@
 
 The layered shader tree (materials, texture layers, groups, masks), its
 evaluation into numbers per shading point, and its translation for the
-viewport (WGSL) and outside renderers (OSL). Also smooth shading,
+viewport (WGSL) and the renderer (OSL). Also smooth shading,
 gradients, texture locators and render outputs that write material values.
 
 Related areas: [`materialx/`](../materialx/README.md) (graphs and
@@ -17,13 +17,14 @@ view), [`openpbr/`](../openpbr/README.md) (the material model).
   `placement.rs`, `principled.rs`): folds the tree bottom to top into one
   value per channel, then maps it onto principled surface inputs.
 - `shader_wgsl.rs`: that folded value as WGSL for the realtime viewport.
-  `shader_osl.rs` does the same as OSL for renderer kits.
-- `blender_principled.rs`: the viewport's realtime approximation of Cycles'
+  `shader_osl.rs` does the same as OSL for the renderer.
+- `blender_principled.rs`: the viewport's realtime approximation of the
   principled surface (GPL-2.0-or-later, adapted code with its notice).
 - `material.rs`, `material_values.rs`: what a material tag stands for, and
   material-value render outputs.
 - `cycles_noise.rs`, `cycles_voronoi.rs`, `shader_func.rs` (+ `.wgsl`):
-  procedural textures and node maths on the CPU and GPU, to match Cycles.
+  procedural textures and node maths on the CPU and GPU, to match the
+  renderer.
 - `texture_locator.rs`, `gradient.rs`, `process_occlusion.rs`,
   `shader_instances.rs`, `shader_library.rs`, `shader_layer_menu.rs`:
   named after their feature.
@@ -32,9 +33,8 @@ view), [`openpbr/`](../openpbr/README.md) (the material model).
 
 ## How it fits
 
-Cycles is the source of truth for how a material looks. The shader tree
-compiles to plain Cycles / OpenPBR materials; the viewport approximates
-them. Fix a viewport difference only when it is a real bug (units,
+tetopath is the source of truth for how a material looks. The shader tree
+compiles to plain OpenPBR materials; the viewport approximates them. Fix a viewport difference only when it is a real bug (units,
 missing feature, colour, ignored setting). See
 [RENDERING.md](../../../../docs/RENDERING.md).
 
@@ -48,5 +48,5 @@ missing feature, colour, ignored setting). See
 ## Gotchas
 
 - Colours are typed in sRGB and stored linear.
-- A change to the folded maths has to change WGSL, OSL and the Cycles
-  hand-off together, or the viewport and render drift apart.
+- A change to the folded maths has to change WGSL, OSL and the renderer
+  packet together, or the viewport and render drift apart.

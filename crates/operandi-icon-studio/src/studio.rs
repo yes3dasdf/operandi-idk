@@ -1,5 +1,5 @@
 //! The icon studio: Operandi's own UI icons rendered from small 3D scenes
-//! with Cycles, so every rendered icon shares one camera, one light rig
+//! with tetopath, so every rendered icon shares one camera, one light rig
 //! and one set of materials.
 //!
 //! The studio scene ([`studio_scene`], saved as

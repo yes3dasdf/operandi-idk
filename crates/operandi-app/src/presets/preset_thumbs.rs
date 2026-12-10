@@ -13,7 +13,7 @@
 //!   item framed, an environment on a mirror-ish ball (core
 //!   `preset::ball`), small and with few samples. Until the render lands,
 //!   a texture set shows its preview or base colour map (CD-24). Builds
-//!   without Cycles show the picture or the kind's placeholder only.
+//!   without tetopath show the picture or the kind's placeholder only.
 //! - Renders wait while a scene render or preview is running.
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use operandi_core::preset::library::{EntryKind, ResolutionChoice, TextureSet};
@@ -35,6 +35,12 @@ pub(crate) const MEMORY_CAP: usize = 600;
 const QUEUE_CAP: usize = 400;
 /// Samples per pixel of a thumbnail render.
 const RENDER_SAMPLES: u32 = 24;
+
+/// Whether this build can render thumbnails: tetopath links in the
+/// `tetopath` feature; without it only decoded pictures show.
+fn tetopath_available() -> bool {
+    operandi_tetopath::LiveSession::available()
+}
 
 /// One thumbnail's file stamp: what the disk cache is keyed by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -157,7 +163,7 @@ impl Thumbs {
                 .name(format!("preset-thumbs-{n}"))
                 .spawn(move || decode_worker(queue, render, done, cache));
         }
-        if operandi_cycles::available() {
+        if tetopath_available() {
             let (queue, done, cache, allowed, resolution) = (
                 self.render.clone(),
                 self.done_tx.clone(),
@@ -223,9 +229,9 @@ impl Thumbs {
     }
 
     /// Render a preset just saved into the browser and store the picture
-    /// in the file (PB-T15, PB-52). Builds without Cycles skip it.
+    /// in the file (PB-T15, PB-52). Builds without tetopath skip it.
     pub(crate) fn render_into_file(&mut self, path: &Path, kind: PresetKind) {
-        if !operandi_cycles::available() || kind == PresetKind::RenderSettings {
+        if !tetopath_available() || kind == PresetKind::RenderSettings {
             return;
         }
         self.start();
@@ -379,7 +385,7 @@ fn decode_worker(queue: Queue<Job>, render: Queue<Job>, done: Sender<Done>, cach
             picture,
             rendered: false,
         });
-        if wants_render && operandi_cycles::available() {
+        if wants_render && tetopath_available() {
             push(&render, job);
         } else if failed {
             // Already reported as failed.
@@ -672,7 +678,8 @@ fn preview_preset(job: &Job, choice: ResolutionChoice) -> Option<Preset> {
 /// Bumped when the preview look changes, so cached renders from an
 /// older look are made again (the disk cache's `r<N>-` file prefix).
 /// 2: the slanted small-hole ball over a gradient (PB-114, 2026-11-11).
-pub(crate) const RENDER_LOOK: u32 = 2;
+/// 3: the same look rendered through tetopath (hard fork Phase 3).
+pub(crate) const RENDER_LOOK: u32 = 3;
 
 /// The backdrop's linear grey at the top and bottom of the picture: a
 /// soft studio sweep, lighter above (sRGB about 0.80 and 0.56).
@@ -685,13 +692,13 @@ fn soft_light(
     target: glam::DVec3,
     size: f32,
     watts: f32,
-) -> operandi_cycles::SceneLight {
+) -> operandi_render::SceneLight {
     use glam::DVec3;
     let direction = (target - position).normalize();
     let right = direction.cross(DVec3::Y).normalize();
     let up = right.cross(direction);
-    operandi_cycles::SceneLight {
-        shape: operandi_cycles::LightShape::Area {
+    operandi_render::SceneLight {
+        shape: operandi_render::LightShape::Area {
             size: [size, size],
             ellipse: false,
         },
@@ -729,21 +736,32 @@ fn soft_light(
 /// laid over a soft grey vertical gradient with no floor line.
 /// Environment presets light the ball themselves.
 pub(crate) fn render_preview(preset: &Preset) -> Option<ColorImage> {
+    render_preview_with_backend(preset, crate::preview_ui::tetopath_backend())
+}
+
+fn render_preview_with_backend(
+    preset: &Preset,
+    backend: operandi_tetopath::Backend,
+) -> Option<ColorImage> {
     use glam::DVec3;
     let (scene, framing) = operandi_core::preset::ball::preview_scene(preset).ok()?;
     let forward = (framing.target - framing.eye).normalize();
     let right = forward.cross(DVec3::Y).normalize();
     let up = right.cross(forward);
-    let view = operandi_cycles::View::perspective(
+    let view = operandi_render::View::perspective(
         framing.eye,
         right,
         up,
         forward,
         framing.half_height_tan,
     );
-    let mut settings = operandi_cycles::Settings::studio(RENDER_PIXELS, RENDER_PIXELS, view);
+    let mut settings = operandi_render::Settings::studio(RENDER_PIXELS, RENDER_PIXELS, view);
     settings.samples = RENDER_SAMPLES;
-    settings.transparent = true;
+    // tetopath's film is opaque (no transparent alpha yet): the subject is
+    // rendered over the flat world, and the Depth pass below says which
+    // pixels are the subject, so the backdrop gradient can replace the rest.
+    settings.transparent = false;
+    settings.passes = vec![operandi_render::Pass::Depth];
     let reach = (framing.eye - framing.target).length();
     let key_at =
         framing.target + (-right * 0.9 + up * 1.0 + -forward * 0.8).normalize() * reach * 0.7;
@@ -752,17 +770,31 @@ pub(crate) fn render_preview(preset: &Preset) -> Option<ColorImage> {
         soft_light(key_at, framing.target, (reach * 0.35) as f32, KEY_WATTS),
         soft_light(fill_at, framing.target, (reach * 0.5) as f32, FILL_WATTS),
     ]);
-    settings.world = vec![operandi_cycles::EnvironmentLayer::flat(
+    settings.world = vec![operandi_render::EnvironmentLayer::flat(
         [0.45, 0.45, 0.46],
         WORLD_STRENGTH,
     )];
     if preset.header.kind == PresetKind::Environment {
         settings.lights = None;
         settings = settings.with_scene_world(&scene).with_scene_lights(&scene);
+        settings.passes = vec![operandi_render::Pass::Depth];
     }
-    let meshes = operandi_cycles::scene_meshes(&scene).ok()?;
-    let mut image = operandi_cycles::render(&meshes, &settings).ok()?;
-    over_backdrop(&mut image.rgba, image.width as usize, image.height as usize);
+    let meshes = operandi_render::scene_meshes(&scene).ok()?;
+    let mut image = crate::render_ui::tetopath_renderer_with_backend(
+        &meshes,
+        &settings,
+        None,
+        &operandi_render::RenderControl::default(),
+        backend,
+    )
+    .ok()?;
+    let coverage = depth_coverage(&image);
+    over_backdrop(
+        &mut image.rgba,
+        image.width as usize,
+        image.height as usize,
+        &coverage,
+    );
     let bytes = image.to_srgb8();
     Some(ColorImage::from_rgba_unmultiplied(
         [image.width as usize, image.height as usize],
@@ -774,16 +806,65 @@ const KEY_WATTS: f32 = 80.;
 const FILL_WATTS: f32 = 22.;
 const WORLD_STRENGTH: f32 = 0.3;
 
-/// Lays premultiplied linear RGBA over the backdrop gradient, leaving the
-/// picture opaque.
-fn over_backdrop(rgba: &mut [f32], width: usize, height: usize) {
+/// How much of each pixel is the subject, for laying it over the backdrop:
+/// tetopath has no transparent film, so coverage comes from the Depth pass
+/// (0 where the ray missed), feathered by one pixel so the silhouette is
+/// not aliased against the gradient. Without a Depth pass the picture's
+/// own alpha is used.
+fn depth_coverage(image: &operandi_render::Image) -> Vec<f32> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let hit: Vec<f32> = match image
+        .passes
+        .iter()
+        .find(|(p, _)| *p == operandi_render::Pass::Depth)
+    {
+        Some((_, depth)) if depth.len() >= w * h * 4 => depth
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| if p[0] > 0. { 1. } else { 0. })
+            .collect(),
+        _ => image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3].clamp(0., 1.))
+            .collect(),
+    };
+    if hit.len() != w * h {
+        return hit;
+    }
+    let mut out = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0f32;
+            let mut count = 0f32;
+            for sy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for sx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    sum += hit[sy * w + sx];
+                    count += 1.;
+                }
+            }
+            out[y * w + x] = sum / count.max(1.);
+        }
+    }
+    out
+}
+
+/// Lays the subject over the backdrop gradient by `coverage` (1 = the
+/// subject's own colour, 0 = the gradient), leaving the picture opaque.
+fn over_backdrop(rgba: &mut [f32], width: usize, height: usize, coverage: &[f32]) {
     for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let row = i / width.max(1);
         let t = row as f32 / (height.max(2) - 1) as f32;
         let back = BACKDROP_TOP + (BACKDROP_BOTTOM - BACKDROP_TOP) * t;
-        let a = p[3].clamp(0., 1.);
+        let a = coverage.get(i).copied().unwrap_or(p[3]).clamp(0., 1.);
         for c in &mut p[..3] {
-            *c += back * (1. - a);
+            *c = *c * a + back * (1. - a);
         }
         p[3] = 1.;
     }
@@ -862,14 +943,14 @@ pub(crate) fn rerender_material_thumbnails(
 }
 
 /// `operandi-app --rerender-thumbnails <folder>`: [`rerender_material_thumbnails`]
-/// with Cycles, from the command line. Returns the process exit code.
+/// with tetopath, from the command line. Returns the process exit code.
 pub(crate) fn rerender_command(args: &[String]) -> i32 {
     let Some(folder) = args.first() else {
         eprintln!("usage: operandi-app --rerender-thumbnails <folder>");
         return 2;
     };
-    if !operandi_cycles::available() {
-        eprintln!("This build has no Cycles renderer (build with --features cycles)");
+    if !tetopath_available() {
+        eprintln!("This build has no tetopath renderer (build with --features tetopath)");
         return 1;
     }
     let root = PathBuf::from(folder);
@@ -923,7 +1004,7 @@ pub(crate) fn write_starter_meshes(
 }
 
 /// `operandi-app --write-starter-meshes <folder> [<previews folder>]`:
-/// [`write_starter_meshes`] with Cycles; with a second folder, each
+/// [`write_starter_meshes`] with tetopath; with a second folder, each
 /// thumbnail is also saved there as `<Name>.png` (for a contact sheet; the
 /// pack doesn't ship them). Returns the process exit code.
 pub(crate) fn write_starter_meshes_command(args: &[String]) -> i32 {
@@ -931,8 +1012,8 @@ pub(crate) fn write_starter_meshes_command(args: &[String]) -> i32 {
         eprintln!("usage: operandi-app --write-starter-meshes <folder> [<previews folder>]");
         return 2;
     };
-    if !operandi_cycles::available() {
-        eprintln!("This build has no Cycles renderer (build with --features cycles)");
+    if !tetopath_available() {
+        eprintln!("This build has no tetopath renderer (build with --features tetopath)");
         return 1;
     }
     match write_starter_meshes(Path::new(folder), &render_preview) {
@@ -1136,9 +1217,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Opt-in look at the cutaway ball (PB-114), with Cycles:
-    /// `OPERANDI_BALL_OUT=/tmp/ball.png cargo test --features cycles -p
-    /// operandi-app cutaway_ball_render -- --ignored`. Writes the red
+    /// Opt-in look at the cutaway ball (PB-114), through tetopath:
+    /// `OPERANDI_BALL_OUT=/tmp/ball.png cargo test --features tetopath -p
+    /// operandi-app cutaway_ball_render -- --ignored` (add
+    /// `OPERANDI_TETOPATH_BACKEND=cpu` for the CPU oracle). Writes the red
     /// glossy ball there, and `-metal` and `-rough` beside it.
     #[test]
     #[ignore]
@@ -1255,6 +1337,29 @@ mod tests {
         assert_eq!((w, h), (2, 1));
         assert_eq!(&small[..4], &[0.5, 0., 0.001, 1.]);
         assert_eq!(&small[4..], &[2.5, 0., 0.001, 1.]);
+    }
+
+    /// The backdrop gradient replaces only the pixels the Depth pass says
+    /// the subject missed (tetopath has no transparent film).
+    #[test]
+    fn backdrop_replaces_only_where_depth_misses() {
+        let mut rgba = vec![
+            0.2, 0.4, 0.6, 1.0, // subject
+            9.0, 9.0, 9.0, 1.0, // background, top row
+            0.2, 0.4, 0.6, 1.0, // half-covered edge, bottom row
+            9.0, 9.0, 9.0, 1.0, // background, bottom row
+        ];
+        over_backdrop(&mut rgba, 2, 2, &[1., 0., 0.5, 0.]);
+        assert_eq!(&rgba[..4], &[0.2, 0.4, 0.6, 1.]);
+        assert!((rgba[4] - BACKDROP_TOP).abs() < 1e-6, "{:?}", &rgba[4..8]);
+        let half = 0.2 * 0.5 + BACKDROP_BOTTOM * 0.5;
+        assert!((rgba[8] - half).abs() < 1e-6, "{:?}", &rgba[8..12]);
+        assert!(
+            (rgba[12] - BACKDROP_BOTTOM).abs() < 1e-6,
+            "{:?}",
+            &rgba[12..16]
+        );
+        assert!(rgba.iter().skip(3).step_by(4).all(|a| *a == 1.));
     }
 
     #[test]

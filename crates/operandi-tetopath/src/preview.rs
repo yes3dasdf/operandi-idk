@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use operandi_cycles::{Image, Pass, RenderControl, RenderMesh, Settings};
+use operandi_render::{Image, Pass, RenderControl, RenderMesh, Settings};
 
 use crate::packet::{Report, ScenePacket, build_packet};
 use crate::{Aov, AovChannel, Backend, Config, Film, LiveSession, Message, State, Status};
@@ -250,9 +250,11 @@ where
     let mut paused = false;
     let mut finished = false;
     let mut key = None;
-    // The last denoise line handed to the caller, so a status that repeats it
-    // (every publish does) is not sent again.
-    let mut last_denoise: Option<String> = None;
+    // The last status handed to the caller, so a status that repeats it
+    // (every publish does) is not sent again. Pass counts matter too: the
+    // progress bar reads them, and they change while the denoise line
+    // doesn't.
+    let mut last_report: Option<(i32, i32, String)> = None;
     // The first film is published immediately; later ones respect the gap.
     let mut last_frame = Instant::now() - MIN_FRAME_GAP;
     let mut final_film = None;
@@ -264,6 +266,7 @@ where
         }
         if control.pause_requested() != paused {
             paused = !paused;
+            control.report_paused(paused);
             if paused {
                 live.pause()?;
             } else {
@@ -287,8 +290,21 @@ where
         if let Some(message) = live.session().try_message() {
             match message {
                 Message::Status(status) if status.generation == generation => {
-                    if last_denoise.as_deref() != Some(status.denoise.as_str()) {
-                        last_denoise = Some(status.denoise.clone());
+                    // The window's progress bar and "sample N of M" read the
+                    // control, not a second counter; report every new pass.
+                    if status.passes > 0 {
+                        let passes = status.passes.max(1) as u32;
+                        let pass = status.pass.clamp(0, status.passes) as u32;
+                        control.report_fraction(pass as f32 / passes as f32, passes);
+                        // A status that lands just after a pause must not
+                        // flip the window's strip back to "Rendering".
+                        if paused {
+                            control.report_paused(true);
+                        }
+                    }
+                    let report = (status.pass, status.passes, status.denoise.clone());
+                    if last_report.as_ref() != Some(&report) {
+                        last_report = Some(report);
                         on_status(&status);
                     }
                     match status.state {
@@ -488,7 +504,7 @@ mod tests {
         Settings::studio(
             2,
             1,
-            operandi_cycles::View::perspective(
+            operandi_render::View::perspective(
                 glam::DVec3::ZERO,
                 glam::DVec3::X,
                 glam::DVec3::Y,
@@ -642,7 +658,7 @@ mod tests {
 #[cfg(all(test, feature = "tetopath"))]
 mod native {
     use super::*;
-    use operandi_cycles::View;
+    use operandi_render::View;
 
     fn cube_settings(size: u32) -> Settings {
         let eye = glam::DVec3::new(0.0, 1.2, 3.2);
@@ -1111,7 +1127,7 @@ mod native {
     #[test]
     fn cpu_backend_renders_an_image_texture() {
         use operandi_core::shader_eval::Input;
-        use operandi_cycles::{RenderShader, ShaderOp};
+        use operandi_render::{RenderShader, ShaderOp};
 
         crate::tests::use_installed_resources();
         let dir = std::env::temp_dir().join(format!(
@@ -1217,8 +1233,8 @@ mod native {
 
     /// The default tree's shader with its op list cleared, so a test can
     /// add exactly the relief chain it wants.
-    fn default_shader() -> operandi_cycles::RenderShader {
-        let mut shader = operandi_cycles::RenderShader::compile(
+    fn default_shader() -> operandi_render::RenderShader {
+        let mut shader = operandi_render::RenderShader::compile(
             &operandi_core::shader_tree::ShaderTree::default()
                 .evaluate(&operandi_core::shader_eval::Context {
                     item: 1,
@@ -1240,7 +1256,7 @@ mod native {
     /// or a tangent-space normal map. The bump amplitude becomes the packet's
     /// `bumpHeight`, exactly as `bump_texture` does.
     fn relief_quad(path: &std::path::Path, bump_amplitude: Option<f32>) -> RenderMesh {
-        use operandi_cycles::ShaderOp;
+        use operandi_render::ShaderOp;
 
         let mut quad = quad_mesh();
         let mut shader = default_shader();
@@ -1313,12 +1329,12 @@ mod native {
     }
 
     /// The centre pixel of a small render.
-    fn centre(image: &operandi_cycles::Image) -> [f32; 3] {
+    fn centre(image: &operandi_render::Image) -> [f32; 3] {
         let i = (((image.height / 2) * image.width + image.width / 2) * 4) as usize;
         [image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]]
     }
 
-    fn render_quad(quad: RenderMesh) -> operandi_cycles::Image {
+    fn render_quad(quad: RenderMesh) -> operandi_render::Image {
         let control = RenderControl::default();
         render_preview(&[quad], &quad_settings(), &control, Backend::Cpu, |_| {})
             .expect("the CPU oracle renders the relief quad")
@@ -1372,7 +1388,7 @@ mod native {
     /// tetopath's intensity is radiant intensity.
     #[test]
     fn cpu_backend_renders_a_calibrated_point_light() {
-        use operandi_cycles::{LightShape, SceneLight};
+        use operandi_render::{LightShape, SceneLight};
 
         crate::tests::use_installed_resources();
         let mut settings = quad_settings();
@@ -1409,6 +1425,7 @@ mod native {
             light_membership: None,
             shadow_membership: None,
             caustics_only: false,
+            bounce_card: false,
         }]);
         let control = RenderControl::default();
         let image = render_preview(&[quad_mesh()], &settings, &control, Backend::Cpu, |_| {})
@@ -1458,7 +1475,7 @@ mod native {
     /// half along -X, so the image's longitude is not mirrored or turned.
     #[test]
     fn cpu_backend_renders_an_environment_image_in_the_right_longitude() {
-        use operandi_cycles::{EnvironmentLayer, EnvironmentTexture, EnvironmentTextureSource};
+        use operandi_render::{EnvironmentLayer, EnvironmentTexture, EnvironmentTextureSource};
 
         crate::tests::use_installed_resources();
         let dir = scratch_dir("environment-image");
@@ -1482,7 +1499,7 @@ mod native {
 
         let centre = |forward: glam::DVec3| {
             let mut settings = settings.clone();
-            settings.view = operandi_cycles::View::perspective(
+            settings.view = operandi_render::View::perspective(
                 glam::DVec3::ZERO,
                 forward.cross(glam::DVec3::Y),
                 glam::DVec3::Y,
@@ -1514,7 +1531,7 @@ mod native {
     #[test]
     fn cpu_backend_renders_a_two_colour_environment() {
         use operandi_core::environment::EnvironmentType;
-        use operandi_cycles::EnvironmentLayer;
+        use operandi_render::EnvironmentLayer;
 
         crate::tests::use_installed_resources();
         let mut settings = quad_settings();
@@ -1527,7 +1544,7 @@ mod native {
         layer.material.zenith = [1.0, 0.0, 0.0];
         layer.material.nadir = [0.0, 0.0, 1.0];
         settings.world = vec![layer];
-        settings.view = operandi_cycles::View::perspective(
+        settings.view = operandi_render::View::perspective(
             glam::DVec3::new(0.0, 0.0, 3.0),
             glam::DVec3::X,
             glam::DVec3::Y,
@@ -1555,9 +1572,9 @@ mod native {
     }
 
     /// A constant `CONST` op for the procedural chains below.
-    fn const_op(colour: [f32; 3]) -> operandi_cycles::ShaderOp {
-        operandi_cycles::ShaderOp {
-            op: operandi_cycles::ShaderOp::CONST,
+    fn const_op(colour: [f32; 3]) -> operandi_render::ShaderOp {
+        operandi_render::ShaderOp {
+            op: operandi_render::ShaderOp::CONST,
             mode: 0,
             a: -1,
             b: -1,
@@ -1575,7 +1592,7 @@ mod native {
     #[test]
     fn cpu_backend_renders_a_checker_texture() {
         use operandi_core::shader_eval::Input;
-        use operandi_cycles::{RenderShader, ShaderOp};
+        use operandi_render::{RenderShader, ShaderOp};
 
         crate::tests::use_installed_resources();
         let mut quad = quad_mesh();
@@ -1679,7 +1696,7 @@ mod native {
     #[test]
     fn cpu_backend_renders_a_noise_texture() {
         use operandi_core::shader_eval::Input;
-        use operandi_cycles::{RenderShader, ShaderOp};
+        use operandi_render::{RenderShader, ShaderOp};
 
         crate::tests::use_installed_resources();
         let mut quad = quad_mesh();
@@ -1816,5 +1833,101 @@ mod native {
         assert!(frames >= 2, "expected intermediate frames, got {frames}");
         assert!(extents.iter().all(|&e| e == (256, 256)));
         assert_eq!((image.width, image.height), (256, 256));
+    }
+
+    /// A Julia escape-time surface OSL (the guide's example in
+    /// reference/sdf-items.md, kept in step with it) on an SDF item's
+    /// material tag: the packet carries it to tetopath's Material.osl,
+    /// Metal compiles it, and the picture shows its orange Edge colour
+    /// somewhere, unlike the grey clay it replaces. The CPU oracle
+    /// refuses OSL plans by name, so this needs Metal.
+    ///
+    /// cargo test -p operandi-tetopath --features tetopath -- \
+    ///   sdf_julia_osl_material_renders_on_metal --ignored --nocapture
+    #[test]
+    #[ignore = "needs a Metal device and the tetopath dylib; run with --ignored --nocapture"]
+    fn sdf_julia_osl_material_renders_on_metal() {
+        use operandi_core::osl::{OslRole, OslShader};
+        crate::tests::use_installed_resources();
+        const JULIA: &str = "\
+shader sdf_julia(
+    float Zoom = 1.4,
+    float CenterX = 0.0,
+    float CenterY = 0.0,
+    int MaxIterations = 48,
+    float SeedX = -0.4,
+    float SeedY = 0.6,
+    output color albedo = color(0.5),
+    output float roughness = 0.35,
+    output float emissionWeight = 0)
+{
+    point p = P / (2.0 * Zoom);
+    p[0] += CenterX;
+    p[1] += CenterY;
+    point pa = p;
+    point pb = p;
+    point pc = point(0.0);
+    int i = 0;
+    int prevIteration = MaxIterations;
+    do
+    {
+        pc[0] = pa[0]*pb[0] - pa[1]*pb[1];
+        pc[1] = pa[0]*pb[1] + pa[1]*pb[0];
+        pa[0] = pc[0] + SeedX;
+        pa[1] = pc[1] + SeedY;
+        pb[0] = pa[0];
+        pb[1] = pa[1];
+        i++;
+        if ((prevIteration == MaxIterations) && (sqrt(pa[0]*pa[0] + pa[1]*pa[1]) > 2.0))
+        {
+            prevIteration = i + 1;
+        }
+    } while (i < prevIteration);
+    float f = float(i) / float(MaxIterations);
+    albedo = mix(color(0.95, 0.5, 0.12), color(0.05, 0.0, 0.12), f);
+    roughness = 0.35;
+}
+";
+        let mut scene = operandi_core::Scene::default();
+        let id = scene
+            .add_sdf(operandi_core::sdf::SdfProgram::Mandelbulb, None)
+            .unwrap();
+        scene.item_mut(id).unwrap().sdf.as_mut().unwrap().material = "julia".into();
+        scene.materials.insert(
+            "julia".into(),
+            operandi_core::Material {
+                osl: Some(OslShader {
+                    source: JULIA.into(),
+                    role: OslRole::Surface,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let mut settings = cube_settings(96);
+        settings.samples = 16;
+        settings.sdfs = operandi_render::scene_sdfs(&scene);
+        assert!(
+            settings.sdfs[0]
+                .shader
+                .as_ref()
+                .and_then(|s| s.osl.as_ref())
+                .is_some(),
+            "the tag's OSL reaches the SDF's shader"
+        );
+        let control = RenderControl::default();
+        let image = render_preview(&[], &settings, &control, Backend::Metal, |_| {})
+            .expect("the Julia OSL SDF renders on Metal");
+        let warmest = image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[0] - px[2])
+            .fold(f32::MIN, f32::max);
+        assert!(
+            warmest > 0.03,
+            "the Edge colour shows somewhere (warmest r-b {warmest})"
+        );
     }
 }

@@ -49,7 +49,8 @@ pub struct Stats {
     pub camera: String,
     pub device: String,
     pub denoised: bool,
-    /// A Render Region pass over an earlier picture.
+    /// A region pass over an earlier picture; always false now that tetopath
+    /// renders the whole picture (kept for the saved statistics fields).
     pub region: bool,
     /// Finished early with Finish.
     pub finished_early: bool,
@@ -952,8 +953,6 @@ pub struct WindowSaved {
     pub tab: Tab,
     pub show_strip: bool,
     pub show_panel: bool,
-    /// Plain drag draws a render region (else it pans a zoomed picture).
-    pub region_mode: bool,
     pub channels: Channels,
     pub show_clipping: bool,
     /// The last Save Image format.
@@ -970,7 +969,6 @@ impl Default for WindowSaved {
             tab: Tab::Statistics,
             show_strip: true,
             show_panel: true,
-            region_mode: true,
             channels: Channels::Rgb,
             show_clipping: false,
             save_format: SaveFormat::Png8,
@@ -1297,7 +1295,6 @@ mod tests {
             tab: Tab::Compare,
             show_strip: false,
             show_panel: false,
-            region_mode: false,
             channels: Channels::Alpha,
             show_clipping: true,
             save_format: SaveFormat::Exr,

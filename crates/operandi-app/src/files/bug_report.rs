@@ -14,8 +14,8 @@
 //!   launch the app asks whether to report it; Report opens the bug form with
 //!   a summary and a trimmed backtrace and shows the full file in Finder so
 //!   the user can drag it into the issue.
-//! - On macOS, native crashes (for example in the Cycles C++ code, which a
-//!   Rust panic hook can't see) leave a report in
+//! - On macOS, native crashes (for example inside the renderer's native
+//!   code, which a Rust panic hook can't see) leave a report in
 //!   ~/Library/Logs/DiagnosticReports. New ones for this executable are
 //!   offered the same way.
 //!

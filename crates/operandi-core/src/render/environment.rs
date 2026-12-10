@@ -178,7 +178,7 @@ impl EnvironmentMaterial {
 
     /// The colour at height `s` = sin(elevation), -1 straight down to 1
     /// straight up (ENV §4). The same formulas build the Cycles world
-    /// (operandi-cycles `environment_color`); change both together.
+    /// (operandi-render `environment_color`); change both together.
     pub fn color_at_height(&self, s: f64) -> [f64; 3] {
         match self.kind {
             EnvironmentType::Constant => self.zenith,
@@ -1224,7 +1224,7 @@ pub fn pole_frame(axis: u8) -> glam::DMat3 {
 /// 0.5 looks along +Z and grows toward -X, so turning right (looking down
 /// -Z, from -Z toward +X) moves right across the picture and its text
 /// reads the right way round. Cycles' equirectangular Environment Texture
-/// reads the same pixel (operandi-cycles maps the frame with `to_cycles`);
+/// reads the same pixel (operandi-render maps the frame with `to_cycles`);
 /// the viewport's sky shader (environment_gpu.wgsl) uses the same formula.
 pub fn environment_image_uv(to_image: glam::DMat3, direction: DVec3) -> [f64; 2] {
     let d = (to_image * direction).normalize_or_zero();
@@ -1241,7 +1241,7 @@ pub fn environment_image_uv(to_image: glam::DMat3, direction: DVec3) -> [f64; 2]
 /// (back toward the camera); its rim is -Z. A true reflection: the ball's
 /// normal halves the angle between the view ray and `direction`
 /// (ETL-Q02b: mirror ball, not the angular map). Cycles' Mirror Ball
-/// Environment Texture reads the same pixel (operandi-cycles
+/// Environment Texture reads the same pixel (operandi-render
 /// `probe_frame_to_cycles`), and the viewport unwraps the picture with this
 /// before drawing it.
 pub fn environment_probe_uv(to_image: glam::DMat3, direction: DVec3) -> [f64; 2] {
@@ -1279,7 +1279,7 @@ mod image_tests {
     /// Rotation's sign: a positive heading turns the picture from +Z toward
     /// +X, so what was straight ahead (+Z) is seen along +X after +90°.
     /// `to_image` is the locator's rotation undone, as Cycles builds it
-    /// (operandi-cycles `EnvironmentLayer::of`).
+    /// (operandi-render `EnvironmentLayer::of`).
     #[test]
     fn positive_heading_turns_the_picture_from_z_toward_x() {
         let turned = glam::DMat3::from_rotation_y(90f64.to_radians());

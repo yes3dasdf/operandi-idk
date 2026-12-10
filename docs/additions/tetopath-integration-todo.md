@@ -7,8 +7,8 @@ bands are advisory.
 
 **Rules that apply to every item:** full tier before calling it done
 (`cargo fmt --check`, clippy `-D warnings`, workspace tests); new tools also
-need the speed guard; no commits without the maintainer's OK; Cycles stays the
-reference until `docs/RENDERING.md` says otherwise.
+need the speed guard; no commits without the maintainer's OK; tetopath is the
+reference (`docs/RENDERING.md`).
 
 ## Done (context, so it is not re-listed)
 
@@ -493,9 +493,7 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
       `guide/reference/sdf-items.md`. The GUI check is item 18 of
       `docs/TETOPATH_PREVIEW_GUI_QA.md`: march box, picking, mesh-in-front,
       hidden no-pick, Show Label, tetopath preview and Step Scale pass there.
-      The Preview currently offers tetopath only (`CYCLES_PREVIEW` off), so
-      the Cycles caveat is covered by
-      `cycles_capabilities_name_the_sdf_item_it_cannot_draw`. *Done
+      The Preview is tetopath-only since the 2026-12-09 hard fork. *Done
       2026-12-05.*
 
 ## P2 — product and polish (M3/M4)
@@ -524,17 +522,13 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
       else changes) remains a later profile, not a v1 IOSurface decision.
       *Done 2026-12-06.*
 - [x] **P3. Preferences/engine selector, docs, feature flags, packaging, CI.**
-      (2026-12-06) The Preview's Engine picker now falls back to Cycles when
-      the build has no tetopath, so feature-off and release builds keep a
-      working Preview instead of opening on an engine that isn't there;
-      `Engine::available` also asks the Cycles feature rather than assuming
-      it. Where tetopath is present it remains the default and only offered
-      engine. Tests:
-      `tetopath_is_the_default_and_only_offered_preview_engine` and
-      `cycles_is_the_preview_fallback_when_tetopath_is_not_in_the_build`.
+      (2026-12-06; revised by the 2026-12-09 hard fork) The Preview's Engine
+      picker originally fell back to Cycles when the build had no tetopath.
+      The fork removed the picker and the fallback: tetopath is the only
+      engine, and a build without it reports `NOT_INCLUDED` instead of
+      switching. Test: `tetopath_is_the_only_preview_engine`.
       A dedicated Preview page (`docs/guide/src/rendering/preview.md`) covers
-      the window, toolbar, engine picker, status and capabilities; the
-      feature-off fallback is stated there.
+      the window, toolbar, engine row, status and capabilities.
       Feature matrix checked with `cargo check -p operandi-app
       --no-default-features` and with `cycles`, `tetopath` and
       `cycles,tetopath`: all four compile, as does the release set
@@ -622,17 +616,18 @@ Source: [tetopath-breathing-fractals.md](tetopath-breathing-fractals.md)
 
 ## Suggested next three
 
-1. **P3 release dry run** (optional for this fork): build a signed,
+1. **Phase 7's remaining half** (`docs/additions/tetopath-replaces-cycles.md`):
+   the full tier (default and `--features tetopath`), the no-Cycles build and
+   the real-GPU probes are green (2026-12-10). Left: the GUI pass in
+   `TETOPATH_PREVIEW_GUI_QA.md` under `OPERANDI_DEV_DATA` (items 28–35) and a
+   launch on a signed, notarized build.
+2. **The maintainer's visual approval of the tetopath icon contact sheet**
+   (584 icons rendered, 0 failed, 2026-12-10) before any
+   `scripts/render-icons.sh --install`. Phase 5's remaining item.
+3. **P3 release dry run** (optional for this fork): build a signed,
    notarized release where a Developer ID Application certificate is
-   available, to confirm the tetopath dylib and kernels travel and load from
-   the bundle. This machine has only an Apple Development certificate.
-2. **The remaining decisions still open** (above): denoise/post ownership.
-3. **One GUI pass over the wave-4 SDF items** (programs 14–18) once the
-   maintainer is ready, covering the Set/Surface rows, the new defaults and
-   the march boxes on the real app; the existing checklist item 18 predates
-   them. *Done 2026-12-08* (checklist items 20–26 in
-   `TETOPATH_PREVIEW_GUI_QA.md`; finding: the stock camera overfills the
-   periodic surface's ±3.2 bounds).
+   available, to confirm the renderer dylib and kernels travel and load
+   from the bundle. This machine has only an Apple Development certificate.
 
 Phase F (F1–F9) is landed; its record stays above for context. D1–D3 (the M2
 exit) landed 2026-12-04; W1, W2, W4, W5 and W6 landed the same day (film

@@ -10,7 +10,7 @@
 #   SRCROOT, TARGET_BUILD_DIR, PRODUCT_NAME, EXECUTABLE_NAME  (from Xcode)
 #   OPERANDI_XCODE_SKIP_BUILD=1  stub build for validating the Xcode project
 #   OPERANDI_OFFLINE=1           forbid Cargo network access (once cached)
-#   OPERANDI_DEV_NAME / OPERANDI_CYCLES / OPERANDI_PAINTING  (passed through)
+#   OPERANDI_DEV_NAME / OPERANDI_TETOPATH / OPERANDI_PAINTING  (passed through)
 set -eu
 : "${SRCROOT:?must be run from Xcode}"
 : "${TARGET_BUILD_DIR:?must be run from Xcode}"

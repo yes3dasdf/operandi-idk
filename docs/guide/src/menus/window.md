@@ -5,6 +5,7 @@
 The entries of the **Window** menu, in order. A **▸** opens a submenu. Keys in brackets run the entry; the `code` is the command it runs.
 
 - **Layouts ▸**
+  - **Tetopath** · `layout.restore Tetopath`
   - **Model** · `layout.restore Model`
   - **UV** · `layout.restore UV`
   - **Animate** · `layout.restore Animate`
@@ -28,6 +29,7 @@ The entries of the **Window** menu, in order. A **▸** opens a submenu. Keys in
   - **Schematic** · `operandi.panel.show kind:{Schematic}`
   - **Preview** (**F8**) · `operandi.panel.show kind:{Preview}`
   - **Render** (**F9**) · `operandi.panel.show kind:{Render}`
+  - **Live Render** · `operandi.panel.show kind:{Live Render}`
 - **Diagnostics…** · `operandi.window.diagnostics`
 - **Frame Time** · `operandi.window.frameTime`
 - **MCP Bridge** · `operandi.mcp.bridge`

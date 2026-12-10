@@ -8,7 +8,7 @@
 //! shared texture layer.
 //!
 //! The functions here are the reference the renderer's node graphs follow
-//! (operandi_cycles.cpp, `OC_EXPR_PATTERN`). Noise is our own gradient
+//! (operandi_render.cpp, `OC_EXPR_PATTERN`). Noise is our own gradient
 //! noise; the renderer uses Cycles' Noise Texture per octave, so the two
 //! match in scale, contrast and look, not value for value.
 use crate::shader_tree::TwoZone;

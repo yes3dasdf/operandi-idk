@@ -79,7 +79,7 @@ impl Operandi {
     /// the scene's lights and environment.
     fn lpe_presets(&self) -> Vec<(String, String)> {
         let scene = &self.editor.scene;
-        let mut labels = operandi_cycles::scene_light_groups(scene);
+        let mut labels = operandi_render::scene_light_groups(scene);
         for env in scene.items.iter().filter_map(|i| i.environment.as_ref()) {
             let l = env.lpe_label.trim();
             if !l.is_empty() && !labels.iter().any(|x| x == l) {

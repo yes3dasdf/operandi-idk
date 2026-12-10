@@ -22,7 +22,6 @@ use.
 | UV unwrap (LSCM, ABF++, SLIM) and packing | `crates/operandi-uv` |
 | Sculpt brush maths, Kelvinlets | `crates/operandi-core/src/sculpt_blender/` |
 | Viewport principled material (EEVEE approximation) | `crates/operandi-core/src/materials/blender_principled.rs` |
-| Cycles scene sync (Apache-2.0 reference) | `crates/operandi-cycles` |
 
 ## Being ported (own branches, 2026-11-11)
 
@@ -36,8 +35,7 @@ use.
 
 | Area | Where in Blender | Use it when |
 | --- | --- | --- |
-| Cycles glue | `intern/cycles/blender` (Apache-2.0) | Adding instancing, motion blur, hair, volumes, light linking or baking to `operandi-cycles`. |
-| Node viewport shaders | `source/blender/gpu/shaders/material/` (one GLSL file per node) | Each new node in Nodes N2 and later: translate to WGSL, compare with Cycles. |
+| Node viewport shaders | `source/blender/gpu/shaders/material/` (one GLSL file per node) | Each new node in Nodes N2 and later: translate to WGSL and compare with the viewport. |
 | Geometry helpers | `source/blender/geometry/`: fillet curves, resample curves, subdivide/trim curves, split edges, merge by distance, mesh to curve, convex hull; 2D Delaunay in `source/blender/blenlib` | A tool needs one of these; port that one function. |
 | Bevel junctions | `source/blender/bmesh/tools/bmesh_bevel.cc` (vertex mesh patterns) | Operandi's junction code hits a case it can't solve. Behaviour still follows Operandi's specs. |
 | More sculpt brushes | `source/blender/editors/sculpt_paint/brushes/` | Adding brushes beyond the 11 built. Skip dyntopo (BMesh-based). |

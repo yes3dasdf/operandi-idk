@@ -424,7 +424,7 @@ impl Operandi {
     /// What a view draws over the scene that a playblast leaves out
     /// (TL-71): locators, labels, item handles, the camera and render
     /// frames, and the frame time.
-    pub(super) fn draw_view_hud(&self, ui: &mut Ui, ctx: &Context, painter: &Painter, r: Rect) {
+    pub(super) fn draw_view_hud(&self, _ui: &mut Ui, ctx: &Context, painter: &Painter, r: Rect) {
         self.draw_backdrop_outline(painter, r);
         self.draw_locators(painter, r);
         self.draw_selection_normals(painter, r);
@@ -455,7 +455,6 @@ impl Operandi {
             painter.galley(at, galley, theme::viewport::selection());
         }
         self.draw_item_handles(painter, r);
-        self.draw_storm_status(ui, self.drawing_view, r);
         self.draw_camera_overlay(painter, r);
         self.draw_render_frame(painter, r);
         self.draw_overlays(painter, r);

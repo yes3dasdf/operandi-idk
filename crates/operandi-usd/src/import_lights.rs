@@ -3,13 +3,13 @@
 //! environment image.
 //!
 //! The units are the export's (`lights.rs`), which follow Blender's USD
-//! exporter, read backwards, so a light keeps the power Cycles gets:
+//! exporter, read backwards, so a light keeps the power the renderer gets:
 //! - camera lens and film values are tenths of a scene unit;
 //! - a normalized light's power is P = π × intensity (whatever its size);
 //!   an unnormalized one's is π × intensity × its surface area;
-//! - Operandi hands Cycles 4πI for a point or spot light of intensity I,
+//! - Operandi hands the renderer 4πI for a point or spot light of intensity I,
 //!   L × area × π for an area light of radiance L, and the sun strength;
-//! - a DistantLight's intensity is the Cycles sun strength ÷ 4 and its
+//! - a DistantLight's intensity is the renderer's sun strength ÷ 4 and its
 //!   angle half the Spread Angle;
 //! - cylinder lights are unnormalized radiance, as the export writes them;
 //! - a SphereLight with a ShapingAPI IES file is a photometric light

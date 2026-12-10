@@ -61,6 +61,9 @@ pub enum PanelKind {
     /// The Render window, docked in a viewport zone (window_pie.rs); its
     /// own window stays shut while it is.
     Render,
+    /// The Live Render strip (render/live_strip.rs): the Preview's own
+    /// controls in one thin row for a render-first workspace.
+    LiveRender,
     /// The active mesh's vertex maps by kind (vertex_maps_ui.rs, #147).
     VertexMaps,
     /// A tab whose kind a layout file names but this build doesn't have
@@ -226,6 +229,12 @@ pub static REGISTRY: &[PanelType] = &[
         name: "Render",
         category: Category::Editors,
         draw: |a, ui, _| a.render_panel(ui),
+    },
+    PanelType {
+        kind: PanelKind::LiveRender,
+        name: "Live Render",
+        category: Category::Toolbars,
+        draw: |a, ui, rect| a.live_strip(ui, rect),
     },
 ];
 
@@ -622,6 +631,7 @@ mod tests {
             PanelKind::ImportStructure,
             PanelKind::RenderPasses,
             PanelKind::ToolProperties,
+            PanelKind::LiveRender,
         ] {
             assert_eq!(REGISTRY.iter().filter(|t| t.kind == kind).count(), 1);
         }
@@ -629,6 +639,7 @@ mod tests {
         assert_eq!(
             shown,
             [
+                Category::Toolbars,
                 Category::Properties,
                 Category::DataLists,
                 Category::Info,
@@ -636,7 +647,9 @@ mod tests {
                 Category::Utilities
             ]
         );
-        let lists: Vec<_> = menu()[1].1.iter().map(|t| t.name).collect();
+        let toolbars: Vec<_> = menu()[0].1.iter().map(|t| t.name).collect();
+        assert_eq!(toolbars, ["Live Render"]);
+        let lists: Vec<_> = menu()[2].1.iter().map(|t| t.name).collect();
         assert_eq!(
             lists,
             [

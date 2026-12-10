@@ -17,11 +17,11 @@ These rows appear under **Shadow Type** when it is **Ray Traced**:
 | **Shadow Softness** | How far the shadow ray wanders, from a hard edge at 0 to fully soft at 100%. | 0% |
 | **Shadow Bias** | How far along the surface normal the shadow ray starts, in metres. Raise it if a surface shadows itself in stripes. | 0 m |
 
-The three rows change the Preview only while the engine is **tetopath**. Cycles traces soft shadows from the light's own size, so it ignores them, and raising Shadow Samples cannot remove its noise.
+The three rows shape tetopath's shadows. Raising **Shadow Samples** smooths the ray-traced shadow; **Shadow Softness** widens it.
 
 ## Two-Sided
 
-An **Area** light normally emits from its front face. Turn on **Two-Sided** to emit from the back as well: handy for a soft card between a subject and the camera. The row changes the Preview while the engine is **tetopath**; Cycles area lights stay one-sided.
+An **Area** light normally emits from its front face. Turn on **Two-Sided** to emit from the back as well: handy for a soft card between a subject and the camera. Two-sided area lights are tetopath's own control; with it off the light is one-sided as usual.
 
 ## Role
 

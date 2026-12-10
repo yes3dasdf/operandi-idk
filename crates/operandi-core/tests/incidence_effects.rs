@@ -3,7 +3,7 @@
 //! (Diffuse Amount, Diffuse Color, Roughness, Specular Color and Group
 //! Mask), all the way to the renderer's inputs and the viewport's per-pixel
 //! program. Cycles takes the same principled inputs (`Surface::principled`),
-//! and its Incidence render is checked in operandi-cycles `gradient_tests`.
+//! and its Incidence render is checked in operandi-render `gradient_tests`.
 use operandi_core::gradient::{Curve, Gradient, GradientInput, Key, KeyShape};
 use operandi_core::shader_eval::{Ch, Context, Expr, Input};
 use operandi_core::shader_tree::{

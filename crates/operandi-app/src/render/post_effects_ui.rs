@@ -5,7 +5,7 @@
 //! The settings are the scene's (`RenderSettings::post`, saved with it);
 //! each change is one "Render Settings" undo step, a drag one step for the
 //! whole drag (UIC-53), and runs the same setter as `render_settings_set`
-//! (UIC-160/165). The Recent Frames cache keeps the picture as Cycles
+//! (UIC-160/165). The Recent Frames cache keeps the picture as tetopath
 //! rendered it, so a change re-applies to the shown picture at once,
 //! without rendering again. Only Final Color gets them: Depth, Normal and
 //! the other data outputs stay true numbers.

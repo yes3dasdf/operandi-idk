@@ -300,7 +300,7 @@ fn drag_label(ctx: &Context, p: Pos2, name: &str) {
 /// An entry's right-click menu (PB-112's Stage 1 subset). In the
 /// read-only Basics, Rename, Duplicate and Delete grey with a note
 /// (UIC-117).
-fn entry_menu(ui: &mut Ui, entry: &Entry, wants: &mut Wants, cycles: bool, read_only: bool) {
+fn entry_menu(ui: &mut Ui, entry: &Entry, wants: &mut Wants, tetopath: bool, read_only: bool) {
     // A34: an online asset's own menu (online_library_ui.rs).
     if entry.online.is_some() {
         crate::online_library_ui::entry_menu(ui, entry, &mut wants.online);
@@ -392,10 +392,10 @@ fn entry_menu(ui: &mut Ui, entry: &Entry, wants: &mut Wants, cycles: bool, read_
             wants.thumb_file = Some(entry.path.clone());
             ui.close();
         }
-        let tip = if cycles {
+        let tip = if tetopath {
             "Reads the picture again and renders a fresh preview"
         } else {
-            "Reads the picture again (this build has no renderer)"
+            "Reads the picture again (this build has no tetopath renderer)"
         };
         if ui.button("Refresh Thumbnail").on_hover_text(tip).clicked() {
             wants.thumb_refresh = Some(entry.path.clone());
@@ -915,7 +915,7 @@ impl Operandi {
         let columns = self.grid_columns(ui.available_width());
         self.preset_browser.grid_columns = columns;
         let rows = entries.len().div_ceil(columns);
-        let cycles = operandi_cycles::available();
+        let tetopath = operandi_tetopath::LiveSession::available();
         let accent = theme::chrome::active();
         egui::ScrollArea::vertical()
             .id_salt("preset-browser-grid")
@@ -1081,7 +1081,7 @@ impl Operandi {
                             } else {
                                 response
                             };
-                            self.entry_response(&response, entry, wants, cycles);
+                            self.entry_response(&response, entry, wants, tetopath);
                         }
                     });
                 }
@@ -1094,7 +1094,7 @@ impl Operandi {
         response: &Response,
         entry: &Entry,
         wants: &mut Wants,
-        cycles: bool,
+        tetopath: bool,
     ) {
         // Pick to Add takes the entry as a button loading it (LAY-82).
         if response.clicked() && self.workbench_pick_preset(&entry.name, &entry.path) {
@@ -1114,7 +1114,7 @@ impl Operandi {
             });
         }
         let read_only = self.preset_browser.read_only(&entry.path);
-        response.context_menu(|ui| entry_menu(ui, entry, wants, cycles, read_only));
+        response.context_menu(|ui| entry_menu(ui, entry, wants, tetopath, read_only));
     }
 
     /// An entry's tooltip: its name and kind, then its pack's licence,
@@ -1190,7 +1190,7 @@ impl Operandi {
         struct ListHooks<'a> {
             keys: &'a HashMap<u64, Entry>,
             wants: &'a mut Wants,
-            cycles: bool,
+            tetopath: bool,
             basics: Option<&'a Path>,
         }
         impl TreeHooks<u64> for ListHooks<'_> {
@@ -1215,7 +1215,7 @@ impl Operandi {
             fn row_menu(&mut self, ui: &mut Ui, key: u64, _rename: &mut dyn FnMut()) {
                 if let Some(e) = self.keys.get(&key) {
                     let read_only = self.basics.is_some_and(|b| e.path.starts_with(b));
-                    entry_menu(ui, e, self.wants, self.cycles, read_only);
+                    entry_menu(ui, e, self.wants, self.tetopath, read_only);
                 }
             }
         }
@@ -1226,7 +1226,7 @@ impl Operandi {
             let mut hooks = ListHooks {
                 keys: &keys,
                 wants,
-                cycles: operandi_cycles::available(),
+                tetopath: operandi_tetopath::LiveSession::available(),
                 basics: basics.as_deref(),
             };
             tree_list::show(ui, &spec, &mut state, &rows, &mut hooks, &mut editors)

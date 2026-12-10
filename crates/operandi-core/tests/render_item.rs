@@ -97,7 +97,9 @@ fn every_row_saves_and_reopens() {
         adaptive_min_samples: 48,
         ray_cone_filtering: true,
         post: Default::default(),
-        renderer: "cycles".into(),
+        // The legacy renderer fields are read-only: an older scene's are
+        // never written back (render_settings.rs).
+        renderer: String::new(),
         renderer_settings: Default::default(),
     };
     e.dispatch(Command::SetRenderSettings(settings.clone()))

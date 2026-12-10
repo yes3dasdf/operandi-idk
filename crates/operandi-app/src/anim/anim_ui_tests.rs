@@ -241,6 +241,142 @@ fn render_frame_range_and_playblast_queue_their_jobs() {
     assert!(a.editor.anim.progress.is_none());
 }
 
+/// Stands in for the still renderer: an instant grey picture, or (at the
+/// sentinel sample count 77) a render that waits until it is finished or
+/// cancelled, so a range job can be cancelled mid-frame.
+fn range_render(
+    _meshes: &[operandi_render::RenderMesh],
+    s: &operandi_render::Settings,
+    _base: Option<Vec<f32>>,
+    control: &operandi_render::RenderControl,
+) -> operandi_core::Result<operandi_render::Image> {
+    if s.samples == 77 {
+        while !control.cancelled() && !control.finish_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if control.cancelled() {
+            return Err("cancelled".into());
+        }
+    }
+    Ok(operandi_render::Image {
+        width: s.width,
+        height: s.height,
+        rgba: vec![0.5; s.width as usize * s.height as usize * 4],
+        device: "Test".into(),
+        used_gpu: false,
+        denoised: false,
+        samples: s.samples,
+        light_groups: Vec::new(),
+        passes: Vec::new(),
+        values: Vec::new(),
+        cryptomatte_manifests: Vec::new(),
+    })
+}
+
+/// TL-70, Phase 3 of the hard fork: a frame range renders one numbered
+/// picture per frame through the still path, and the job's progress is
+/// reported until the last frame lands.
+#[test]
+fn render_frame_range_writes_numbered_frames_through_the_still() {
+    let ctx = Context::default();
+    let (mut a, _) = items_app();
+    a.camera.view = crate::camera::View::Perspective;
+    let dir = std::env::temp_dir().join(format!("operandi-range-render-{}", std::process::id()));
+    let cache = std::env::temp_dir().join(format!(
+        "operandi-range-render-cache-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&cache);
+    std::fs::create_dir_all(&cache).unwrap();
+    a.render.set_renderer(range_render, cache);
+    a.execute(&format!(
+        "operandi.render.frameRange start:0 end:1 folder:{{{}}} name:Shot samples:1 width:8 height:8",
+        dir.display()
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        frames(&mut a, &ctx, 1);
+        a.poll_render(&ctx);
+        if a.anim_ui.job.is_none()
+            && dir.join("Shot_0000.png").is_file()
+            && dir.join("Shot_0001.png").is_file()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "frame range never finished: {}",
+            a.status
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(a.editor.anim.progress.is_none());
+    assert!(a.status.contains("Rendered 2 frames"), "{}", a.status);
+    assert!(std::fs::metadata(dir.join("Shot_0000.png")).unwrap().len() > 0);
+    assert!(std::fs::metadata(dir.join("Shot_0001.png")).unwrap().len() > 0);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Cancelling a range stops the queue and the still it is on: no frame
+/// file is written for the cancelled frame.
+#[test]
+fn cancelling_a_frame_range_stops_the_current_still() {
+    let ctx = Context::default();
+    let (mut a, _) = items_app();
+    a.camera.view = crate::camera::View::Perspective;
+    let dir = std::env::temp_dir().join(format!("operandi-range-cancel-{}", std::process::id()));
+    let cache = std::env::temp_dir().join(format!("operandi-range-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&cache);
+    std::fs::create_dir_all(&cache).unwrap();
+    a.render.set_renderer(range_render, cache);
+    a.execute(&format!(
+        "operandi.render.frameRange start:0 end:2 folder:{{{}}} name:Shot samples:77 width:8 height:8",
+        dir.display()
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        frames(&mut a, &ctx, 1);
+        a.poll_render(&ctx);
+        if a.anim_ui.job.is_some() && a.render.busy() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the range's still never started: {}",
+            a.status
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        a.editor.anim.progress.is_some(),
+        "the range reports progress"
+    );
+    a.execute("operandi.render.cancelRange");
+    frames(&mut a, &ctx, 2);
+    assert!(a.anim_ui.job.is_none(), "{}", a.status);
+    assert!(a.editor.anim.progress.is_none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        frames(&mut a, &ctx, 1);
+        a.poll_render(&ctx);
+        if !a.render.busy() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the cancelled still never stopped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        !dir.join("Shot_0000.png").exists(),
+        "the cancelled frame was written"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// TL-71: a playblast's frames (numbered from 0, whatever the start
 /// frame) become an .mp4 through ffmpeg with the best encoder it has
 /// (skipped when ffmpeg isn't installed); the frames folder goes, and

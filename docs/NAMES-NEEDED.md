@@ -146,8 +146,7 @@ class:
 | `operandi.window.size` (`size:`) | view | Window > Compact / Standard |
 
 Two came from the name map: `viewport.split` (View > Split View) and
-`viewport.detach` (View > Tear Off View). `operandi.view.hydra` (Display >
-Storm) is approved as is (Jason, 2026-11-30); see COMMAND_NAMES.md. `operandi.layout.delete` and
+`viewport.detach` (View > Tear Off View). `operandi.layout.delete` and
 `.revert` gained `ask:true` (the menu's confirmation).
 
 TextureCraft pieces (2026-11-17): Operandi-only, nothing in the name

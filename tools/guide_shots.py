@@ -5,7 +5,7 @@ Usage:
     python3 tools/guide_shots.py [--no-build] [--only NAME] [--binary PATH]
 
 Builds the QA app (cargo build --profile qa -p operandi-app --features
-cycles,usd,qa) unless --no-build, then runs it once per shot with the
+tetopath,usd,qa) unless --no-build, then runs it once per shot with the
 offscreen harness (OPERANDI_QA_OFFSCREEN=1) and a fresh, empty data folder,
 so every picture shows the default Steel theme and layout. Pictures land in
 docs/guide/src/images/ as PNG.
@@ -50,7 +50,7 @@ def target_dir():
 def build():
     subprocess.run(
         ["cargo", "build", "--profile", "qa", "-p", "operandi-app",
-         "--features", "cycles,usd,qa"],
+         "--features", "tetopath,usd,qa"],
         cwd=ROOT, check=True,
     )
 

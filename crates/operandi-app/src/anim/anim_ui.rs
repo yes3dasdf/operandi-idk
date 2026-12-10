@@ -2,7 +2,7 @@
 //! BEHAVIOR-TIMELINE TL-70/71): the Input Map actions for the animation
 //! keys, playback each frame, the status-light requests from property
 //! rows, and the jobs only the app can run: Render Frame Range with
-//! Cycles and the viewport Playblast.
+//! tetopath and the viewport Playblast.
 //!
 //! Every action runs one of core's `operandi.time.*` / `operandi.key.*`
 //! lines (UIC-160), so a key, a button, a menu entry and a typed line do
@@ -491,6 +491,13 @@ impl Operandi {
         let (playblast, start, end, folder, name) = match &request {
             AnimRequest::Cancel => {
                 if let Some(mut job) = self.anim_ui.job.take() {
+                    // A frame render's still is stopped too, not just the
+                    // queue: nothing of the cancelled frame is written.
+                    if !job.playblast
+                        && let Some(current) = &self.render.job
+                    {
+                        current.control.cancel();
+                    }
                     let _ = self.editor.set_current_time(job.restore, false);
                     if let Some(c) = job.restore_camera.take() {
                         self.camera = c;
@@ -812,7 +819,7 @@ impl Operandi {
             pass: None,
         });
         let before = self.render.finished;
-        self.begin_render(self.render.pixels_per_point, false);
+        self.begin_render(self.render.pixels_per_point);
         self.render.overrides = None;
         if !self.render.busy() {
             self.status = format!("Frame {frame}: {}", self.status);

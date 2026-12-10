@@ -25,11 +25,12 @@ impl Operandi {
             .retain(|k| !matches!(k, ShaderKey::Layer(id) | ShaderKey::Locator(id) if tree.get(id).is_none()));
     }
 
-    /// The two tool rows (UIC-152): View ▾ and Assign Material; Filter ▾,
-    /// Add Layer ▾ and the funnel.
+    /// The two tool rows (UIC-152): View ▾, Assign Material and Shader
+    /// Nodes; Filter ▾, Add Layer ▾ and the funnel.
     pub(super) fn shading_header(&mut self, ui: &mut Ui) {
         let mut state = std::mem::take(&mut self.shading.tree);
         let mut assign = false;
+        let mut nodes = false;
         tree_list::tool_row(ui, &mut state, false, |ui, side| {
             if side == tree_list::Side::Left {
                 tree_list::tool_dropdown(
@@ -50,6 +51,16 @@ impl Operandi {
                 assign = ui
                     .button("Assign Material…")
                     .on_hover_text("Set Material on the selected polygons")
+                    .clicked();
+                // The node editor's front door (the item's tag, else the
+                // selected Shader Tree row): works on polygon tags and SDF
+                // items alike, creating the tag's group when it has none.
+                nodes = ui
+                    .button("Shader Nodes")
+                    .on_hover_text(
+                        "Open the selected material's nodes in the Node View \
+                         (the active item's material when no Shader Tree row is selected)",
+                    )
                     .clicked();
             }
         });
@@ -74,6 +85,9 @@ impl Operandi {
         self.shading.tree = state;
         if assign {
             self.open_set_material();
+        }
+        if nodes {
+            self.execute("operandi.material.showNodes");
         }
     }
 

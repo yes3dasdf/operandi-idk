@@ -1336,12 +1336,12 @@ impl Operandi {
                         (
                             "Subdivision Render Level",
                             &mut next.subdivision_render_level,
-                            "Tab polygons in Cycles renders",
+                            "Tab polygons in renders",
                         ),
                         (
                             "Catmull-Clark Render Level",
                             &mut next.catmull_clark_render_level,
-                            "Shift+Tab polygons in Cycles renders",
+                            "Shift+Tab polygons in renders",
                         ),
                     ] {
                         ui.horizontal(|ui| {

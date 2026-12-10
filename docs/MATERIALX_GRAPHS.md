@@ -2,7 +2,7 @@
 
 The maintainer's direction (2026-11-19, master plan A31): every material
 becomes a MaterialX graph. The Shader Tree is a layer-stack view that
-builds the graph, a node editor (A3) will be a second view, Cycles renders
+builds the graph, a node editor (A3) will be a second view, the renderer draws
 the graph by translating it, and USD export writes it as UsdShade.
 `.opscene` stays the native file; materials inside it are stored as
 MaterialX text.
@@ -21,10 +21,10 @@ reference application or the research side's tree-to-USD work.
 | Translator | `materialx/cycles.rs` | a material to Cycles nodes (`node_graph::FlatGraph`), constants folded |
 | Graph layer | `materialx/graph.rs` | a material the tree can't show as a Node Material layer with a MaterialX graph |
 | Storage | `node_graph::StoredGraph::materialx` | the material's MaterialX text, its picture folder; native version 54 |
-| Render | `operandi-cycles` `compile_graph` | unchanged: a stored graph flattens and goes through the general node list (NM-30) |
+| Render | `operandi-render` `compile_graph` | unchanged: a stored graph flattens and goes through the general node list (NM-30) |
 | Tree form | `materialx/tree.rs` | a tree surface (`shader_eval::Principled`, the layer stack composed) to `operandi_*` MaterialX and back, exactly |
 | Node library | `materialx/tree_library.rs` | `ND_operandi_*` nodedefs; standard-node nodegraphs for most nodes (see stage 3), checked against the tree at shading points |
-| Tree render | `operandi-cycles` `RenderShader::compile_through_graph` | every tree surface is written as its MaterialX form and rendered from the form read back |
+| Tree render | `operandi-render` `RenderShader::compile_through_graph` | every tree surface is written as its MaterialX form and rendered from the form read back |
 | Standard form | `materialx/tree_standard.rs` | a tree surface as standard MaterialX onto `open_pbr_surface`, for USD and other readers |
 | Tree to USD | `operandi-usd` `materialx_out::tree_network` | the standard form as a flat UsdShade network, custom nodes expanded (`materialx_graph_out`) |
 | Saved graphs | `materialx/saved.rs` | every surface's graph and its bindings in `.opscene` (native 65); pins a saved graph where the layers now differ |
@@ -32,22 +32,22 @@ reference application or the research side's tree-to-USD work.
 ## Stages
 
 1. **Graphs stored and rendered** (built 2026-11-20). Complex `.mtlx`
-   materials import as graph layers instead of being refused; Cycles
-   renders them; scenes save them as MaterialX.
+   materials import as graph layers instead of being refused; the renderer
+   draws them; scenes save them as MaterialX.
 2. **Graphs through USD** (export and round trip built 2026-11-20; multi-output
    and custom nodes, displacement and project paths still to do). USD export writes graph layers as UsdShade
    MaterialX networks (nodegraphs included); USD import keeps any network
-   as a graph. Needed by the Hydra helper (A35) and online libraries (A34).
+   as a graph. Needed by online libraries (A34).
 3. **The tree builds the graph.** Every tree layer gets a MaterialX form
    (`operandi_*` nodes with standard-node implementations where they
-   exist). Cycles renders tree materials through the graph, checked against
+   exist). The renderer draws tree materials through the graph, checked against
    today's route, then the old route retires.
    *Built 2026-11-20 (slice 3):* the form is written from the evaluated
    surface, not layer by layer, so blends, opacity, masks and groups are
-   the expression the renderer already uses. Cycles renders from the
+   the expression the renderer already uses. The renderer draws from the
    form; debug builds and tests check it reads back to the same surface.
-   The `operandi_*` nodes reach Cycles through the existing op list (the
-   C bridge builds stock Cycles nodes for each), not through
+   The `operandi_*` nodes reach the renderer through the existing op list
+   (the packet builds the shader plan for each), not through
    `materialx::cycles`.
    *Standard versions (same day):* nodes with a mode are one node per
    mode (`operandi_mix_<mode>`, `operandi_planar_<axis>`,
@@ -94,8 +94,8 @@ reference application or the research side's tree-to-USD work.
    pinned to those polygons and renders and exports use it, until the
    layers that shade them change. Older scenes open from their layers and
    save their graphs from then on; a new, untouched scene saves none.
-   Cycles, USD export and File ▸ Export Material as MaterialX all ask
-   `saved::surface`, and the direct route from the layers to Cycles is
+   The renderer, USD export and File ▸ Export Material as MaterialX all ask
+   `saved::surface`, and the direct route from the layers to the renderer is
    gone (`RenderShader::compile` is private; a graph that doesn't read
    back renders clay, which the round-trip tests guard).
    Tests (`tests/material_graphs_saved.rs`): a scene with every texture
@@ -146,7 +146,7 @@ MaterialX graph layers (`materialx::view`: each node a box named by its
 MaterialX category, nodegraph nodes as `<nodegraph>/<node>`), and a
 Material Group's right-click > Show as Nodes (or
 `operandi.nodeMaterial.showGraph layer:<group>`) shows that material's own
-graph, the tree form Cycles renders, made again after each edit
+graph, the tree form the renderer draws, made again after each edit
 (UIC-244: one source of truth). Since 2026-11-21 it is the Node View
 panel, docked like any panel and saved with the layout.
 Editing waits for a spec (MXG-Q11).
@@ -154,8 +154,8 @@ Editing waits for a spec (MXG-Q11).
 *Slices 2-3 (2026-11-20, docs/NODE_EDITING_PLAN.md):* a Material Group keeps
 free MaterialX nodes (`ShaderTree::node_views`, native 55). A wire into a
 material channel makes it `Expr::Nodes`; the tree form writes those nodes
-as the standard nodes they are, so Cycles still renders from the one
-combined graph. Cycles gets them through `materialx::cycles` plus
+as the standard nodes they are, so the renderer still draws from the one
+combined graph. It gets them through `materialx::cycles` plus
 `OC_EXPR_NODE` (ABI 28); the viewport through `graph_view::output_expr`.
 Export writes every free node with `xpos`/`ypos`; a one-material file's
 nodes that feed nothing now import and show too.

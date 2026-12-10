@@ -1223,7 +1223,7 @@ impl Operandi {
                     crate::unavailable::unless(!is_render, "This is already the render camera"),
                     Button::new("Set as Render Camera"),
                 )
-                .on_hover_text("Cycles renders and Camera view look through the render camera")
+                .on_hover_text("Renders and Camera view look through the render camera")
                 .clicked()
             {
                 self.run(Command::SetRenderCamera(item.id));

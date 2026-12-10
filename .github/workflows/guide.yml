@@ -17,7 +17,7 @@
 # docs/GUIDE_PUBLISHING.md for the clicks). Without it the job fails at
 # "Check out the website" and nothing is published.
 #
-# Runs on GitHub's Linux machine: about a minute, no Cycles, nothing of
+# Runs on GitHub's Linux machine: about a minute, no renderer libraries, nothing of
 # Jason's machines. Only for pushes and runs by the maintainer (manfriday).
 name: Publish guide
 

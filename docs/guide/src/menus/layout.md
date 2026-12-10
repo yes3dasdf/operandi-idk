@@ -12,6 +12,7 @@ The entries of the **Layout** menu, in order. A **▸** opens a submenu. Keys in
 - **Reset Layout…** · `operandi.layout.revert ask:true`
 - **Clear Layout** · `operandi.layout.clear`
 - **Layouts ▸**
+  - **Tetopath** · `layout.restore Tetopath`
   - **Model** · `layout.restore Model`
   - **UV** · `layout.restore UV`
   - **Animate** · `layout.restore Animate`

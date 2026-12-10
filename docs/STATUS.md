@@ -71,7 +71,7 @@ as ±2. What's mostly missing:
 | Items and scene | Meshes, groups, locators, cameras, lights, backdrops, environments, render item, hierarchy, multiple open scenes | Broad |
 | Materials and shading | Layered shader tree (materials, gradients, procedurals, images, vertex maps, occlusion, group scale), node materials (first stage), material presets and a CC0 starter library, viewport per-pixel materials | Usable |
 | Viewport | Shaded/wire/matcap styles, split and tear-off views, header buttons, quad view, navigation presets, 3D mouse and tablet input | Broad |
-| Rendering | Cycles (CPU, Metal on macOS, denoising), render settings and outputs, preview render | Usable; GPU back ends other than Metal off |
+| Rendering | tetopath (Metal on macOS, CPU oracle, denoising), render settings and outputs, preview render | Usable; macOS/Metal only |
 | Files | Native `.opscene`; LXO import and export; OBJ, STL, glTF/GLB, PLY, VideoScape import and export; FBX import; Alembic import and export (polygon meshes); USD export (meshes, transforms, UVs, normals, Sub-D and creases); SVG export; MaterialX material import and export (OpenPBR, standard_surface, glTF PBR, UsdPreviewSurface; constants and image layers) | Usable; USD import and the later USD stages are still to come |
 | Interface | Preferences, editable input map, colour themes, presets browser, floating palettes, dialogs, bug and crash reports; layouts (with their own key maps, palettes), a Form Editor and a menu bar made of forms (every menu editable), toolbox forms and user workbenches (edit in place, pick to add, tool-pipe presets) | Broad |
 | Scripting | MCP bridge for agents and scripts; reference-style command names | Started; no Python API |
@@ -84,7 +84,7 @@ specified for the area is built.
 ## Deliberate look changes
 
 - **Dispersion renders (2026-11-11, OpenPBR branch).** The Material's
-  Dispersion was stored only; it now drives Cycles' dispersion on
+  Dispersion was stored only; it now drives the renderer's dispersion on
   see-through glass, so older scenes that set it look different. Every
   other older material renders as before.
 

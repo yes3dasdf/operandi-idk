@@ -53,23 +53,14 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
     {
         a.painting.hide_menus = true;
     }
-    let cycles = operandi_cycles::available();
-    let no_cycles = (!cycles).then(|| "This build has no Cycles renderer".to_owned());
     let key = |a: &Operandi, name: &str| a.menu_shortcut(name);
+    // The fork's Render and Preview are always available: a build without
+    // tetopath opens the window and says the renderer isn't included, so the
+    // menu never greys them.
     let expect_render = |a: &Operandi, preview: bool| {
         vec![
-            (
-                format!("Render{}", key(a, "Render")),
-                cycles,
-                no_cycles.clone(),
-                false,
-            ),
-            (
-                format!("Preview{}", key(a, "Preview")),
-                cycles,
-                no_cycles.clone(),
-                preview,
-            ),
+            (format!("Render{}", key(a, "Render")), true, None, false),
+            (format!("Preview{}", key(a, "Preview")), true, None, preview),
             (
                 format!(
                     "{}{}",

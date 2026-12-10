@@ -3,7 +3,7 @@
 //! renderSettingsPrimPath) with its resolution, pixel aspect and render
 //! camera, and one RenderProduct (`/Render/Products/Final`) whose
 //! resolution is the picture the render camera makes (its Resolution
-//! Override when on). Cycles' settings (samples, noise threshold, ray
+//! Override when on). The renderer's settings (samples, noise threshold, ray
 //! depths, caustics, clamp, Preview limits) have no UsdRender attribute;
 //! they go as customData `operandi:render`, Operandi's own settings rows,
 //! so they come back exactly.

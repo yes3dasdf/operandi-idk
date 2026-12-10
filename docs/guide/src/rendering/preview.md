@@ -18,11 +18,11 @@ The row under the picture holds:
 
 | Control | What it does |
 |---|---|
-| **Engine** | Chooses the renderer. This build uses **tetopath**, the path tracer the Preview is built around. A build without it offers **Cycles** instead, and lists tetopath as greyed out and not in this build. |
+| **Engine** | The renderer: **tetopath**, the path tracer the Preview is built around. This fork ships tetopath as its only engine, so there is no picker and no fallback. |
 | **Camera** | Shows the **Render Camera** or a named camera in the scene. |
 | **Shading** | **Full** or **Fast**. Fast renders like Full for now. |
 | **LUT** | The display curve: **sRGB**, **ACES** or **Linear**. It changes the shown picture without rendering again. |
-| **Exposure** | Display exposure in stops (EV): +1 doubles the light. It applies to both engines without rendering again. |
+| **Exposure** | Display exposure in stops (EV): +1 doubles the light. It applies without rendering again. |
 | **Kernel** | Opens tetopath's kernel palette: ray depths and Maximum Radiance, saved with the Render item. |
 
 Above the picture, the **Options** menu holds **Reset Render**, **Save Image…** and the render options, and the **Effect** picker shows **(Shading)**, **Final Colour** or **Alpha**. The status button reads **Rendering**, **Paused** or **Finished**: click it to pause, carry on, or render again from the first sample. The cog opens **Preview Settings** ([Preview settings](preview-settings.md)).
@@ -31,7 +31,7 @@ Above the picture, the **Options** menu holds **Reset Render**, **Save Image…*
 
 The status bar under the toolbar shows the samples done and the time taken. When a denoiser runs, it also names the filter that actually ran or its fallback, such as `denoise: bilateral fallback`.
 
-The **Capabilities** button opens a window listing what the current engine cannot draw in this scene, so a missing material or light is named instead of silently flattened.
+The **Capabilities** button opens a window listing what tetopath cannot draw in this scene, so a missing material or light is named instead of silently flattened.
 
 ## Saving the picture
 

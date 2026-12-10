@@ -1,7 +1,7 @@
-//! With `--features cycles`, lets the app find liboperandi_cycles at run
-//! time: next to the build output during development, and in the app
-//! bundle's Frameworks folder once scripts/bundle-dev.sh copies it there.
-//! Windows finds the DLLs next to Operandi.exe without any setting.
+//! With `--features tetopath` / `usd`, lets the app find their libraries
+//! at run time: next to the build output during development, and in the
+//! app bundle's Frameworks folder once scripts/bundle-dev.sh copies them
+//! there. Windows finds the DLLs next to Operandi.exe without any setting.
 //!
 //! Writes the rendered-icon table (rendered_icons.rs) from
 //! assets/rendered-icons/icons.txt, embedding just the PNGs it lists.
@@ -21,17 +21,10 @@ fn main() {
     embed_rendered_icons();
     set_windows_main_stack();
     find_linux_libpython();
-    println!("cargo:rerun-if-env-changed=DEP_OPERANDI_CYCLES_ROOT");
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_TETOPATH_ROOT");
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_USD_ROOT");
-    // The tetopath and USD bridges (`--features tetopath` / `usd`) are found
-    // the same way as Cycles.
-    let roots = [
-        "DEP_OPERANDI_CYCLES_ROOT",
-        "DEP_OPERANDI_TETOPATH_ROOT",
-        "DEP_OPERANDI_USD_ROOT",
-    ]
-    .map(|key| std::env::var(key).ok());
+    let roots =
+        ["DEP_OPERANDI_TETOPATH_ROOT", "DEP_OPERANDI_USD_ROOT"].map(|key| std::env::var(key).ok());
     if roots.iter().any(Option::is_some) {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
             println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");

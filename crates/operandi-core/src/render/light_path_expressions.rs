@@ -9,7 +9,7 @@
 //! a [`Status`] saying whether that is the exact answer, an approximation
 //! or not possible (D-Q3: unsupported expressions render black with a
 //! note). The renderer side turns terms into passes
-//! (`operandi_cycles::outputs`).
+//! (`operandi_render::outputs`).
 //!
 //! The language (a subset of the usual event letters): `C` first; scatter
 //! events `<RD>` diffuse reflection, `<RS>` glossy reflection, `<TD>`

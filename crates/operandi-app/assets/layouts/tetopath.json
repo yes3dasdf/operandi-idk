@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "name": "Tetopath",
+  "order": -1,
+  "starred": true,
+  "open_command": "preview",
+  "mode_bar_bottom": true,
+  "frame": {
+    "type": "split",
+    "dir": "column",
+    "children": [
+      {
+        "fraction": 0.06,
+        "frame": {
+          "type": "dock_tab",
+          "kind": "Live Render"
+        }
+      },
+      {
+        "fraction": 0.94,
+        "frame": {
+          "type": "split",
+          "dir": "row",
+          "children": [
+            {
+              "fraction": 0.155,
+              "frame": {
+                "type": "split",
+                "dir": "column",
+                "children": [
+                  {
+                    "fraction": 0.62,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "toolbox",
+                      "frame": {
+                        "type": "panel",
+                        "kind": "Toolbox"
+                      }
+                    }
+                  },
+                  {
+                    "fraction": 0.38,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "tool_properties",
+                      "frame": {
+                        "type": "panel",
+                        "kind": "Tool Properties"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "fraction": 0.605,
+              "frame": {
+                "type": "split",
+                "dir": "column",
+                "children": [
+                  {
+                    "fraction": 0.7,
+                    "frame": {
+                      "type": "dock_tabs",
+                      "children": [
+                        {
+                          "type": "dock_tab",
+                          "kind": "Preview"
+                        },
+                        {
+                          "type": "panel",
+                          "kind": "3D View"
+                        }
+                      ],
+                      "active": 0
+                    }
+                  },
+                  {
+                    "fraction": 0.3,
+                    "frame": {
+                      "type": "dock_tabs",
+                      "children": [
+                        {
+                          "type": "dock_tab",
+                          "kind": "Schematic"
+                        },
+                        {
+                          "type": "dock_tab",
+                          "kind": "Node View"
+                        },
+                        {
+                          "type": "dock_tab",
+                          "kind": "Command History"
+                        }
+                      ],
+                      "active": 0
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "fraction": 0.24,
+              "frame": {
+                "type": "split",
+                "dir": "column",
+                "children": [
+                  {
+                    "fraction": 0.6,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "items",
+                      "frame": {
+                        "type": "tabs",
+                        "tabs": [
+                          {
+                            "kind": "Shader Tree"
+                          },
+                          {
+                            "kind": "Items"
+                          },
+                          {
+                            "kind": "Groups"
+                          }
+                        ],
+                        "active": 0
+                      }
+                    }
+                  },
+                  {
+                    "fraction": 0.4,
+                    "frame": {
+                      "type": "dock_panel",
+                      "pane": "properties",
+                      "frame": {
+                        "type": "tabs",
+                        "tabs": [
+                          {
+                            "kind": "Properties"
+                          }
+                        ],
+                        "active": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

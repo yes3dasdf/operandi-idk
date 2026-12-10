@@ -1,4 +1,4 @@
-<!-- help-ids: Shader Tree ; template: panel ; since: 0.1.0 -->
+<!-- help-ids: Shader Tree, Shader Nodes, operandi.material.showNodes ; template: panel ; since: 0.1.0 -->
 # Shader Tree
 
 The **Shader Tree** lists the layers that make up how the scene renders:
@@ -14,6 +14,7 @@ Tree** tab of the panel at the top right.
 |---|---|
 | **View** | Which tree to show. |
 | **Assign Material...** | Gives the selected polygons a material, as **Set Material** does. |
+| **Shader Nodes** | Opens the selected material's nodes in the **Node View** panel. With no Shader Tree row selected, it uses the active item's material: a mesh item's polygon tag or an SDF item's Material field. A tag with no group yet gets one, ready to edit. |
 | **Filter** | Shows only some kinds of layer. |
 | **Add Layer ▾** | Adds a layer: a material, a texture, a shader, a gradient and more. |
 | **F** | A filter field to find layers by name. |
@@ -38,6 +39,10 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
 - **Reorder**: drag a layer up or down.
 - **Right-click** a layer for its menu (instance, duplicate, delete and
   more).
+- **Edit a material's nodes**: select its Material or Material Group and
+  click **Shader Nodes** (or right-click the group and choose **Show as
+  Nodes**). With nothing selected in the Shader Tree, the button uses the
+  active item's material, so it works on polygon tags and SDF items alike.
 - **Place a texture**: on its **Texture Locator** tab (in the strip down
   the right edge of **Properties**, under the layer's own tab), set **Position**,
   **Rotation** and **Size**. The chain button on each group's first row

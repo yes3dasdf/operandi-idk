@@ -6,7 +6,7 @@
 #
 # Creates ~/Developer/Operandi-<branch> (AGENTS.md, "Git"), on <branch> if it
 # exists or as a new branch from <base>. Then it copies the main checkout's
-# Cargo build folder and its Cycles libraries into the new worktree's own.
+# Cargo build folder and its USD libraries into the new worktree's own.
 # On APFS the copy is a clone: it takes seconds and no extra disk space
 # until files change. Cargo then rebuilds only Operandi's own crates (their
 # build ids include the checkout's path), not the ~270 dependencies: about
@@ -73,10 +73,10 @@ else
     echo "Seeded $TO from $FROM."
 fi
 
-# Cycles and USD libraries (git-ignored, built by build-cycles.sh and
-# build-usd.sh). Copied from the main checkout: the new branch starts from
-# main, so they match. Rerun those scripts if the branch changes their C++.
-for lib in cycles usd; do
+# USD libraries (git-ignored, built by build-usd.sh). Copied from the main
+# checkout: the new branch starts from main, so they match. Rerun that
+# script if the branch changes its C++.
+for lib in usd; do
     if [ -d "$MAIN/development/$lib/install" ] && [ ! -e "$DEST/development/$lib/install" ]; then
         mkdir -p "$DEST/development/$lib"
         cp -c -R "$MAIN/development/$lib/install" "$DEST/development/$lib/" 2>/dev/null ||

@@ -1098,7 +1098,7 @@ impl Operandi {
             pass: Some(run.label.clone()),
         });
         let before = self.render.finished;
-        self.begin_render(self.render.pixels_per_point, false);
+        self.begin_render(self.render.pixels_per_point);
         self.render.overrides = None;
         if !self.render.busy() {
             let why = self.status.clone();

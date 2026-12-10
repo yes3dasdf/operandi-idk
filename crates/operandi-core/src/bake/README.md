@@ -18,7 +18,7 @@ don't pull in the background colour.
 The bake commands are registered in
 `command_registry/commands/remesh_bake.rs`. The app's
 [`render/`](../../../operandi-app/src/render/README.md) area runs them and
-saves the images. Renderer-based bakes (through Cycles) are not here.
+saves the images. Renderer-based bakes (through tetopath) are not here.
 
 ## Testing
 

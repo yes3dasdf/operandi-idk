@@ -25,11 +25,16 @@ struct OtSession {
   tetopath::Scene scene;
   std::string base_dir;  // payload paths resolve relative to this
   bool have_scene = false;
-  // The last denoise line forwarded from a publish, so the per-publish frame
-  // callback only sends a status when it changes (the Rust side already
-  // dedupes, but this keeps the channel from filling at the publish rate).
+  // The last denoise line and sample pass forwarded from a publish, so the
+  // per-publish frame callback only sends a status when one of them changes
+  // (the Rust side already dedupes, but this keeps the channel from filling
+  // at the publish rate). Pass counts are what the Render window's progress
+  // bar and "sample N of M" read.
   std::string last_denoise;
   bool have_denoise = false;
+  int last_pass = 0;
+  int last_passes = 0;
+  bool have_pass = false;
   std::unique_ptr<tetopath::RenderSupervisor> supervisor;
   // Worker and control threads both write/read the error string.
   std::mutex error_mu;
@@ -127,10 +132,18 @@ OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
         // channel), so an extra one per publish is safe.
         [session](const unsigned char*, int, int,
                   tetopath::SupervisorStatus status) {
-          if (!session->have_denoise ||
-              session->last_denoise != status.denoise) {
+          const bool denoise_changed =
+              !session->have_denoise ||
+              session->last_denoise != status.denoise;
+          const bool pass_changed =
+              !session->have_pass || session->last_pass != status.pass ||
+              session->last_passes != status.passes;
+          if (denoise_changed || pass_changed) {
             session->have_denoise = true;
             session->last_denoise = status.denoise;
+            session->have_pass = true;
+            session->last_pass = status.pass;
+            session->last_passes = status.passes;
             const OtStatus mapped = map_status(status);
             session->cb.on_status(session->cb.user, &mapped);
           }

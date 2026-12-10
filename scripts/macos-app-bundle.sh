@@ -3,18 +3,13 @@
 # Source this file, then call
 #
 #   assemble_app <app folder> <name> <bundle id> <version> <build number> \
-#                <scratch folder> [<Cycles install folder>]
+#                <scratch folder>
 #
 # from the repo root. The app binary comes from target/release (or
-# target/$PROFILE when PROFILE is set). With a Cycles install folder
-# (scripts/build-cycles.sh's development/cycles/install), the Cycles
-# libraries go into Contents/Frameworks and its kernel sources into
-# Contents/Resources/cycles. With USD_INSTALL set (scripts/build-usd.sh's
+# target/$PROFILE when PROFILE is set). With USD_INSTALL set (scripts/build-usd.sh's
 # development/usd/install), the USD bridge, OpenUSD and its libraries go
 # into Contents/Frameworks too, and OpenUSD's plugin descriptions into
-# Contents/Resources/usd. With HYDRA_KIT set too (scripts/
-# build-hydra-helper.sh's development/hydra/kit/hydra), the bundled Hydra
-# renderer kit goes into Contents/Resources/kits/hydra. With PYTHON_INSTALL set (scripts/fetch-python.sh's
+# Contents/Resources/usd. With PYTHON_INSTALL set (scripts/fetch-python.sh's
 # development/python/python), libpython goes into Contents/Frameworks and
 # the standard library into Contents/Resources/python (Python scripting;
 # embed.rs finds it there). With TETOPATH_INSTALL set (scripts/build-tetopath.sh's
@@ -30,7 +25,6 @@ assemble_app() {
     version="$4"
     build_number="$5"
     scratch="$6"
-    cycles_install="${7:-}"
     plist="$app/Contents/Info.plist"
 
     mkdir -p "$app/Contents/MacOS"
@@ -106,15 +100,6 @@ PLIST
         sed 's/^/  actool: /' "$glass_out/actool.log" >&2 || true
     fi
 
-    if [ -n "$cycles_install" ]; then
-        # The bridge plus the shared libraries it loads (build-cycles.sh puts
-        # them all in one folder).
-        mkdir -p "$app/Contents/Frameworks"
-        cp "$cycles_install"/lib/*.dylib "$app/Contents/Frameworks/"
-        # Kernel sources for the first Metal render, and licence texts.
-        cp -R "$cycles_install/share/cycles" "$app/Contents/Resources/cycles"
-    fi
-
     if [ -n "${USD_INSTALL:-}" ]; then
         mkdir -p "$app/Contents/Frameworks"
         cp "$USD_INSTALL"/lib/*.dylib "$app/Contents/Frameworks/"
@@ -141,23 +126,6 @@ PLIST
         if [ -d "$TETOPATH_INSTALL/share/tetopath/licenses" ]; then
             cp -R "$TETOPATH_INSTALL/share/tetopath/licenses/." \
                   "$app/Contents/Resources/licenses/tetopath/"
-        fi
-    fi
-
-    # The bundled Hydra renderer kit (scripts/build-hydra-helper.sh's
-    # development/hydra/kit/hydra), on by default. Its helper uses the
-    # OpenUSD above (Contents/Frameworks), so it comes only with USD; the
-    # kit's top-level lib link to the development libraries stays out.
-    # Only that one: "--exclude lib" (unanchored) also dropped every lib
-    # folder inside the kit, among them MaterialX's shader libraries
-    # (materialx/libraries/*/genglsl/lib), so Storm in the app couldn't
-    # compile a MaterialX material and drew it grey.
-    if [ -n "${HYDRA_KIT:-}" ] && [ -n "${USD_INSTALL:-}" ]; then
-        mkdir -p "$app/Contents/Resources/kits"
-        rsync -a --exclude /lib "$HYDRA_KIT/" "$app/Contents/Resources/kits/hydra/"
-        if ! diff -rq "$HYDRA_KIT/materialx" "$app/Contents/Resources/kits/hydra/materialx" >/dev/null; then
-            echo "The Hydra kit's MaterialX libraries didn't copy whole into the app" >&2
-            return 1
         fi
     fi
 

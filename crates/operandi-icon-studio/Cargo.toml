@@ -3,7 +3,7 @@ name = "operandi-icon-studio"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Developer tool: renders Operandi's UI icons from small 3D scenes with Cycles. Not part of the app."
+description = "Developer tool: renders Operandi's UI icons from small 3D scenes with tetopath. Not part of the app."
 publish = false
 
 [[bin]]
@@ -12,7 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 operandi-core = { path = "../operandi-core" }
-operandi-cycles = { path = "../operandi-cycles" }
+operandi-render = { path = "../operandi-render" }
+operandi-tetopath = { path = "../operandi-tetopath" }
 glam.workspace = true
 ab_glyph = "=0.2.32"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
@@ -20,6 +21,6 @@ image = { version = "=0.25.10", default-features = false, features = ["png"] }
 epaint_default_fonts = "=0.33.3"
 
 [features]
-# Render with Cycles (run scripts/build-cycles.sh first); without it the
-# studio still builds and its scene tests run, but `render` refuses.
-cycles = ["operandi-cycles/cycles"]
+# Render with tetopath (run scripts/build-tetopath.sh first); without it
+# the studio still builds and its scene tests run, but `render` refuses.
+tetopath = ["operandi-tetopath/tetopath"]

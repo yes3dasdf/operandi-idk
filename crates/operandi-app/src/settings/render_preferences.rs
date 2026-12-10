@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub const THREAD_RANGE: std::ops::RangeInclusive<u32> = 1..=256;
 
-/// Render Device: what Cycles renders on, on this machine (every render:
+/// Render Device: what tetopath renders on, on this machine (every render:
 /// final, Preview and material thumbnails). Not a scene setting, since the
 /// same scene opens on machines with different cards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,13 +36,11 @@ impl RenderDevice {
             RenderDevice::GraphicsCard => "Graphics Card",
         }
     }
-    fn cycles(self) -> operandi_cycles::render_device::DeviceChoice {
-        use operandi_cycles::render_device::DeviceChoice;
-        match self {
-            RenderDevice::Automatic => DeviceChoice::Auto,
-            RenderDevice::Cpu => DeviceChoice::Cpu,
-            RenderDevice::GraphicsCard => DeviceChoice::Gpu,
-        }
+    /// Whether this choice renders on the CPU. Automatic and Graphics
+    /// Card both mean tetopath's Metal backend (the only GPU path it
+    /// has); CPU is the CPU oracle.
+    fn cpu(self) -> bool {
+        self == RenderDevice::Cpu
     }
 }
 
@@ -75,7 +73,7 @@ impl Default for RenderPreferences {
     }
 }
 impl RenderPreferences {
-    /// Cycles' thread count for a final render: 0 means every core.
+    /// The thread count handed to a final render: 0 means every core.
     pub fn render_threads(&self) -> u32 {
         if self.automatic_threads {
             0
@@ -239,7 +237,7 @@ impl crate::Operandi {
     /// the page (sleep blocking, the Render Device).
     pub(crate) fn apply_render_preferences(&mut self) {
         self.keep_awake_while_rendering();
-        self.hand_cycles_render_device();
+        self.hand_tetopath_render_device();
     }
 
     /// Keep the Mac awake while a final render runs.
@@ -248,13 +246,11 @@ impl crate::Operandi {
         self.awake.hold(wanted);
     }
 
-    /// Tell Cycles the Render Device. One cheap store each frame, so a
+    /// Tell tetopath the Render Device. One cheap store each frame, so a
     /// change from the page, a reset or a script reaches the next render
     /// whichever way it came.
-    fn hand_cycles_render_device(&self) {
-        operandi_cycles::render_device::set_device_choice(
-            self.render_preferences.render_device.cycles(),
-        );
+    fn hand_tetopath_render_device(&self) {
+        crate::preview_ui::set_tetopath_cpu(self.render_preferences.render_device.cpu());
     }
 
     /// Preferences > Rendering.
@@ -275,9 +271,8 @@ impl crate::Operandi {
                 &mut p.render_device,
                 &d.render_device,
                 &devices,
-                "What Cycles renders on, Preview included. Automatic: the best graphics card, \
-                 skipping ones built into the processor. CPU: always the processor. \
-                 Graphics Card: the best card, built-in ones included.",
+                "What tetopath renders on, Preview included. Automatic and Graphics Card: \
+                 the graphics card (Metal). CPU: always the processor.",
             );
             rows::check_d(
                 ui,
@@ -330,11 +325,9 @@ impl crate::Operandi {
             );
         });
         self.render_window_preferences(ui);
-        self.kit_library_preferences_ui(ui);
         crate::form::rows::note(
             ui,
-            "Network rendering, the geometry cache and the other renderers' panels are \
-             left out; baking comes later.",
+            "Network rendering, the geometry cache and baking come later.",
         );
         if self.preview.saved.samples != samples_before {
             self.save_preview_settings();
@@ -400,11 +393,13 @@ mod tests {
     }
 
     #[test]
-    fn render_device_reaches_cycles() {
-        use operandi_cycles::render_device::DeviceChoice;
-        assert_eq!(RenderDevice::Automatic.cycles(), DeviceChoice::Auto);
-        assert_eq!(RenderDevice::Cpu.cycles(), DeviceChoice::Cpu);
-        assert_eq!(RenderDevice::GraphicsCard.cycles(), DeviceChoice::Gpu);
+    fn render_device_picks_the_backend() {
+        assert!(!RenderDevice::Automatic.cpu(), "Automatic means Metal");
+        assert!(RenderDevice::Cpu.cpu(), "CPU means the CPU oracle");
+        assert!(
+            !RenderDevice::GraphicsCard.cpu(),
+            "Graphics Card means Metal"
+        );
     }
 
     #[test]

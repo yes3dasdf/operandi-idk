@@ -1,10 +1,10 @@
-//! Preview window state (RP-*): what the progressive Cycles preview renders
+//! Preview window state (RP-*): what the progressive tetopath preview renders
 //! and how its controls behave, kept free of egui windows so it can be
 //! tested on its own. The window itself is in preview_ui.rs.
 //!
 //! Every pick here is provisional (docs/SPECIFICATION_QUESTIONS.md RP-Q1..).
 use eframe::egui::{Rect, Vec2};
-use operandi_cycles::LightPaths;
+use operandi_render::LightPaths;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -13,7 +13,14 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_SAMPLES: u32 = 256;
 /// RP-Q3: adaptive sampling noise threshold.
 pub const DEFAULT_THRESHOLD: f32 = 0.05;
+/// The Preview's own adaptive minimum; matches the Render item's default
+/// (`operandi_core`'s `DEFAULT_ADAPTIVE_MIN_SAMPLES`, 16), so opening the
+/// Preview on the Normal preset changes nothing until asked.
+pub const DEFAULT_ADAPTIVE_MIN_SAMPLES: u32 = 16;
 /// The coarse first pass: this many times fewer pixels across, one sample.
+/// Only the lifecycle test stand-in makes a coarse pass; tetopath's frames
+/// already arrive at full size.
+#[cfg(test)]
 pub const COARSE_DIVIDER: u32 = 8;
 /// Shift+wheel image zoom steps (RP-Q7).
 pub const ZOOM_STEPS: [f32; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
@@ -53,6 +60,70 @@ pub enum StatusClick {
     Resume,
     /// Throw the picture away and start again from coarse.
     Restart,
+}
+
+/// The Live Render strip's Quality presets. They set the Preview's own
+/// sampling stop (samples and the adaptive noise threshold) and nothing
+/// else: a final still keeps the Render item's values.
+///
+/// The numbers are provisional and tuned for the live view: Draft trades
+/// noise for a quick scene check, Normal is the Preview's default, Extended
+/// settles most noise-driven restarts, and High is for judging a still
+/// before committing to F9.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    Draft,
+    Normal,
+    Extended,
+    High,
+}
+
+impl Quality {
+    pub const ALL: [Self; 4] = [Self::Draft, Self::Normal, Self::Extended, Self::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Normal => "Normal",
+            Self::Extended => "Extended",
+            Self::High => "High",
+        }
+    }
+
+    /// Samples per pixel, the adaptive noise threshold (0 turns the gate
+    /// off; the preview then runs to the sample count) and the adaptive
+    /// minimum samples.
+    pub fn values(self) -> (u32, f32, u32) {
+        match self {
+            Self::Draft => (32, 0.15, 8),
+            Self::Normal => (
+                DEFAULT_SAMPLES,
+                DEFAULT_THRESHOLD,
+                DEFAULT_ADAPTIVE_MIN_SAMPLES,
+            ),
+            Self::Extended => (1024, 0.02, 32),
+            Self::High => (4096, 0.005, 64),
+        }
+    }
+
+    /// The preset these settings are, or `None` for a hand-tuned set.
+    pub fn of(samples: u32, threshold: f32, adaptive_min_samples: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|q| {
+            let (s, t, a) = q.values();
+            s == samples && (t - threshold).abs() < f32::EPSILON && a == adaptive_min_samples
+        })
+    }
+
+    pub fn of_saved(saved: &Saved) -> Option<Self> {
+        Self::of(saved.samples, saved.threshold, saved.adaptive_min_samples)
+    }
+
+    pub fn apply(self, saved: &mut Saved) {
+        let (samples, threshold, adaptive_min_samples) = self.values();
+        saved.samples = samples;
+        saved.threshold = threshold;
+        saved.adaptive_min_samples = adaptive_min_samples;
+    }
 }
 
 /// The status bar's left text.
@@ -205,7 +276,7 @@ pub enum Threads {
 }
 
 impl Threads {
-    /// Cycles' thread count: 0 means every core.
+    /// tetopath's thread count: 0 means every core.
     pub fn count(self, cores: usize) -> u32 {
         match self {
             Threads::Multiple => cores.saturating_sub(1).max(1) as u32,
@@ -275,6 +346,9 @@ pub struct Saved {
     pub version: u8,
     pub samples: u32,
     pub threshold: f32,
+    /// The Preview's adaptive minimum samples (tetopath `adaptiveMinSamples`);
+    /// the Quality presets set it with the other two.
+    pub adaptive_min_samples: u32,
     pub denoise: bool,
     /// Opt-in MetalFX temporal denoise (macOS 26+ and M3 or newer). Off by
     /// default; `denoise` turns the step on, this picks the method.
@@ -303,6 +377,7 @@ impl Default for Saved {
             version: 1,
             samples: DEFAULT_SAMPLES,
             threshold: DEFAULT_THRESHOLD,
+            adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             denoise: true,
             denoise_metalfx: false,
             exposure_ev: 0.0,
@@ -322,6 +397,7 @@ impl Saved {
         self.version == 1
             && (1..=1_000_000).contains(&self.samples)
             && (0.0..=1.0).contains(&self.threshold)
+            && (1..=1_000_000).contains(&self.adaptive_min_samples)
             && self.exposure_ev.is_finite()
             && (-20.0..=20.0).contains(&self.exposure_ev)
             && self.dither_strength.is_finite()
@@ -366,12 +442,15 @@ impl Saved {
 pub struct Request {
     pub width: u32,
     pub height: u32,
-    pub view: operandi_cycles::View,
+    pub view: operandi_render::View,
     /// The scene camera the view came from; `None` for the viewport camera.
     /// Its film back and Lens Distortion ride on `Settings` for tetopath.
     pub camera: Option<u64>,
     pub samples: u32,
     pub threshold: f32,
+    /// The Preview's own adaptive minimum, overriding the Render item's
+    /// (tetopath `adaptiveMinSamples`).
+    pub adaptive_min_samples: u32,
     pub denoise: bool,
     /// Ask for MetalFX temporal denoise instead of the engine's own filter
     /// (tetopath; opt-in from Preview Settings).
@@ -389,13 +468,13 @@ pub struct Request {
 }
 
 impl Request {
-    /// Cycles settings for the full-size pass.
-    pub fn settings(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
+    /// tetopath settings for the full-size pass.
+    pub fn settings(&self, scene: &operandi_core::Scene) -> operandi_render::Settings {
         // ENV §6: the scene's environments replace the studio sky.
-        let mut s = operandi_cycles::Settings::studio(self.width, self.height, self.view)
+        let mut s = operandi_render::Settings::studio(self.width, self.height, self.view)
             .with_only_scene_lights(scene)
             .with_scene_world(scene);
-        s.sdfs = operandi_cycles::scene_sdfs(scene);
+        s.sdfs = operandi_render::scene_sdfs(scene);
         s.samples = self.samples.max(1);
         // MetalFX is a way of denoising, so asking for it turns the step on
         // even if the master toggle was off.
@@ -414,14 +493,17 @@ impl Request {
         {
             s.film_width_m = camera.film_width;
             s.lens_distortion = camera.lens_distortion;
-            s.lens = operandi_cycles::LensShape::of(camera);
+            s.lens = operandi_render::LensShape::of(camera);
         }
         s.adaptive_threshold = self.threshold;
         s.light_paths = self.light_paths;
         // The Render item's ray depths, clamp and caustics (RI-04); the
         // Preview keeps its own samples and noise threshold (RP spec).
-        s.rays = operandi_cycles::Rays::from_render(&scene.render);
-        // tetopath's internal film scale; Cycles ignores it.
+        s.rays = operandi_render::Rays::from_render(&scene.render);
+        // The Preview's Quality preset overrides the Render item's adaptive
+        // minimum, like its samples and noise threshold (Phase 3).
+        s.rays.adaptive_min_samples = self.adaptive_min_samples.max(1);
+        // tetopath's internal film scale.
         s.film_scale = scene.render.film_scale;
         s.time_limit = self.time_limit;
         s.threads = self.threads;
@@ -432,19 +514,18 @@ impl Request {
     /// The Preview's settings for the tetopath engine: the scene's Render
     /// Outputs ride along as `passes`/`values`, so the packet can ask for the
     /// AOVs it can produce and report the rest (Q2).
-    pub fn tetopath_settings(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
+    pub fn tetopath_settings(&self, scene: &operandi_core::Scene) -> operandi_render::Settings {
         let mut s = self.settings(scene);
         let outputs = scene.shading_tree().render_outputs();
-        s.passes = operandi_cycles::output_passes(&outputs);
-        s.values = operandi_cycles::output_values(&outputs);
+        s.passes = operandi_render::output_passes(&outputs);
+        s.values = operandi_render::output_values(&outputs);
         s
     }
 
-    /// The coarse first pass: big pixels, one sample. It denoises when the
-    /// full pass does: the kept Cycles session starts afresh when Denoise
-    /// changes between renders (operandi_cycles::Session), which would
-    /// throw away the scene the coarse pass just loaded.
-    pub fn coarse(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
+    /// The coarse first pass: big pixels, one sample. It is used by the test
+    /// stand-in only; tetopath's frames arrive at full size.
+    #[cfg(test)]
+    pub fn coarse(&self, scene: &operandi_core::Scene) -> operandi_render::Settings {
         let mut s = self.settings(scene);
         s.width = (self.width / COARSE_DIVIDER).max(8).min(self.width.max(1));
         s.height = (self.height / COARSE_DIVIDER)
@@ -518,7 +599,7 @@ pub(crate) struct OutputPicture<'a> {
     pub height: u32,
     pub rgba: &'a [f32],
     pub samples: u32,
-    pub passes: &'a [(operandi_cycles::Pass, Vec<f32>)],
+    pub passes: &'a [(operandi_render::Pass, Vec<f32>)],
 }
 
 /// Writes the Render Outputs tetopath produced (its AOVs) beside a saved
@@ -546,13 +627,13 @@ pub(crate) fn save_render_outputs(
     // value. Derive it from the depth plane.
     if let Some((_, depth)) = passes
         .iter()
-        .find(|(pass, _)| *pass == operandi_cycles::Pass::Depth)
+        .find(|(pass, _)| *pass == operandi_render::Pass::Depth)
     {
         for i in 0..count.min(depth.len() / 4) {
             rgba[i * 4 + 3] = if depth[i * 4] > 0.0 { 1.0 } else { 0.0 };
         }
     }
-    let image = operandi_cycles::Image {
+    let image = operandi_render::Image {
         width,
         height,
         rgba,
@@ -565,7 +646,7 @@ pub(crate) fn save_render_outputs(
         values: Vec::new(),
         cryptomatte_manifests: Vec::new(),
     };
-    let pictures = operandi_cycles::output_pictures_in(outputs, &image, &Default::default());
+    let pictures = operandi_render::output_pictures_in(outputs, &image, &Default::default());
     let mut written = Vec::new();
     for (output, (_, output_rgba)) in outputs.iter().zip(pictures) {
         if !operandi_tetopath::output_supported(output.effect, output.in_group) {
@@ -734,6 +815,34 @@ mod tests {
         assert_eq!(status_text(Status::Finished, 256, 256), "Finished");
     }
 
+    /// Phase 3 of the Tetopath layout: the Quality box is a preset table over
+    /// the Preview's own samples and noise threshold, and a hand-tuned pair
+    /// shows as Custom.
+    #[test]
+    fn quality_presets_set_the_preview_sampling_stop() {
+        let mut saved = Saved::default();
+        assert_eq!(
+            Quality::of_saved(&saved),
+            Some(Quality::Normal),
+            "the default Preview settings are the Normal preset"
+        );
+        for q in Quality::ALL {
+            q.apply(&mut saved);
+            assert_eq!(Quality::of_saved(&saved), Some(q));
+        }
+        saved.samples = 700;
+        assert_eq!(Quality::of_saved(&saved), None, "hand-tuned: Custom");
+        saved.samples = DEFAULT_SAMPLES;
+        saved.threshold = 0.0;
+        assert_eq!(Quality::of_saved(&saved), None, "threshold off: Custom");
+        saved.threshold = DEFAULT_THRESHOLD;
+        saved.adaptive_min_samples = 99;
+        assert_eq!(Quality::of_saved(&saved), None, "adaptive minimum: Custom");
+        // A preset never writes the Render item: it only touches these three.
+        let (samples, threshold, adaptive) = Quality::Draft.values();
+        assert!(samples >= 1 && (0.0..=1.0).contains(&threshold) && adaptive >= 1);
+    }
+
     /// W7: the status bar shows what denoised, but nothing when it did not
     /// run or has not reported yet.
     #[test]
@@ -788,7 +897,7 @@ mod tests {
         let request = Request {
             width: 64,
             height: 32,
-            view: operandi_cycles::View::perspective(
+            view: operandi_render::View::perspective(
                 glam::DVec3::Z * 5.,
                 glam::DVec3::X,
                 glam::DVec3::Y,
@@ -799,6 +908,7 @@ mod tests {
             camera: None,
             time_limit: 0.0,
             threshold: 0.05,
+            adaptive_min_samples: 24,
             denoise: true,
             denoise_metalfx: false,
             light_paths: o.light_paths,
@@ -817,7 +927,7 @@ mod tests {
         assert!(!s.light_paths.shadows);
         assert_eq!(s.light_paths.bounce_limits([7, 7, 7]), [0, 7, 0]);
         assert_eq!((s.samples, s.threads, s.adaptive_threshold), (256, 7, 0.05));
-        // The tetopath kernel rows ride on the packet; Cycles ignores them.
+        // The tetopath kernel rows ride on the packet.
         assert_eq!(s.film_scale, 2);
         assert_eq!(s.rays.adaptive_min_samples, 24);
         assert!(s.rays.ray_cone_filtering);
@@ -832,7 +942,7 @@ mod tests {
     /// turns the denoise step on by itself.
     #[test]
     fn metalfx_opt_in_sets_the_denoise_method() {
-        let view = operandi_cycles::View::perspective(
+        let view = operandi_render::View::perspective(
             glam::DVec3::Z * 5.,
             glam::DVec3::X,
             glam::DVec3::Y,
@@ -846,6 +956,7 @@ mod tests {
             camera: None,
             samples: 8,
             threshold: 0.0,
+            adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             denoise: false,
             denoise_metalfx: true,
             time_limit: 0.0,
@@ -1202,7 +1313,7 @@ mod tests {
         let request = |camera| Request {
             width: 64,
             height: 32,
-            view: operandi_cycles::View::perspective(
+            view: operandi_render::View::perspective(
                 glam::DVec3::Z * 5.,
                 glam::DVec3::X,
                 glam::DVec3::Y,
@@ -1212,6 +1323,7 @@ mod tests {
             camera,
             samples: 16,
             threshold: 0.0,
+            adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             denoise: false,
             denoise_metalfx: false,
             time_limit: 0.0,
@@ -1231,6 +1343,6 @@ mod tests {
         let settings = request(Some(id + 1000)).settings(&editor.scene);
         assert_eq!(settings.film_width_m, 0.036);
         assert_eq!(settings.lens_distortion, 0.0);
-        assert_eq!(settings.lens, operandi_cycles::LensShape::default());
+        assert_eq!(settings.lens, operandi_render::LensShape::default());
     }
 }

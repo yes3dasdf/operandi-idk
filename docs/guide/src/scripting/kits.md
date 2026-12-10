@@ -138,22 +138,10 @@ and turn it on with `operandi.kit.enable id:command_macro`.
 
 ## Renderers from kits
 
-A kit can add an outside renderer. Once the kit is on, pick it in the
-Render item's **Settings** tab, in the **Renderer** choice at the top
-(or with `operandi.render.renderer name:<kit>.<renderer>`). **Render**
-(F9), **Render Range** and the bridge then render through it, and its
-pictures land in the Render window and save as Cycles renders do. The
-rows only Cycles uses grey out but keep their values; Render Outputs the
-renderer can't make are skipped, and the status line names them. The
-**Preview** still uses Cycles for now.
-
-A scene saved with a kit's renderer opens on a computer without the kit:
-the Renderer choice shows the renderer's name in red, the scene saves it
-back unchanged, and Render tells you to turn the kit on or pick another
-renderer. To try it, install the example kit from the source,
-`operandi.kit.install path:{<source folder>/examples/kits/snapshot_preview}`
-(run its `build-kit.sh` first), and turn it on with
-`operandi.kit.enable id:snapshot_preview`.
+This fork has no renderer kits. tetopath is the only renderer, and the
+old `[[renderer]]`, `[hydra]` and `[[material]]` tables are refused when
+a kit is loaded. A scene that saved a kit renderer's name opens and
+renders with tetopath.
 
 ## Kits written for the reference app
 
@@ -320,7 +308,6 @@ This version has none of the following:
 
 - a list of kits to download from inside Operandi;
 - kit panels docked into a layout (they open as their own windows);
-- live previews from a kit's renderer in the Preview pane;
 - kits that export, add mesh operations, or draw and edit kit items;
 - any part of a kit written for the reference app working (the check
   report lists what will);

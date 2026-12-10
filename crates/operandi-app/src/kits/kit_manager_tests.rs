@@ -75,12 +75,11 @@ fn app(root: &Path) -> (Operandi, PathBuf) {
     (a, data)
 }
 
-/// Reading kits replaces the process-wide kit renderer table, which
-/// render_item_ui_tests and render_kit_tests set and read: take turns.
+/// Reading kits replaces process-wide kit tables (item and material
+/// kinds): take turns.
 fn kit_table_turn() -> std::sync::MutexGuard<'static, ()> {
-    crate::render_kit_tests::TABLE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    static TABLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TABLE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn state(data: &Path) -> KitState {

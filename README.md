@@ -1,7 +1,7 @@
 # Operandi
 
 Operandi is a free, open-source 3D polygon modeler written in Rust (egui and
-wgpu), with rendering by [Cycles](https://www.cycles-renderer.org). If you've used
+wgpu), with rendering by **tetopath**, the renderer built for the project. If you've used
 Modo, it should feel familiar, but Operandi is its own program, written
 from scratch. [docs/ABOUT.md](docs/ABOUT.md) tells the story.
 
@@ -10,7 +10,7 @@ aren't validated yet. Operandi is pre-release: [docs/STATUS.md](docs/STATUS.md)
 says what's built and how close each area is, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the code.
 
-Renders aim for a natural, physically based look: Cycles does the physics,
+Renders aim for a natural, physically based look: tetopath does the physics,
 and the workflow stays artist-friendly. [docs/RENDERING.md](docs/RENDERING.md)
 explains the goal.
 
@@ -24,7 +24,7 @@ cargo run --locked -p operandi-app
 
 You need rustup, CMake and a C++ compiler (on macOS, the Xcode Command Line
 Tools). The full guide for macOS, Windows and Linux, including the optional
-Cycles renderer and the checks, is [docs/SETUP.md](docs/SETUP.md).
+tetopath renderer and the checks, is [docs/SETUP.md](docs/SETUP.md).
 
 The Preview's tetopath engine is vendored in `vendor/tetopath`. On macOS,
 build it once and name the feature:

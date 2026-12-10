@@ -46,7 +46,8 @@ The smaller crates each have a README too:
 
 | Crate | What it is |
 |---|---|
-| [operandi-cycles](../crates/operandi-cycles/README.md) | Final renders through Cycles, behind a versioned C interface |
+| `operandi-render` | The neutral scene packet every renderer reads |
+| `operandi-tetopath` | The renderer, behind a small versioned C ABI |
 | [operandi-usd](../crates/operandi-usd/README.md) | USD import and export through OpenUSD |
 | [operandi-uv](../crates/operandi-uv/README.md) | UV unwrapping, packing and relaxing |
 | [operandi-mcp](../crates/operandi-mcp/README.md) | The MCP bridge for AI agents and scripts |
@@ -96,7 +97,7 @@ ask on GitHub or Discord.
 | Tool framework | core `editor`, `tools`, `commands`, `command_registry`; app `tools`, `commands` | open |
 | Procedural (Mesh Stack) | core `meshops`, `meshblend`, `cable`, `typeop` | open |
 | Scene, files and formats | core `scene_items`, `interchange`, `lxo`, `preset`; app `files`, `items`, `presets`; crates `operandi-usd`, `operandi-alembic`, `operandi-files` | open |
-| Shading and rendering | core `materials`, `materialx`, `nodes`, `openpbr`, `render`, `bake`; app `materials`, `nodes`, `render`; crate `operandi-cycles` | open |
+| Shading and rendering | core `materials`, `materialx`, `nodes`, `openpbr`, `render`, `bake`; app `materials`, `nodes`, `render`; crates `operandi-render`, `operandi-tetopath` | open |
 | Animation and rigging | core `anim`, `rigging`; app `anim`, `rigging` | open |
 | Painting and sculpting | core `painting`, `sculpting`; app `painting_ui`, `sculpting`; crates `operandi-paint`, `operandi-remesh` | open |
 | UI shell and viewport | app `window_layout`, `layouts`, `controls`, `menus`, `settings`, `theme`, `input_devices`, `viewport`, `view`, `graphics`; crate `operandi-layout` | open |
@@ -139,7 +140,7 @@ These are the rules most likely to trip a newcomer. The full set is in
   changed. `python3 scripts/function-size.py --check` checks function
   sizes in a few seconds.
 - Before a merge: the full tier in AGENTS.md "Checks". Cloud CI runs it
-  on every pull request; the maintainer's Mac runs the Cycles, USD and
+  on every pull request; the maintainer's Mac runs the USD and
   GPU half.
 
 ## 8. Keep these pages true

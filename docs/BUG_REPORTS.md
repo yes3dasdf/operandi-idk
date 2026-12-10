@@ -39,7 +39,7 @@ it is filled with plain lines (no code fences).
   characters by cutting Environment's backtrace and log lines, with a note
   saying lines were left out.
 - **Native crashes (macOS):** crashes a panic hook can't see (for example in
-  the Cycles C++ code) leave `operandi-app-<date>.ips` (older systems
+  the renderer's native code) leave `operandi-app-<date>.ips` (older systems
   `.crash`) in `~/Library/Logs/DiagnosticReports`. Reports for this
   executable newer than the first time the app looked are offered through
   the same prompt (summary: exception type and signal, in What happened;

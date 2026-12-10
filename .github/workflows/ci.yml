@@ -1,8 +1,8 @@
 # Runs the same checks AGENTS.md asks for (fmt, clippy, tests) on every
 # pull request and every push to main, on macOS and Linux.
 #
-# Cycles is NOT built here: operandi-cycles only links it with the `cycles`
-# feature, which nothing turns on by default, so tests run without it.
+# No renderer libraries are built here: tetopath is macOS-only and its
+# feature is off in this default build, so tests run without a renderer.
 #
 # Minutes: the repo is private, so GitHub's machines count against the
 # account's Actions allowance, and macOS minutes count 10x. So both jobs
@@ -20,7 +20,7 @@
 # too; start a run by hand from the Actions tab (workflow_dispatch) if needed.
 #
 # The Mac merge check (scripts/merge-check.sh) runs only what needs
-# Jason's Mac: Cycles, USD, the private spec tests and his GPU. This file
+# Jason's Mac: USD, the private spec tests and his GPU. This file
 # is the rest of the merge check, so a merge needs both green (2026-11-29).
 name: CI
 

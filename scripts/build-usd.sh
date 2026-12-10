@@ -4,8 +4,9 @@
 #
 #   scripts/build-usd.sh
 #
-# OpenUSD comes prebuilt from Blender's library pack, the same download
-# scripts/build-cycles.sh makes (development/cycles/src/lib/<platform>).
+# OpenUSD comes prebuilt from Blender's library pack
+# (development/cycles/src/lib/<platform>), which
+# scripts/fetch-library-pack.sh downloads (the first time only).
 # A worktree without its own download uses the main checkout's.
 # OPERANDI_LIBRARY_PACK=<folder> points somewhere else.
 #
@@ -26,11 +27,11 @@ if [ -z "$PACK" ]; then
             break
         fi
     done
+else
+    [ -d "$PACK/usd" ] || { echo "OPERANDI_LIBRARY_PACK has no usd folder: $PACK"; exit 1; }
 fi
-[ -n "$PACK" ] && [ -d "$PACK/usd" ] || {
-    echo "Blender's library pack wasn't found: run scripts/build-cycles.sh once, or set OPERANDI_LIBRARY_PACK"
-    exit 1
-}
+# Download it once when no checkout has it yet.
+[ -n "$PACK" ] || PACK="$(scripts/fetch-library-pack.sh)"
 
 ROOT="$HERE/development/usd"
 BUILD="$ROOT/build"

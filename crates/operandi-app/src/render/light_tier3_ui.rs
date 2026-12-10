@@ -92,7 +92,7 @@ impl Operandi {
                 edit: LightEdit::Importance(v),
             },
         );
-        ui.weak("Importance is saved only: Cycles has no per-light importance");
+        ui.weak("Importance is saved only: the renderer has no per-light importance");
         let key = egui::Id::new(("light-lpe", id));
         let mut text: String =
             ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| l.lpe_label.clone()));
@@ -301,7 +301,7 @@ impl Operandi {
                 edit: LightEdit::AffectSubsurface(v),
             },
         );
-        ui.weak("Affect Subsurface is saved only: Cycles has no switch for it");
+        ui.weak("Affect Subsurface is saved only: the renderer has no switch for it");
         // Image layers (gobos), top of the list = top layer.
         ui.separator();
         ui.weak(if l.kind == LightKind::Spot {

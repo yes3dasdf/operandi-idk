@@ -1596,6 +1596,12 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
     if surface.starts_with("properties/") && (label == "Reset" || label == "Freeze") {
         return Some(format!("transform.{}", label.to_ascii_lowercase()));
     }
+    // An SDF item's Open Shader Nodes button runs its command
+    // (sdf_ui.rs): create the material's group when missing, then show
+    // its nodes.
+    if surface.starts_with("properties/") && label == "Open Shader Nodes" {
+        return Some("operandi.sdfMaterial.showNodes".into());
+    }
     // Item Transform > Rotation Order runs item.channel rotOrder.
     if label == "Rotation Order" && surface.starts_with("properties/") {
         return Some("item.channel rotOrder ?".to_owned());

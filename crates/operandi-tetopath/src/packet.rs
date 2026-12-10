@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use operandi_core::material::specular_reflectance;
 use operandi_core::osl::{OslParameter, OslShader};
 use operandi_core::shader_eval::{Input, Mix};
-use operandi_cycles::{
+use operandi_render::{
     EnvironmentLayer, EnvironmentTextureSource, LightShape, Pass, RenderMesh, RenderShader,
     SceneLight, Settings, ShaderOp,
 };
@@ -2311,7 +2311,7 @@ fn light_item(
     // tetopath's `intensity` is the quantity its sampler uses: radiant
     // intensity (W/sr) for a point or spot, radiance (W/sr/m²) for an area
     // light and irradiance (W/m²) for the sun. Cycles receives total power
-    // for a point, spot or area light (`operandi_cycles::light_power`), so
+    // for a point, spot or area light (`operandi_render::light_power`), so
     // undo that conversion here. A sun's strength is already irradiance.
     let mut intensity = peak;
     let (type_name, mut channels) = match light.shape {
@@ -2671,7 +2671,7 @@ fn note_approximated_sky(layer: &EnvironmentLayer, report: &mut Report) {
 mod tests {
     use super::*;
     use operandi_core::sdf::{SdfWarp, WarpKind};
-    use operandi_cycles::{LightPaths, Rays, View};
+    use operandi_render::{LightPaths, Rays, View};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn view() -> View {
@@ -2692,7 +2692,7 @@ mod tests {
             view: view(),
             film_width_m: 0.036,
             lens_distortion: 0.0,
-            lens: operandi_cycles::LensShape::default(),
+            lens: operandi_render::LensShape::default(),
             sun_direction: glam::DVec3::NEG_Y,
             sun_strength: 2.0,
             world: Vec::new(),
@@ -2890,7 +2890,7 @@ mod tests {
         item.mesh = toggle(&item.mesh, &faces, Toggle::CatmullClark)
             .expect("toggle")
             .into();
-        let meshes = operandi_cycles::scene_meshes_at(&scene, true).expect("meshes");
+        let meshes = operandi_render::scene_meshes_at(&scene, true).expect("meshes");
         let triangles: usize = meshes.iter().map(|m| m.triangles.len()).sum();
         assert!(
             triangles > 12,
@@ -3041,7 +3041,7 @@ mod tests {
             Pass::DiffuseDirect,
             Pass::GlossyIndirect,
         ];
-        request.values = vec![operandi_cycles::MaterialValue::Roughness];
+        request.values = vec![operandi_render::MaterialValue::Roughness];
         let packet = build_packet(&[cube()], &request, &dir).expect("build");
         let expected = crate::AovChannel::Depth.bit()
             | crate::AovChannel::Normal.bit()
@@ -3108,7 +3108,7 @@ mod tests {
     fn the_camera_carries_its_lens_shape_and_reports_the_parts_it_cannot_use() {
         let dir = temp_dir("camera-shape");
         let mut settings = settings();
-        settings.lens = operandi_cycles::LensShape {
+        settings.lens = operandi_render::LensShape {
             aperture_aspect: 1.6,
             aperture_roundedness: 0.3,
             aperture_edge: 0.2,
@@ -3165,7 +3165,7 @@ mod tests {
 
         // Depth of Field on: the vignette, Seidel terms and a circular
         // aperture's obstruction are sent.
-        settings.view.dof = Some(operandi_cycles::Dof {
+        settings.view.dof = Some(operandi_render::Dof {
             aperture_radius: 0.01,
             focus_distance: 4.0,
             blades: 0,
@@ -3183,7 +3183,7 @@ mod tests {
         assert!(report.unsupported.is_empty(), "{:?}", report.unsupported);
 
         // A bladed aperture cannot take a central obstruction.
-        settings.view.dof = Some(operandi_cycles::Dof {
+        settings.view.dof = Some(operandi_render::Dof {
             aperture_radius: 0.01,
             focus_distance: 4.0,
             blades: 5,
@@ -3260,8 +3260,8 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    fn shader_op(op: u32, value: [f32; 3]) -> operandi_cycles::ShaderOp {
-        operandi_cycles::ShaderOp {
+    fn shader_op(op: u32, value: [f32; 3]) -> operandi_render::ShaderOp {
+        operandi_render::ShaderOp {
             op,
             mode: 0,
             a: -1,
@@ -3304,7 +3304,7 @@ mod tests {
         shader.inputs[Input::BaseColor as usize] = 0;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::NORMAL, [0.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::NORMAL, [0.0; 3]));
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
         assert!(
@@ -3330,7 +3330,7 @@ mod tests {
         let level = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.5; 3]));
         shader.inputs[Input::SpecularIorLevel as usize] = level;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh.clone()], &settings(), &dir).expect("build");
@@ -3369,7 +3369,7 @@ mod tests {
         let node = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.4; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.4; 3]));
         shader.inputs[Input::Metallic as usize] = node;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
@@ -3391,7 +3391,7 @@ mod tests {
         let node = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.2, 0.5, 0.8]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.2, 0.5, 0.8]));
         shader.inputs[Input::SpecularTint as usize] = node;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
@@ -3416,19 +3416,19 @@ mod tests {
             let node = shader.ops.len() as i32;
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::CONST, value));
+                .push(shader_op(operandi_render::ShaderOp::CONST, value));
             shader.inputs[input as usize] = node;
         };
         shader.transparency_mode = 1;
         let amount = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.5; 3]));
         shader.transparency_amount = amount;
         let tint = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.9, 1.0, 1.0]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.9, 1.0, 1.0]));
         shader.transparency_color = tint;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
@@ -3448,17 +3448,17 @@ mod tests {
         let amount = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.75; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.75; 3]));
         shader.transparency_amount = amount;
         let tint = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         shader.transparency_color = tint;
         let ior = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.45; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.45; 3]));
         shader.refraction_ior = ior;
         set(&mut shader, Input::Ior, [1.45; 3]);
         let mut mesh = cube();
@@ -3483,7 +3483,7 @@ mod tests {
             let node = shader.ops.len() as i32;
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::CONST, value));
+                .push(shader_op(operandi_render::ShaderOp::CONST, value));
             shader.inputs[input as usize] = node;
         };
         set(&mut shader, Input::CoatWeight, [1.0; 3]);
@@ -3608,7 +3608,7 @@ mod tests {
             let node = shader.ops.len() as i32;
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::CONST, value));
+                .push(shader_op(operandi_render::ShaderOp::CONST, value));
             shader.inputs[input as usize] = node;
         };
         set(&mut shader, Input::CoatWeight, [1.0; 3]);
@@ -3721,7 +3721,7 @@ mod tests {
         shader.image_raw.push(u32::from(raw));
         shader.image_vectors.push(vector);
         shader.image_extensions.push(extension);
-        let mut op = shader_op(operandi_cycles::ShaderOp::IMAGE_COLOR, [0.0; 3]);
+        let mut op = shader_op(operandi_render::ShaderOp::IMAGE_COLOR, [0.0; 3]);
         op.image = image as i32;
         shader.ops.push(op);
         (shader.ops.len() - 1) as i32
@@ -3793,7 +3793,7 @@ mod tests {
         let mut shader = plain_shader();
         // A UV Map node scales 2 x 3 and rotates a quarter turn.
         shader.ops.push(shader_op(
-            operandi_cycles::ShaderOp::UV,
+            operandi_render::ShaderOp::UV,
             [2.0, 3.0, std::f32::consts::FRAC_PI_2],
         ));
         let node = push_image(&mut shader, "/textures/rough.jpg", true, 1, 0);
@@ -3863,11 +3863,11 @@ mod tests {
         let mut shader = plain_shader();
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::UV, [1.0, 1.0, 0.0]));
-        let mut tile = shader_op(operandi_cycles::ShaderOp::TILE, [0.0; 3]);
+            .push(shader_op(operandi_render::ShaderOp::UV, [1.0, 1.0, 0.0]));
+        let mut tile = shader_op(operandi_render::ShaderOp::TILE, [0.0; 3]);
         tile.a = 0;
-        tile.mode = operandi_cycles::tile_code(Tiling::Edge)
-            | operandi_cycles::tile_code(Tiling::Edge) << 2;
+        tile.mode = operandi_render::tile_code(Tiling::Edge)
+            | operandi_render::tile_code(Tiling::Edge) << 2;
         shader.ops.push(tile);
         let node = push_image(&mut shader, "/textures/tile.tga", false, 0, 1);
         shader.inputs[Input::BaseColor as usize] = node;
@@ -3884,7 +3884,7 @@ mod tests {
     /// Adds the `LUMA` wrapper the shader tree puts around a scalar
     /// channel's image, and returns its node index.
     fn push_luma(shader: &mut RenderShader, node: i32) -> i32 {
-        let mut op = shader_op(operandi_cycles::ShaderOp::LUMA, [0.0; 3]);
+        let mut op = shader_op(operandi_render::ShaderOp::LUMA, [0.0; 3]);
         op.a = node;
         shader.ops.push(op);
         (shader.ops.len() - 1) as i32
@@ -3902,12 +3902,12 @@ mod tests {
         let one = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         let amplitude = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.005; 3]));
-        let mut multiply = shader_op(operandi_cycles::ShaderOp::MIX, [0.0; 3]);
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.005; 3]));
+        let mut multiply = shader_op(operandi_render::ShaderOp::MIX, [0.0; 3]);
         multiply.mode = Mix::Multiply.cycles_code();
         multiply.fac = one;
         multiply.a = height;
@@ -3976,12 +3976,12 @@ mod tests {
         let one = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         let amplitude = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.005; 3]));
-        let mut multiply = shader_op(operandi_cycles::ShaderOp::MIX, [0.0; 3]);
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.005; 3]));
+        let mut multiply = shader_op(operandi_render::ShaderOp::MIX, [0.0; 3]);
         multiply.mode = Mix::Multiply.cycles_code();
         multiply.fac = one;
         multiply.a = height;
@@ -3992,7 +3992,7 @@ mod tests {
         let coat = shader.ops.len() as i32;
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         shader.inputs[Input::CoatWeight as usize] = coat;
         shader.coat_bump = 0.5;
         mesh.shader = Some(shader);
@@ -4025,19 +4025,19 @@ mod tests {
         shader.bump = {
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::PATTERN, [0.0; 3]));
+                .push(shader_op(operandi_render::ShaderOp::PATTERN, [0.0; 3]));
             (shader.ops.len() - 1) as i32
         };
         shader.normal_map = {
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5, 0.5, 1.0]));
+                .push(shader_op(operandi_render::ShaderOp::CONST, [0.5, 0.5, 1.0]));
             (shader.ops.len() - 1) as i32
         };
         shader.displacement = {
             shader
                 .ops
-                .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.1; 3]));
+                .push(shader_op(operandi_render::ShaderOp::CONST, [0.1; 3]));
             (shader.ops.len() - 1) as i32
         };
         mesh.shader = Some(shader);
@@ -4073,11 +4073,11 @@ mod tests {
         let mut shader = plain_shader();
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::UV, [1.0, 1.0, 0.0]));
-        let mut tile = shader_op(operandi_cycles::ShaderOp::TILE, [0.0; 3]);
+            .push(shader_op(operandi_render::ShaderOp::UV, [1.0, 1.0, 0.0]));
+        let mut tile = shader_op(operandi_render::ShaderOp::TILE, [0.0; 3]);
         tile.a = 0;
-        tile.mode = operandi_cycles::tile_code(Tiling::Repeat)
-            | operandi_cycles::tile_code(Tiling::Mirror) << 2;
+        tile.mode = operandi_render::tile_code(Tiling::Repeat)
+            | operandi_render::tile_code(Tiling::Mirror) << 2;
         shader.ops.push(tile);
         let node = push_image(&mut shader, "/textures/tile.png", false, 0, 1);
         shader.inputs[Input::BaseColor as usize] = node;
@@ -4139,7 +4139,7 @@ mod tests {
         let mut shader = plain_shader();
         let node = push_image(&mut shader, "/textures/mask.png", true, 0, -1);
         // The op reads the image's alpha rather than its colour.
-        shader.ops[node as usize].op = operandi_cycles::ShaderOp::IMAGE_ALPHA;
+        shader.ops[node as usize].op = operandi_render::ShaderOp::IMAGE_ALPHA;
         shader.inputs[Input::BaseColor as usize] = node;
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
@@ -4171,10 +4171,10 @@ mod tests {
         let image = push_image(&mut shader, "/textures/half.png", false, 0, -1);
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.2; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.2; 3]));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.5; 3]));
         // 50 % of the image over the channel's constant.
         shader.ops.push(mix_op(2, 1, image));
         shader.inputs[Input::BaseColor as usize] = 3;
@@ -4293,22 +4293,22 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    fn locator_op(m: [f32; 12]) -> operandi_cycles::ShaderOp {
-        let mut op = shader_op(operandi_cycles::ShaderOp::LOCATOR, [0.0; 3]);
+    fn locator_op(m: [f32; 12]) -> operandi_render::ShaderOp {
+        let mut op = shader_op(operandi_render::ShaderOp::LOCATOR, [0.0; 3]);
         op.xform = m;
         op
     }
 
-    fn pattern_op(mode: u32, params: [f32; 12], vector: i32) -> operandi_cycles::ShaderOp {
-        let mut op = shader_op(operandi_cycles::ShaderOp::PATTERN, [0.0; 3]);
+    fn pattern_op(mode: u32, params: [f32; 12], vector: i32) -> operandi_render::ShaderOp {
+        let mut op = shader_op(operandi_render::ShaderOp::PATTERN, [0.0; 3]);
         op.mode = mode;
         op.a = vector;
         op.xform = params;
         op
     }
 
-    fn mix_op(fac: i32, a: i32, b: i32) -> operandi_cycles::ShaderOp {
-        let mut op = shader_op(operandi_cycles::ShaderOp::MIX, [0.0; 3]);
+    fn mix_op(fac: i32, a: i32, b: i32) -> operandi_render::ShaderOp {
+        let mut op = shader_op(operandi_render::ShaderOp::MIX, [0.0; 3]);
         op.mode = Mix::Blend.cycles_code();
         op.fac = fac;
         op.a = a;
@@ -4322,7 +4322,7 @@ mod tests {
     /// A mesh whose Base Color is `MIX(t, zone1, zone2)`, as a procedural
     /// layer over the base surface compiles; `t` reads the identity locator.
     fn procedural_mesh(
-        pattern: operandi_cycles::ShaderOp,
+        pattern: operandi_render::ShaderOp,
         zone1: [f32; 3],
         zone2: [f32; 3],
     ) -> RenderMesh {
@@ -4333,10 +4333,10 @@ mod tests {
         shader.ops.push(pattern);
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, zone1));
+            .push(shader_op(operandi_render::ShaderOp::CONST, zone1));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, zone2));
+            .push(shader_op(operandi_render::ShaderOp::CONST, zone2));
         shader.ops.push(mix_op(1, 2, 3));
         shader.inputs[Input::BaseColor as usize] = 4;
         let mut mesh = cube();
@@ -4390,10 +4390,10 @@ mod tests {
         shader.ops.push(pattern_op(0, params, 0));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.0; 3]));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         shader.ops.push(mix_op(1, 2, 3));
         shader.inputs[Input::BaseColor as usize] = 4;
         let mut mesh = cube();
@@ -4490,16 +4490,16 @@ mod tests {
         shader.ops.push(locator_op(IDENTITY_XFORM));
         let params = [0., 0., 4., 2., 0.5, 0., 0., 0., 0., 0., 0., 0.];
         shader.ops.push(pattern_op(3, params, 0));
-        let mut bias = shader_op(operandi_cycles::ShaderOp::BIAS_GAIN, [0.0; 3]);
+        let mut bias = shader_op(operandi_render::ShaderOp::BIAS_GAIN, [0.0; 3]);
         bias.a = 1;
         bias.value = [0.3, 0.7, 0.0];
         shader.ops.push(bias);
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.0; 3]));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         shader.ops.push(mix_op(2, 3, 4));
         shader.inputs[Input::BaseColor as usize] = 5;
         let mut mesh = cube();
@@ -4526,18 +4526,18 @@ mod tests {
         shader.ops.push(pattern_op(3, params, 0));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.0; 3]));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0; 3]));
         // The layer's own pattern, then a 50 % blend of it over the surface.
         shader.ops.push(mix_op(1, 2, 3));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.3; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.3; 3]));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [0.5; 3]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [0.5; 3]));
         shader.ops.push(mix_op(6, 5, 4));
         shader.inputs[Input::BaseColor as usize] = 7;
         let mut mesh = cube();
@@ -4679,13 +4679,13 @@ mod tests {
     fn push_const(shader: &mut RenderShader, value: [f32; 3]) -> i32 {
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, value));
+            .push(shader_op(operandi_render::ShaderOp::CONST, value));
         (shader.ops.len() - 1) as i32
     }
 
     /// `shader`'s next node: a Mix Color in `mode`.
     fn push_mix(shader: &mut RenderShader, mode: Mix, fac: i32, a: i32, b: i32) -> i32 {
-        let mut op = shader_op(operandi_cycles::ShaderOp::MIX, [0.0; 3]);
+        let mut op = shader_op(operandi_render::ShaderOp::MIX, [0.0; 3]);
         op.mode = mode.cycles_code();
         op.fac = fac;
         op.a = a;
@@ -4819,7 +4819,7 @@ mod tests {
         let image = push_image(&mut shader, "/textures/height.png", true, 0, -1);
         // The tree folds a scalar image height through LUMA (Low 0, High 1
         // leave no remap), then clamp(folded, −1, 1) × 0.02.
-        let mut luma = shader_op(operandi_cycles::ShaderOp::LUMA, [0.0; 3]);
+        let mut luma = shader_op(operandi_render::ShaderOp::LUMA, [0.0; 3]);
         luma.a = image;
         shader.ops.push(luma);
         let luma = (shader.ops.len() - 1) as i32;
@@ -5073,12 +5073,12 @@ mod tests {
         let mut mesh = cube();
         let mut shader = plain_shader();
         shader.ops.push(shader_op(
-            operandi_cycles::ShaderOp::CONST,
+            operandi_render::ShaderOp::CONST,
             [1.0, 0.5, 0.25],
         ));
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [5.0, 5.0, 5.0]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [5.0, 5.0, 5.0]));
         shader.inputs[Input::EmissionColor as usize] = 0;
         shader.inputs[Input::EmissionStrength as usize] = 1;
         mesh.shader = Some(shader);
@@ -5119,9 +5119,9 @@ mod tests {
         // Two constant nodes: Base Color red, Roughness 0.25.
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::CONST, [1.0, 0.0, 0.0]));
+            .push(shader_op(operandi_render::ShaderOp::CONST, [1.0, 0.0, 0.0]));
         shader.ops.push(shader_op(
-            operandi_cycles::ShaderOp::CONST,
+            operandi_render::ShaderOp::CONST,
             [0.25, 0.25, 0.25],
         ));
         shader.inputs[Input::BaseColor as usize] = 0;
@@ -5602,7 +5602,7 @@ mod tests {
 
     #[test]
     fn an_environment_image_becomes_an_hdri_with_its_yaw() {
-        use operandi_cycles::EnvironmentTexture;
+        use operandi_render::EnvironmentTexture;
         let mut layer = environment([0.0; 3], 1.0);
         layer.intensity = 0.5;
         layer.layers = vec![EnvironmentTexture {
@@ -5641,7 +5641,7 @@ mod tests {
 
     #[test]
     fn an_environment_light_probe_is_reported_and_left_to_the_gradient() {
-        use operandi_cycles::EnvironmentTexture;
+        use operandi_render::EnvironmentTexture;
         let mut layer = environment([0.3; 3], 1.0);
         layer.layers = vec![EnvironmentTexture {
             source: EnvironmentTextureSource::Image("/textures/probe.png".into()),
@@ -5672,7 +5672,7 @@ mod tests {
 
     #[test]
     fn a_blended_environment_image_is_reported_and_left_to_the_gradient() {
-        use operandi_cycles::EnvironmentTexture;
+        use operandi_render::EnvironmentTexture;
         let mut layer = environment([0.3; 3], 1.0);
         layer.layers = vec![EnvironmentTexture {
             source: EnvironmentTextureSource::Image("/textures/sky.hdr".into()),
@@ -5751,8 +5751,8 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    fn bulb() -> operandi_cycles::RenderSdf {
-        operandi_cycles::RenderSdf {
+    fn bulb() -> operandi_render::RenderSdf {
+        operandi_render::RenderSdf {
             program: 0,
             light_set: 0,
             power: 8.0,
@@ -5835,13 +5835,13 @@ mod tests {
             ..Default::default()
         });
         settings.sdfs = vec![
-            operandi_cycles::RenderSdf {
+            operandi_render::RenderSdf {
                 name: "A".into(),
                 material: "Wax".into(),
                 shader: Some(wax.clone()),
                 ..bulb()
             },
-            operandi_cycles::RenderSdf {
+            operandi_render::RenderSdf {
                 name: "B".into(),
                 material: "Wax".into(),
                 shader: Some(wax),
@@ -5898,8 +5898,8 @@ mod tests {
         let mut shader = plain_shader();
         shader
             .ops
-            .push(shader_op(operandi_cycles::ShaderOp::UV, [0.0; 3]));
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+            .push(shader_op(operandi_render::ShaderOp::UV, [0.0; 3]));
+        settings.sdfs = vec![operandi_render::RenderSdf {
             name: "Bulb".into(),
             material: "Wax".into(),
             shader: Some(shader),
@@ -5922,7 +5922,7 @@ mod tests {
     #[test]
     fn a_menger_sponge_becomes_an_osl_sdf_item_with_program_one() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 1,
             iterations: 5,
             // The Menger fold period rides julia_c[0].
@@ -5942,7 +5942,7 @@ mod tests {
     #[test]
     fn a_sierpinski_tetrahedron_becomes_an_osl_sdf_item_with_program_five() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 5,
             iterations: 12,
             bounds_min: [-2.0; 3],
@@ -5964,7 +5964,7 @@ mod tests {
     fn the_new_escape_programs_reach_the_packet_with_their_rows() {
         for (program, power) in [(6, 8.0), (7, 2.0), (8, 2.0), (9, 2.0), (10, 2.0)] {
             let mut settings = settings();
-            settings.sdfs = vec![operandi_cycles::RenderSdf {
+            settings.sdfs = vec![operandi_render::RenderSdf {
                 program,
                 power,
                 iterations: 12,
@@ -5989,7 +5989,7 @@ mod tests {
     #[test]
     fn a_warp_stack_reaches_the_packet_as_one_versioned_string() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             warps: vec![
                 SdfWarp::of_kind(WarpKind::Mirror),
                 SdfWarp::of_kind(WarpKind::Twist),
@@ -6010,7 +6010,7 @@ mod tests {
     #[test]
     fn a_kleinian_reaches_the_packet_with_its_rows() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 11,
             iterations: 12,
             bounds_min: [-1.5; 3],
@@ -6035,7 +6035,7 @@ mod tests {
     #[test]
     fn an_apollonian_reaches_the_packet_with_its_rows() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 12,
             iterations: 12,
             bounds_min: [-2.0; 3],
@@ -6060,7 +6060,7 @@ mod tests {
     #[test]
     fn a_koch_prism_reaches_the_packet_with_its_half_thickness() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 13,
             iterations: 12,
             julia_c: [0.25, 0.0, 0.0, 0.0],
@@ -6080,7 +6080,7 @@ mod tests {
     #[test]
     fn a_polyhedral_kifs_reaches_the_packet_with_its_solid() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 14,
             iterations: 10,
             fold_scale: 2.0,
@@ -6103,7 +6103,7 @@ mod tests {
     #[test]
     fn a_koch_surface_reaches_the_packet_with_its_shell_thickness() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 15,
             iterations: 12,
             julia_c: [0.05, 0.0, 0.0, 0.0],
@@ -6125,7 +6125,7 @@ mod tests {
     #[test]
     fn a_bicomplex_julia_reaches_the_packet_with_its_constant_and_slice() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 16,
             iterations: 12,
             bailout: 2.0,
@@ -6154,7 +6154,7 @@ mod tests {
     #[test]
     fn a_periodic_surface_reaches_the_packet_with_its_kind_frequency_and_shell() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 17,
             // The frequency rides the power slot.
             power: 2.5,
@@ -6182,7 +6182,7 @@ mod tests {
     #[test]
     fn a_planar_relief_reaches_the_packet_with_its_set_and_slab() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             program: 18,
             iterations: 32,
             bailout: 2.0,
@@ -6210,7 +6210,7 @@ mod tests {
     #[test]
     fn a_julia_and_a_mandelbox_reach_the_packet_with_their_rows() {
         let mut julia_settings = settings();
-        julia_settings.sdfs = vec![operandi_cycles::RenderSdf {
+        julia_settings.sdfs = vec![operandi_render::RenderSdf {
             program: 2,
             power: 2.0,
             julia_c: [-0.2, 0.6, 0.2, 0.2],
@@ -6229,7 +6229,7 @@ mod tests {
         assert_eq!(sdf["channels"]["variant"]["v"], json!(3));
 
         let mut box_settings = settings();
-        box_settings.sdfs = vec![operandi_cycles::RenderSdf {
+        box_settings.sdfs = vec![operandi_render::RenderSdf {
             program: 3,
             fold_scale: -1.5,
             min_radius: 0.5,
@@ -6260,7 +6260,7 @@ mod tests {
     #[test]
     fn a_non_integer_julia_power_and_an_inverted_mandelbox_are_errors() {
         let mut julia_settings = settings();
-        julia_settings.sdfs = vec![operandi_cycles::RenderSdf {
+        julia_settings.sdfs = vec![operandi_render::RenderSdf {
             program: 2,
             power: 2.5,
             ..bulb()
@@ -6270,7 +6270,7 @@ mod tests {
         assert!(error.contains("whole number 2..8"), "{error}");
 
         let mut box_settings = settings();
-        box_settings.sdfs = vec![operandi_cycles::RenderSdf {
+        box_settings.sdfs = vec![operandi_render::RenderSdf {
             program: 3,
             min_radius: 2.0,
             ..bulb()
@@ -6310,7 +6310,7 @@ mod tests {
     #[test]
     fn an_out_of_range_mandelbulb_is_an_error_naming_the_row() {
         let mut settings = settings();
-        settings.sdfs = vec![operandi_cycles::RenderSdf {
+        settings.sdfs = vec![operandi_render::RenderSdf {
             iterations: 65,
             ..bulb()
         }];
@@ -6326,7 +6326,7 @@ mod tests {
         let mut powers = Vec::new();
         for power in [8.0, 8.4, 8.8] {
             let mut settings = settings();
-            settings.sdfs = vec![operandi_cycles::RenderSdf { power, ..bulb() }];
+            settings.sdfs = vec![operandi_render::RenderSdf { power, ..bulb() }];
             let packet = build_packet(&[cube()], &settings, &dir).expect("build");
             let scene = scene_json(&packet);
             powers.push(item_of(&scene, "OslSdf")["channels"]["power"]["v"].clone());
@@ -6348,7 +6348,7 @@ mod tests {
     fn panoramic_camera_is_an_error_not_a_different_picture() {
         let dir = temp_dir("panorama");
         let mut settings = settings();
-        settings.view.panorama = Some(operandi_cycles::Panorama {
+        settings.view.panorama = Some(operandi_render::Panorama {
             cylindrical: false,
             vr: false,
         });

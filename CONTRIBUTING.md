@@ -227,7 +227,7 @@ contribute.
 
 7. New icons come only from the icon studio in
    [`tools/icon-studio`](tools/icon-studio): small 3D scenes rendered with
-   Cycles, so the set keeps one look (same camera, lights and materials).
+   tetopath, so the set keeps one look (same camera, lights and materials).
    Final icons are never hand-drawn, hand-edited or imported. The old flat generator in
    `tools/operandi-icons` is deprecated; don't add icons to it. The "Icons"
    section of [AGENTS.md](AGENTS.md) has the steps; Jason approves the

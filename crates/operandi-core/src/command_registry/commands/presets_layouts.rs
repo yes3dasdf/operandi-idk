@@ -439,11 +439,6 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .args(&[opt("on", BOOL, N, None)])
         .ui(),
-    script("operandi.view.hydra", ViewportOptions, "Draws the active view live with Storm, the Hydra kit's renderer (Hydra H4); bare toggles.")
-        .operandi()
-        .args(&[opt("on", BOOL, N, None)])
-        .example("operandi.view.hydra on:true")
-        .ui(),
     script("operandi.view.showLocked", ViewportOptions, "Shows locked mesh items in a colour of their own; bare toggles.")
         .operandi()
         .args(&[opt("on", BOOL, N, None)])

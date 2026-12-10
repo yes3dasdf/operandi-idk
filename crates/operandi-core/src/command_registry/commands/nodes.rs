@@ -25,6 +25,14 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .ui()
         .args(&[opt("layer", INT, N, None), opt("graph", INT, N, None)]),
+    script("operandi.sdfMaterial.showNodes", Shading, "Creates the Shader Tree group for an SDF item's material when it has none (from the material's stored settings, one undo step), selects its Material in the Shader Tree and opens its nodes in the Node View; the SDF Properties Material section's Open Shader Nodes button runs it. Without an item, the active SDF item's. The Default material is selected in the Shader Tree instead (it has no group to show).")
+        .operandi()
+        .ui()
+        .args(&[opt("item", INT, N, None)]),
+    script("operandi.material.showNodes", Shading, "Opens a material tag's nodes in the Node View (the Shader Tree panel's Shader Nodes button), creating the tag's Shader Tree group from its stored settings when it has none (one undo step). With no tag, the selected Shader Tree material/group's, else the active item's: an SDF item's Material field or a mesh item's polygons. Works on polygon tags and SDF items alike; the Default tag is selected in the Shader Tree instead because it has no group.")
+        .operandi()
+        .ui()
+        .args(&[opt("tag", TEXT, N, None), opt("item", INT, N, None)]),
     script("operandi.nodeMaterial.setDefault", Shading, "Sets (or with ? reads) a node graph's shared exposed default; layers without their own value follow (NM-04). Graphs aren't items, so this isn't an item.channel.")
         .operandi()
         .headless(

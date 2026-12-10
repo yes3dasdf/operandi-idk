@@ -1146,10 +1146,6 @@ fn built_in_lights_and_images(
             };
             Command::ShaderTree(crate::shader_tree::ShaderTreeEdit::SetImage { node, image })
         }
-        "operandi.shader.create" => Command::AddKitMaterial {
-            kind: req_str(a, "type")?.into(),
-            selected: opt_u64(a, "layer")?,
-        },
         "texture.delete" => {
             use crate::shader_tree::NodeKind;
             let id = opt_u64(a, "item")?.ok_or("item is required")?;
@@ -1824,10 +1820,6 @@ pub fn answer(e: &Editor, given: &str, given_args: &Map<String, Value>) -> Optio
     }
     // Kits' panel values (kit_panel.rs).
     if let Some(answer) = crate::kit_panel::answer(e, &name, &a) {
-        return Some(answer);
-    }
-    // The renderer choice and render snapshots (render_renderer.rs).
-    if let Some(answer) = crate::render_renderer::answer(e, &name, &a) {
         return Some(answer);
     }
     // Grab Size reads the selection's size and changes nothing (A6).

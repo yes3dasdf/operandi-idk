@@ -39,6 +39,22 @@ pub enum ShaderTreeEdit {
         tag: String,
         image: (String, u32, u32),
     },
+    /// Make sure a material tag has its Material Group and Material:
+    /// created from the tag's stored settings (or factory settings) when
+    /// missing, nothing when it already has one. The SDF item's Open
+    /// Shader Nodes button (sdf_ui.rs) so a typed tag can be edited.
+    /// One undo step when it creates anything.
+    EnsureMaterial {
+        tag: String,
+    },
+    /// A material tag's OSL program (an SDF item's OSL Source/Role rows,
+    /// sdf_ui.rs): stored on the material table entry, created when
+    /// missing; `None` (or an empty source) clears it. Other settings of
+    /// the entry stay. One undo step when it changes anything.
+    SetMaterialOsl {
+        tag: String,
+        osl: Option<crate::osl::OslShader>,
+    },
     /// An Image Map layer's Image: a picture file (added to the scene's
     /// images if new) or `None` to clear it.
     SetImage {
@@ -185,6 +201,8 @@ fn apply_edit(
         ShaderTreeEdit::AddImageForTag { tag, image } => {
             add_image_for_tag(candidate, next, tag, image)?
         }
+        ShaderTreeEdit::EnsureMaterial { tag } => ensure_material_tag(candidate, &tag)?,
+        ShaderTreeEdit::SetMaterialOsl { tag, osl } => set_material_osl(candidate, &tag, osl)?,
         ShaderTreeEdit::SetImage { node, image } => set_image(candidate, node, image)?,
         ShaderTreeEdit::SetLocator {
             locator,
@@ -413,6 +431,59 @@ fn add_image_for_tag(
         }
         candidate.shader_tree.replace(node)?;
         "Add Image Map".into()
+    })
+}
+
+/// EnsureMaterial: the tag's group and Material, from the settings the
+/// tag shows in Set Material (its stored entry, else factory settings).
+fn ensure_material_tag(candidate: &mut crate::Scene, tag: &str) -> crate::Result<String> {
+    Ok({
+        if tag.len() > 1024 || tag.chars().any(char::is_control) {
+            return Err("Enter a material name".into());
+        }
+        let tag = if crate::material::is_default_name(tag.trim()) {
+            crate::material::DEFAULT_MATERIAL
+        } else {
+            tag.trim()
+        };
+        let shown = candidate.material_shown(tag);
+        candidate.shader_tree.ensure_material(tag, &shown)?;
+        format!("Create {tag} Material")
+    })
+}
+
+/// SetMaterialOsl: the tag's table entry with its OSL program replaced.
+/// A Default entry left exactly at factory settings is dropped again,
+/// as Set Material keeps it unstored (polygon_material.rs).
+fn set_material_osl(
+    candidate: &mut crate::Scene,
+    tag: &str,
+    osl: Option<crate::osl::OslShader>,
+) -> crate::Result<String> {
+    Ok({
+        if tag.len() > 1024 || tag.chars().any(char::is_control) {
+            return Err("Enter a material name".into());
+        }
+        let key = if crate::material::is_default_name(tag) {
+            crate::material::DEFAULT_MATERIAL
+        } else {
+            tag
+        };
+        let osl = osl.filter(|o| !o.is_empty());
+        let clearing = osl.is_none();
+        let mut entry = candidate.material_or_default(key);
+        entry.osl = osl;
+        entry.validate()?;
+        if crate::material::is_default_name(key) && entry == crate::Material::default() {
+            candidate.materials.remove(key);
+        } else {
+            candidate.materials.insert(key.to_owned(), entry);
+        }
+        if clearing {
+            format!("Clear OSL on {key}")
+        } else {
+            format!("OSL on {key}")
+        }
     })
 }
 

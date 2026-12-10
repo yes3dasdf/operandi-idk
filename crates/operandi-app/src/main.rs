@@ -199,7 +199,7 @@ use graphics::{
     backdrop_gpu, environment_gpu, frame_stats, free_memory, gpu, gpu_arena, gpu_backend,
     gpu_chunks, gpu_memory, gpu_scene, grid, item_kinds_gpu, item_outline_gpu, matcap,
     matcap_render, material_gpu, outline, session_draw, session_handles, splat_cache, splat_gpu,
-    storm_gpu, subd_gpu, volume_cache, volume_gpu,
+    subd_gpu, volume_cache, volume_gpu,
 };
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -209,7 +209,7 @@ use graphics::{
     session_draw_tests, session_handles_tests, splat_draw_tests, subd_gpu_tests, volume_draw_tests,
 };
 mod render;
-#[cfg(all(test, feature = "cycles", feature = "usd"))]
+#[cfg(all(test, feature = "tetopath", feature = "usd"))]
 #[allow(unused_imports)]
 use render::usd_render_tests;
 #[allow(unused_imports)]
@@ -217,7 +217,7 @@ use render::{
     backdrop_ui, background_ui, bake_dialogs, camera_light_handles, camera_light_ui,
     camera_props_ui, environment_preset_ui, environment_ui, exr_multilayer, light_tier2_ui,
     light_tier3_ui, lpe_rows, pass_group_tree_ui, post_effects_ui, preview, preview_ui,
-    render_item_ui, render_passes_ui, render_ui, storm_view,
+    render_item_ui, render_passes_ui, render_ui,
 };
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -225,8 +225,8 @@ use render::{
     background_ui_tests, camera_props_tests, environment_image_tests, environment_preset_tests,
     environment_ui_tests, light_properties_tests, light_view_tests, pass_group_tree_ui_tests,
     perspective_camera_key_tests, picture_capture_tests, post_effects_ui_tests,
-    render_item_ui_tests, render_kit_tests, render_outputs_save_tests, render_passes_ui_tests,
-    storm_view_tests, viewport_transparency_capture_tests,
+    render_item_ui_tests, render_outputs_save_tests, render_passes_ui_tests,
+    viewport_transparency_capture_tests,
 };
 mod polygons;
 #[allow(unused_imports)]
@@ -456,9 +456,6 @@ struct Operandi {
     backdrop_images: backdrop_ui::Images,
     /// Environment pictures decoded for the view's sky and lighting.
     sky_cache: environment_gpu::SkyCache,
-    /// Hydra H4: the views in the Storm shading mode and their live
-    /// sessions (storm_view.rs), by view key.
-    storm_views: storm_view::StormViews,
     /// A camera/light Properties number being dragged or typed: item, field
     /// key and shown value (camera_light_ui.rs).
     locator_draft: Option<(u64, &'static str, f64)>,
@@ -517,7 +514,7 @@ struct Operandi {
     click_to_start: bool,
     /// Window > MCP Bridge (mcp.rs).
     mcp: mcp::McpState,
-    /// File > Render Viewport (Cycles) (render_ui.rs).
+    /// File > Render Viewport (tetopath) (render_ui.rs).
     render: render_ui::RenderState,
     /// The Preview window (F8; preview_ui.rs).
     preview: preview_ui::PreviewState,
@@ -1519,7 +1516,6 @@ impl Operandi {
             muscle_live: Default::default(),
             backdrop_images: Default::default(),
             sky_cache: Default::default(),
-            storm_views: Default::default(),
             locator_draft: None,
             film_backs: Default::default(),
             value_presets: Default::default(),

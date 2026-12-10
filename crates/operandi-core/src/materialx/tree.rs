@@ -13,7 +13,7 @@
 //! standard-node implementations where MaterialX has the same sums), so
 //! the form says precisely what Cycles renders. Cycles renders tree
 //! materials by reading this form back (`RenderShader::compile_through_graph`
-//! in operandi-cycles).
+//! in operandi-render).
 use super::doc::{self, Element, Port};
 use crate::Result;
 use crate::Scene;

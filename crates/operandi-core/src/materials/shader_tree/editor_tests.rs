@@ -382,3 +382,113 @@ fn set_material_adds_and_updates_the_tag_group() {
     e.dispatch(Command::Undo).unwrap();
     assert!(e.scene.shader_tree.material_for_tag("Blue").is_none());
 }
+
+#[test]
+fn ensure_material_creates_the_tag_group_from_its_stored_settings() {
+    let mut e = Editor::default();
+    // A stored material with no tree group yet (a typed SDF tag).
+    e.scene.materials.insert(
+        "Wax".into(),
+        crate::Material {
+            color: [0.1, 0.2, 0.3],
+            ..Default::default()
+        },
+    );
+    assert!(e.scene.shader_tree.material_for_tag("Wax").is_none());
+    edit(&mut e, ShaderTreeEdit::EnsureMaterial { tag: "Wax".into() });
+    let tree = &e.scene.shader_tree;
+    let id = tree.material_for_tag("Wax").unwrap();
+    let NodeKind::Material(m) = &tree.get(id).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(m.diffuse_color, [0.1, 0.2, 0.3]);
+    // Its parent is the group masking the tag.
+    let group = tree.get(id).unwrap().parent.unwrap();
+    assert!(matches!(
+        &tree.get(group).unwrap().kind,
+        NodeKind::Group(g)
+            if g.tag_type == TagType::Material && g.tag == TagMask::Name("Wax".into())
+    ));
+    // Again: the same material, and the scene doesn't change (no step).
+    let before = e.scene.clone();
+    edit(&mut e, ShaderTreeEdit::EnsureMaterial { tag: "Wax".into() });
+    assert_eq!(e.scene, before);
+    // The Default tag already has its Base Material under Render.
+    edit(
+        &mut e,
+        ShaderTreeEdit::EnsureMaterial { tag: String::new() },
+    );
+    assert_eq!(e.scene, before);
+    // One undo takes the created group away; redo brings it back.
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.shader_tree.material_for_tag("Wax").is_none());
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(e.scene.shader_tree.material_for_tag("Wax"), Some(id));
+}
+
+#[test]
+fn set_material_osl_stores_clears_and_undoes_per_tag() {
+    let mut e = Editor::default();
+    let julia = crate::osl::OslShader {
+        source: "shader j(output color albedo = 0) { albedo = color(0.9, 0.5, 0.1); }".into(),
+        ..Default::default()
+    };
+    // A tag with no table entry yet (a typed SDF tag) gains one.
+    edit(
+        &mut e,
+        ShaderTreeEdit::SetMaterialOsl {
+            tag: "test".into(),
+            osl: Some(julia.clone()),
+        },
+    );
+    let stored = e.scene.material("test").expect("the tag's entry");
+    assert_eq!(stored.osl, Some(julia.clone()));
+    assert_eq!(stored.color, crate::Material::default().color);
+    // Again with the same program: the entry is unchanged. (The tree
+    // may gain the tag's group here: edit_shader_tree maps older
+    // materials into the tree on its first edit, as for every edit.)
+    let before = e.scene.material("test").cloned();
+    edit(
+        &mut e,
+        ShaderTreeEdit::SetMaterialOsl {
+            tag: "test".into(),
+            osl: Some(julia),
+        },
+    );
+    assert_eq!(e.scene.material("test"), before.as_ref());
+    // Clearing (empty source) removes the program but keeps the entry.
+    edit(
+        &mut e,
+        ShaderTreeEdit::SetMaterialOsl {
+            tag: "test".into(),
+            osl: Some(crate::osl::OslShader {
+                source: "  \n".into(),
+                ..Default::default()
+            }),
+        },
+    );
+    assert_eq!(e.scene.material("test").unwrap().osl, None);
+    // Undo brings the cleared program back; redo clears it again.
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.material("test").unwrap().osl.is_some());
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(e.scene.material("test").unwrap().osl, None);
+    // An invalid program (bad parameter) is refused whole.
+    let bad = crate::osl::OslShader {
+        source: "shader j() { }".into(),
+        parameters: std::collections::BTreeMap::from([(
+            "gain".into(),
+            crate::osl::OslParameter::Float(f64::NAN),
+        )]),
+        ..Default::default()
+    };
+    let before = e.scene.clone();
+    assert!(
+        e.dispatch(Command::ShaderTree(ShaderTreeEdit::SetMaterialOsl {
+            tag: "test".into(),
+            osl: Some(bad),
+        }))
+        .is_err()
+    );
+    assert_eq!(e.scene, before);
+}

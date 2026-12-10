@@ -3,7 +3,7 @@
 Kits are add-ons installed into the user's Kits folder and turned on in
 Kit Manager. This area reads the `kit.toml` manifest, installs kits, and
 runs what they add: importers (kit API 1), commands and Mesh Stack ops
-(kit API 2), and outside renderers (kit API 3). Kits run as helper
+(kit API 2), panels and item kinds (kit API 3). Kits run as helper
 programs in their own process; Operandi never loads their code.
 
 The app side (commands, Kit Manager, Kits menu, panels) is in
@@ -18,16 +18,14 @@ The app side (commands, Kit Manager, Kits menu, panels) is in
   helper protocol 1.
 - `kit_commands.rs`, `kit_meshop.rs`, `kit_panel.rs`, `kit_fields.rs`:
   kit API 2 (commands, mesh ops, panels and their values).
-- `kit_render.rs`, `render_snapshot.rs` ("ORS"), `kit_live.rs`,
-  `live_delta.rs`, `render_renderer.rs`: kit renderers and helper
-  protocol 2.
+- `kit_items.rs`: kit item kinds (kit API 3).
 - `kit_reference.rs`: reading reference-style kit folders and printing a
   port report (`operandi.kit.check`).
 
 ## Testing
 
 `tests/kits.rs`, `kit_commands.rs`, `kit_packages.rs`, `kit_reference.rs`,
-`kit_renderers.rs`, `kit_live.rs`, `kit_reach.rs`, `taz_kits.rs`.
+`kit_item_kinds.rs`, `taz_kits.rs`.
 
 ## Gotchas
 
@@ -36,6 +34,9 @@ The app side (commands, Kit Manager, Kits menu, panels) is in
   optional addition to protocol 1).
 - Foundry's own kits stay off-limits. A third-party kit's code may be
   reused only when its licence is GPL-compatible or its author brings it.
+- Renderer kits (`[[renderer]]`, `[hydra]`, `[[material]]`) belonged to the
+  removed renderer path; this fork renders only with tetopath and refuses
+  them.
 
 ## See also
 

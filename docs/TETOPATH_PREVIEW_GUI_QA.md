@@ -5,9 +5,9 @@ QA app: `OPERANDI_TETOPATH=1 scripts/bundle-dev.sh` (run
 at a throwaway folder — never an installed Operandi or a real user scene.
 Start from `fixtures/`-style content: one cube, one camera, one sun.
 
-Where an item compares "both engines", Cycles is not in the product picker
-(2026-12-04); the app tests drive it through the kept Cycles path, and item 6
-covers the feature-off build where Cycles is the engine.
+Cycles is gone from the product (hard fork, 2026-12-09): items that mention it
+describe an engine-parity test or an older recorded run, not a reachable UI
+choice. A build without tetopath reports that instead of switching engines.
 
 **Getting to the nodes (UIC-157):** Layout ▸ Layouts ▸ Render is the
 render-work layout. It opens the Preview window and docks the Shader Tree and
@@ -15,12 +15,12 @@ render-work layout. It opens the Preview window and docks the Shader Tree and
 selected material's nodes. Node View can also be opened anywhere with
 Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
 
-1. Open the Preview. The Engine popup lists **tetopath** in this build;
-   **Cycles** is greyed out and says "not in this build" (the Preview offers
-   tetopath only, the maintainer's call of 2026-12-04). A tetopath build opens
-   paused unless Preferences ▸ Rendering ▸ Preview ▸ Start Paused is off; the
-   status button starts the render. The picture arrives at full size and
-   refines as samples accumulate (the status strip's sample count climbs).
+1. Open the Preview. The toolbar's Engine row reads **tetopath**, this fork's
+   only renderer: there is no engine picker and no Cycles fallback. A build
+   without tetopath says so instead of switching engines. A tetopath build
+   opens paused unless Preferences ▸ Rendering ▸ Preview ▸ Start Paused is
+   off; the status button starts the render. The picture arrives at full size
+   and refines as samples accumulate (the status strip's sample count climbs).
 2. Status button: Pause holds the last picture and stops the sample count;
    Resume lets it grow again; Restart starts from the first sample. Close the
    Preview mid-render and reopen it: no stale frame, no crash.
@@ -37,41 +37,36 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
    the badge: the Engine Capabilities window lists each reason for this
    scene, what tetopath supports, and its standing limits. A clean scene
    shows "Everything in this scene is represented."
-6. (Feature-off build: `OPERANDI_CYCLES=1 OPERANDI_TETOPATH=0
-   scripts/bundle-dev.sh`.) Open the Preview: it opens on Cycles and renders;
-   the Engine popup lists tetopath greyed out with "not in this build" and a
-   tooltip saying this build has no tetopath. Preview Settings and the status
-   strip work as before.
+6. (Feature-off build: `OPERANDI_TETOPATH=0 scripts/bundle-dev.sh`.) The
+   Preview says the build doesn't include the tetopath renderer and renders
+   nothing; there is no fallback and no engine picker. Preview Settings and
+   the status strip still draw.
 7. Set Material on a tagged polygon: put a small OSL shader in **OSL Source**
    (Role Surface), press OK, and render it with tetopath. The picture uses
    the shader. Undo/redo puts the previous program back. Clear the source in
-   a second edit: the tag renders its Principled values again. (Cycles is not
-   offered by the product picker; its own tests pin the Principled result and
-   that the source is not a crash.)
+   a second edit: the tag renders its Principled values again.
 8. In the Preview header pick **LUT: ACES**, then drag **Exposure** to
    +1 EV and −1 EV: the picture brightens/darkens at once, with the sample
    count unchanged (no restart). Set LUT back to sRGB and Exposure to 0 EV,
    save a picture, and check it matches the screen.
 9. Put a plain image on a material's Base Color (an Image Map layer with its
    UVs on the mesh, or a UV Map node's scale/rotation): the tetopath picture
-   shows the image, and switching to Cycles shows the same framing and
-   colour. Change the image's Tiling to Mirror (or feed Base Color through a
+   shows the image with the same framing and colour as the parity test. Change the image's Tiling to Mirror (or feed Base Color through a
    Mix node): the ⚠ badge names the input and the picture falls back to the
    channel's constant — never a wrong texture. Put an image on Specular Ior
    Level: the badge says its texture is not linked and the surface keeps the
    constant F0.
 10. Add a Checker layer (Solid projection, Transition Width 0) to a
     material's Base Color: the tetopath picture shows the two zone colours in
-    the same cells as Cycles. Repeat with a Noise layer (Fractal): the shapes
-    differ (tetopath's own value noise) and the ⚠ badge says so. Set the
+    the expected cells. Repeat with a Noise layer (Fractal): tetopath's own
+    value noise draws it and the ⚠ badge says how it is approximated. Set the
     Checker's Transition Width above 0 and switch to a Turbulence noise: the
     badge names each and the picture falls back to the constant. Rotate and
     scale the locator: the pattern follows in both engines.
 11. Give the scene an environment with an equirectangular HDRI image layer:
-    the tetopath picture shows the same sky as Cycles, and turning the
-    environment's locator turns the picture the same way. Switch the
-    Environment Material to 2 Color Gradient: both engines show the same
-    sky/ground split. Set it to 4 Color Gradient or Physically-based
+    the tetopath picture shows the HDRI sky, and turning the environment's
+    locator turns the picture the same way. Switch the Environment Material
+    to 2 Color Gradient: the sky/ground split shows. Set it to 4 Color Gradient or Physically-based
     Daylight: the ⚠ badge says the gradient is approximated. Add a second
     environment visible only to reflections: the camera still shows the
     first, and a reflection shows the second, in both engines.
@@ -104,9 +99,9 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
 13. Light units: put a Point light 1 m above a white Lambert plane (albedo
     0.5) with Strength 16π W, so its radiant intensity is 4 W/sr, and no
     world/sun. The tetopath picture's lit value is albedo · I / (π r²) ≈ 0.64,
-    matching Cycles within noise. Repeat with a Spot of the same strength
-    (same brightness at the centre), an Area light 1×0.5 m whose radiance is
-    1, and the Sun: the two engines agree on framing and exposure. Change an
+    matching the physical formula within noise. Repeat with a Spot of the
+    same strength (same brightness at the centre), an Area light 1×0.5 m
+    whose radiance is 1, and the Sun: framing and exposure stay physical. Change an
     area light's Size and Strength together so the radiance stays fixed:
     brightness does not change. Add an elliptical area light: the ⚠ badge
     says a rectangle was used.
@@ -123,15 +118,13 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     CPU backend neither crashes nor changes the picture; set Film Scale 4×
     and confirm the picture keeps its size while edges get smoother, then
     1×. Undo each drag once and the previous value returns; save, reopen and
-    the palette shows the saved values; switch Engine to Cycles: the Kernel
-    palette hides, and the Render item's Settings tab still shows the same
-    depths and Maximum Radiance; switch back to tetopath and the Kernel
-    palette still shows the tetopath-only rows.
+    the palette shows the saved values; save, reopen and the Kernel palette
+    still shows them, with its tetopath-only rows.
 
 16. Camera lens shape: select the camera, open **Camera View** and set
     **Pixel Aspect** 2. The tetopath picture stretches the horizontal film
-    (the cube gets narrower); Cycles ignores the row, so switching engines
-    shows that difference on purpose. Set it back to 1. In
+    (the cube gets narrower); tetopath is the only engine, so the row always
+    has its effect. Set it back to 1. In
     **Camera Effects ▸ Lens Shape** turn on Depth of Field first, then set
     Aperture Aspect 2, Roundedness 1, Edge 0.3 and Central Obstruction 0.4
     with Iris Blades 0: the bokeh becomes an ellipse with a soft, donut
@@ -139,9 +132,8 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     needs a circular aperture and the donut goes. Turn Depth of Field off:
     the vignette and Seidel rows grey, and the ⚠ badge says they need a
     thin lens. Undo each edit once and the previous value returns; save,
-    reopen and the rows show the saved values. Switch to Cycles: the lens
-    shape is ignored and the badge/report says so only where the scene uses
-    it.
+    reopen and the rows show the saved values. The report names any lens
+    value tetopath cannot honour instead of silently ignoring it.
 
 17. Render Outputs and lights (Q1–Q5): add a Depth Render Output and render
     tetopath: **Options > Save Image** writes the picture and the output
@@ -153,8 +145,7 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     is not. Switch the Mode to Exclude: the sphere is lit and the cube is
     not. The status names the CPU backend it switched to; on a Mac where Metal
     is selected the same fallback happens. Put an SDF item in the included
-    group: it is lit too. Switch to Cycles with the same links: both engines
-    agree on which object is lit. Per-object **Receive Shadows** with links is
+    group: it is lit too. Per-object **Receive Shadows** with links is
     reported as a difference, not silently applied.
 
 18. SDF presentation: add a Mandelbulb from **Add Item > SDF**. The viewport
@@ -163,7 +154,7 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     front of the box and click: the mesh picks instead. Hide the item (eye
     off) and click where the box was: nothing picks. Turn on **Show Label**:
     the item's name draws over the box. The Preview's tetopath engine draws
-    the fractal inside the box; Cycles names the item as undrawn in the
+    the fractal inside the box; anything tetopath cannot draw is named in the
     capability badge/window. Set **Step Scale** to 0.5 and render: the same
     surface (the march is slower); type 1.5: the row refuses it with a message
     and the value stays as it was.
@@ -241,13 +232,13 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
 
 ## Recorded so far (2026-12-02)
 
-- Items 1 and the render part of 2 pass in the QA app: the Engine popup lists
-  tetopath enabled and Cycles greyed out (the product offers tetopath only,
-  maintainer 2026-12-04), and selecting tetopath produces a finished picture
-  with no "doesn't include Cycles" error. Confirmed both on the default scene
-  and on a shaderball `.lxo` loaded into the running app.
+- Items 1 and the render part of 2 pass in the QA app: the toolbar reads
+  **Engine: tetopath** (the product has no picker since 2026-12-09) and a
+  finished picture appears. Confirmed both on the default scene and on a
+  shaderball `.lxo` loaded into the running app.
 - Still to check in the app: Pause/Resume/Restart behaviour, the feature-off
-  Cycles fallback (item 6), no-camera refusal, camera and mesh edit restarts,
+  build's "not included" message (item 6), no-camera refusal, camera and mesh
+  edit restarts,
   the unsupported-feature badge and the capability window, the OSL rows
   (item 7), ACES + exposure (item 8), the image texture/refusal pair (item 9),
   the Checker/Noise procedural pair (item 10), the environment layers
@@ -271,11 +262,9 @@ from **Add Item > SDF**:
 - **Step Scale** 0.5 rendered the same surface as the default 0.9 (march
   silhouette IoU 0.988, mean pixel difference 1/255 from denoise). Typing 1.5
   was refused with "Step Scale must be 0.1..1" and the value stayed 0.9.
-- The Cycles half of the step is not reachable in the app: the Preview offers
-  tetopath only (`CYCLES_PREVIEW` off, maintainer 2026-12-04). The caveat that
-  names an SDF item as undrawn by Cycles is pinned by
-  `cycles_capabilities_name_the_sdf_item_it_cannot_draw`, and
-  `tetopath_is_the_default_and_only_offered_preview_engine` pins the picker.
+- The Cycles half of the step was removed with the engine on 2026-12-09
+  (hard fork): the Preview has no engine picker and no Cycles fallback.
+  `tetopath_is_the_only_preview_engine` pins the default.
 
 Not in this pass (do not check here): node graphs and plans reused across
 render jobs.
@@ -310,3 +299,158 @@ Image and procedural textures entered in M2 for Base Color and Roughness only
 from Specular Ior Level); environment layers cover a single equirectangular image,
 gradients and per-ray visibility; relief covers one UV-mapped bump or normal
 image with its amplitude/scale, and displacement is reported.
+
+### Item 27, SDF material shader nodes (2026-12-09)
+
+Not yet driven in the GUI pass; the create/select/open halves are covered by
+`open_shader_nodes_creates_the_group_and_opens_it` and the core
+`ensure_material_creates_the_tag_group_from_its_stored_settings` test.
+
+- Add an SDF item, set its Material **Name** to a new tag (e.g. `test`): the
+  note says the shader tree has no group for it and the Preview shades it
+  with the tree's defaults.
+- Click **Open Shader Nodes**: a `test` Material Group appears in the Shader
+  Tree with its Material selected, the Shader Tree panel comes forward and
+  the Node View docks under the views showing the group. Edit the Material's
+  colour in the Node View or Shader Tree: the Preview redraws the surface in
+  the new colour. One Undo removes the created group; Redo restores it.
+- Click again: the same group reopens, nothing is created.
+- With the tag empty (**Default**): the Base Material is selected in the
+  Shader Tree and the status line says a named material is needed to edit
+  nodes.
+
+### Item 28, SDF material OSL (2026-12-09)
+
+Not yet driven in the GUI pass; covered by the core/app tests and the
+ignored Metal probe `sdf_julia_osl_material_renders_on_metal`.
+
+- With a named tag on an SDF item, paste the guide's Julia surface example
+  (`reference/sdf-items.md`) into **OSL Source**, leave **OSL Role** on
+  Surface and click out of the field: the note above the rows now says the
+  material shades it with its OSL surface, and the tetopath Preview (Metal)
+  redraws the fractal coloured by the Julia iteration over `P.x`/`P.y`
+  (orange at the edges, deep blue inside). The final still shows the same
+  surface: Cycles is gone from this fork.
+- Empty the source and click out: the program is cleared (one Undo brings
+  it back).
+- Set the role to Pattern with a source present: the Preview reports the
+  pattern refusal by name instead of drawing it.
+
+### Item 29, final still through tetopath (2026-12-09)
+
+Not yet driven in the GUI pass; the CPU oracle is tested by
+`cpu_backend_renders_a_still_and_reports_progress` and the window lifecycle
+by the existing render tests.
+
+- New scene, add a cube, a camera (set as Render Camera) and a light. Render
+  > Render (F9): the Render window opens, the picture fills in as the sample
+  counter climbs, and the status ends "Rendered in … on tetopath (Metal)".
+  There is no Cycles pass anywhere in the run. Pause shows **Paused** in the
+  strip and the clock stops; Resume carries on.
+- Pause, Resume, Finish (keeps the samples so far) and Cancel (keeps
+  nothing) behave as before. Add a **Depth** Render Output and render again:
+  its picture is saved beside the beauty render.
+- The Preview pauses while the still runs and carries on afterwards.
+
+### Item 30, no region tool (2026-12-09)
+
+- The Render window has no **Render Region**, **Clear Region** or **Region**
+  control. A plain drag on a zoomed picture pans it; a click does not make a
+  region. When the scene names a region (an old saved setting), the render
+  refuses it by name instead of cropping the display.
+
+### Item 31, a build without tetopath (2026-12-09)
+
+- Run a build without `--features tetopath`: Render > Render reports that
+  the build doesn't include the tetopath renderer and opens no picture. It
+  does not fall back to Cycles. Render and Preview are still lit in the
+  menus and the Render button is enabled; neither says "no Cycles
+  renderer".
+
+### Item 32, Render Frame Range (2026-12-09)
+
+Not yet driven in the GUI pass; covered by
+`render_frame_range_writes_numbered_frames_through_the_still` and
+`cancelling_a_frame_range_stops_the_current_still`.
+
+- Animate > Render Frame Range over frames 0..2: one numbered
+  `Shot_0000.png` per frame lands in the folder, the timeline progress
+  counts up, and the status ends "Rendered 3 frames to ...".
+- Start a range on a slow scene and cancel it (timeline Cancel): the queue
+  and the frame being rendered stop, and no file appears for that frame.
+
+### Item 33, preset thumbnails (2026-12-09)
+
+Not yet driven in the GUI pass; the backdrop compositing is covered by
+`backdrop_replaces_only_where_depth_misses`.
+
+- Open the preset browser on a folder of material presets without stored
+  pictures: tiles show placeholders first and fill in with tetopath renders
+  of the cutaway ball over the grey gradient, without the window stalling.
+  Reopen the folder: the cached renders show at once.
+- Run F9 while thumbnails are rendering: the still goes first and the
+  thumbnails follow.
+
+### Item 34, matcap renders (2026-12-09)
+
+Verified on the CPU oracle outside the GUI pass (not driven in the app).
+
+- `operandi-app --render-matcap Gold out.png --hdri <sky.hdr>`: the sphere
+  fills the circle, the corners are black (alpha 0 with `--transparent`),
+  and the centre is the look's material lit by the HDRI. `--batch` writes
+  every look plus CREDITS.txt naming tetopath.
+
+### Item 35, the Tetopath layout and the Live Render strip (2026-12-10)
+
+QA app: `scripts/bundle-dev.sh`, with a fresh `OPERANDI_DEV_DATA` folder —
+never an installed Operandi or a real user scene.
+
+- Start on a fresh profile: the window opens on **Tetopath**, the first and
+  starred layout in Layout ▸ Layouts and in the Layouts pie. The Live Render
+  strip runs along the top; Preview is the front tab of the centre group,
+  3D View behind it; Shader Tree sits above Properties on the right;
+  Schematic / Node View / Command History run under the centre.
+- Strip **Live**: the Preview opens and starts even with Start Paused on;
+  the dot turns orange and the sample count climbs. **Stop** closes the
+  Preview and the dot goes grey. Pressing Pause/Resume on the strip and in
+  the Preview window keeps both in step.
+- Turn strip **Auto** off, move the cube: the picture holds. Click **Sync**:
+  the picture rebuilds and "Preview synced from the scene" shows for a few
+  seconds. Turn Auto on and move the cube: the picture restarts by itself.
+- Paint enough of the Preview to have a picture, click **Snapshot**: one
+  numbered file lands in the Renders folder, the Render window history gains
+  it, and the strip shows "Snapshot saved …". Snapshot never restarts the
+  render; with no picture the button is greyed and says why.
+- Strip **Exposure** matches the Preview toolbar; **Quality** picks
+  Draft/Normal/Extended/High, the Preview restarts at the new stop, and a
+  hand-tuned sample count shows "Quality: Custom". Preview Settings shows
+  the same three rows; a final render keeps the Render item's values.
+- Switch to **Model** and back: the layout and its front tabs return.
+  Restart the app: it still opens on Tetopath. An existing profile that had
+  another layout does not jump to Tetopath.
+- Narrow the window: the strip wraps to a second row instead of clipping a
+  control. A build without the `tetopath` feature opens the layout with the
+  Preview's "not included" state and a disabled strip, not a crash.
+
+### Phase 7 verification, outside the app (2026-12-10)
+
+The automated half of Phase 7 is green; the items above still need a person
+at the screen. Run on an Apple M4 (Metal 4) with the feature build:
+
+- `metal_backend_renders_a_still`, `metal_publishes_progressive_frames`,
+  `sdf_julia_osl_material_renders_on_metal` and
+  `metal_backend_renders_a_large_mesh` (131,072 triangles at 64x64 / 2 spp,
+  216 ms) pass with `--ignored`.
+- The 1080p `preview_performance_sweep` reaches 16 frames at 512 spp
+  (first frame 77.8 ms cold, 29.8 ms warm, about 224 ms between frames), and
+  `preview_repeated_starts_do_not_grow_memory` passes.
+- `denoise_sweep` shows MetalFX working; `auto` falls back to the bilateral
+  filter because this dylib has no OIDN support compiled in.
+- Frame range, AOVs/EXR and the build-without-tetopath refusal have
+  automated tests; items 29, 31, 32 and 33 are those same paths in the app.
+- The release app built with `--features tetopath` ran
+  `--render-matcap Gold ... --hdri fixtures/usd/usd_t1/sky.hdr` at 128 px and
+  wrote its picture through tetopath Metal, with no Cycles library in the
+  build (item 34's CLI path, now on the product backend).
+- Still to do: a launch on a signed, notarized build on a clean machine
+  (this machine has only an Apple Development certificate).

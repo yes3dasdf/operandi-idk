@@ -21,6 +21,7 @@ pub mod live;
 pub mod packet;
 pub mod preview;
 pub mod scene;
+pub mod still;
 
 /// Version of the C interface this crate speaks (OT_ABI_VERSION in ot.h).
 pub const OT_ABI_VERSION: i32 = 4;
@@ -224,13 +225,13 @@ impl AovChannel {
 /// The tetopath data pass behind a Cycles pass (Q2). Only Depth, Normal and
 /// Diffuse Color have a Render Output the Preview can fill from its AOVs;
 /// the packet names the other passes it cannot produce and leaves them out.
-pub fn aov_channel(pass: operandi_cycles::Pass) -> Option<AovChannel> {
+pub fn aov_channel(pass: operandi_render::Pass) -> Option<AovChannel> {
     match pass {
-        operandi_cycles::Pass::Depth => Some(AovChannel::Depth),
-        operandi_cycles::Pass::Normal => Some(AovChannel::Normal),
+        operandi_render::Pass::Depth => Some(AovChannel::Depth),
+        operandi_render::Pass::Normal => Some(AovChannel::Normal),
         // tetopath's albedo is the surface's linear base colour, which is
         // what the Diffuse Color output reads.
-        operandi_cycles::Pass::DiffuseColor => Some(AovChannel::Albedo),
+        operandi_render::Pass::DiffuseColor => Some(AovChannel::Albedo),
         _ => None,
     }
 }
@@ -1265,7 +1266,7 @@ f 4 5 8
     fn camera_framing_matches_the_view() {
         use crate::scene::{CameraSpec, camera_item};
         use glam::DVec3;
-        use operandi_cycles::View;
+        use operandi_render::View;
         use serde_json::Value;
 
         use_installed_resources();
@@ -1284,7 +1285,7 @@ f 4 5 8
             aspect: 1.0,
             film_width_m: 0.036,
             lens_distortion: 0.0,
-            lens: operandi_cycles::LensShape::default(),
+            lens: operandi_render::LensShape::default(),
             clipping: false,
         })
         .expect("translate the camera");
@@ -1383,7 +1384,7 @@ f 4 5 8
     fn pixel_aspect_widens_the_horizontal_film() {
         use crate::scene::{CameraSpec, camera_item};
         use glam::DVec3;
-        use operandi_cycles::{LensShape, View};
+        use operandi_render::{LensShape, View};
         use serde_json::Value;
 
         use_installed_resources();

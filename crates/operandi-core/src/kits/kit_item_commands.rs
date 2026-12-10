@@ -22,12 +22,6 @@ impl Editor {
                 self.next_item_id = self.scene.next_id;
                 "New Kit Item"
             }
-            Command::AddKitMaterial { kind, selected } => {
-                let kind = crate::kits::kit_materials::kind(&kind)
-                    .ok_or_else(|| format!("No turned-on kit has material type {kind}"))?;
-                crate::kits::kit_materials::add(&mut self.scene.shader_tree, &kind, selected)?;
-                "Add Kit Material"
-            }
             Command::SetKitItemValue { item, key, value } => {
                 self.scene.set_kit_item_value(item, &key, value)?;
                 "Kit Item Value"

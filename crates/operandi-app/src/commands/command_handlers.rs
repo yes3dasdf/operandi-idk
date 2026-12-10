@@ -835,7 +835,6 @@ fn build() -> Commands {
     menu_answers(&mut r);
     texture_tools(&mut r);
     answers(&mut r);
-    kit_downloads_and_libraries(&mut r);
     #[cfg(feature = "painting")]
     crate::painting::register(&mut r);
     r
@@ -852,16 +851,6 @@ fn key_commands(r: &mut Commands) {
         ],
         |a, c| a.key_command(c.entry.name, c.rest),
     );
-}
-
-/// Get Arnold Kit… (`operandi.kit.get`, kit_get_ui.rs) and the renderer
-/// library folders (`operandi.kit.libraryFolder`,
-/// kit_library_preferences.rs).
-fn kit_downloads_and_libraries(r: &mut Commands) {
-    on_words(r, &["operandi.kit.get"], |a, c| a.kit_get_command(c.rest));
-    on_words(r, &["operandi.kit.libraryFolder"], |a, c| {
-        a.kit_library_folder_command(c.rest)
-    });
 }
 
 /// Texture > Atlas Unwrap..., the bakes and Pad Texture to UVs...: the
@@ -939,16 +928,15 @@ fn menu_answers(r: &mut Commands) {
         history_state(a, HistoryAction::Redo, "Redo")
     })
     .unwrap_or_else(|e| panic!("{e}"));
-    r.answer("render", |_, _| {
+    r.answer("render", |a, _| {
         CommandState::unless(crate::unavailable::unless(
-            operandi_cycles::available(),
-            NO_CYCLES,
+            !a.render.busy(),
+            "A render is already running",
         ))
     })
     .unwrap_or_else(|e| panic!("{e}"));
     r.answer("Preview", |a, _| CommandState {
-        unavailable: crate::unavailable::unless(operandi_cycles::available(), NO_CYCLES)
-            .map(str::to_owned),
+        unavailable: None,
         on: a.preview.open,
         title: None,
     })
@@ -1022,7 +1010,7 @@ fn set_flag(a: &mut Operandi, rest: &str, flag: fn(&mut Operandi) -> &mut bool) 
 /// scene and project entries, Input Map, the polygon tag type and lasso
 /// style, View's view flags, Window's entries). Each entry ran this code
 /// straight from the menu before.
-fn menu_commands(r: &mut Commands) {
+fn scene_and_project_commands(r: &mut Commands) {
     on_words(r, &["operandi.scene.current"], |a, c| {
         match index_word(c.rest).filter(|i| *i < a.scenes.tabs.len()) {
             Some(i) => {
@@ -1119,6 +1107,9 @@ fn menu_commands(r: &mut Commands) {
     on(r, &["operandi.inputMap"], |a, _| {
         a.open_input_map();
     });
+}
+
+fn view_and_panel_commands(r: &mut Commands) {
     on_words(
         r,
         &["operandi.select.polygonTagType"],
@@ -1145,13 +1136,6 @@ fn menu_commands(r: &mut Commands) {
     });
     on_words(r, &["operandi.lasso.within"], |a, c| {
         set_flag(a, c.rest, |a| &mut a.lasso_within)
-    });
-    on_words(r, &["operandi.view.hydra"], |a, c| match on_word(c.rest) {
-        Ok(on) => {
-            let now = on.unwrap_or(!a.storm_on(a.active_view));
-            a.set_storm(now);
-        }
-        Err(e) => a.status = e,
     });
     on_words(r, &["operandi.view.showLocked"], |a, c| {
         set_flag(a, c.rest, |a| &mut a.show_locked)
@@ -1190,6 +1174,75 @@ fn menu_commands(r: &mut Commands) {
             a.status = error;
         }
     });
+}
+
+fn shader_node_commands(r: &mut Commands) {
+    on_words(r, &["operandi.sdfMaterial.showNodes"], |a, c| {
+        let item_id = named_word(c.rest, "item", 0).and_then(|w| w.parse().ok());
+        let material = item_id
+            .and_then(|id| a.editor.scene.item(id))
+            .or_else(|| a.editor.scene.active())
+            .and_then(|item| item.sdf.as_ref())
+            .map(|sdf| sdf.material.clone());
+        match material {
+            Some(material) => a.open_sdf_material_nodes(&material),
+            None => {
+                a.status =
+                    "Select an SDF item, or name one: operandi.sdfMaterial.showNodes item:<id>"
+                        .into()
+            }
+        }
+    });
+    // The Shader Tree's Shader Nodes button and the one command behind it:
+    // a polygon tag, an SDF item's tag, or the selected Shader Tree row.
+    on_words(r, &["operandi.material.showNodes"], |a, c| {
+        let item_id = named_word(c.rest, "item", 0).and_then(|w| w.parse().ok());
+        let tag = named_word(c.rest, "tag", 0).or_else(|| {
+            item_id
+                .and_then(|id| a.editor.scene.item(id))
+                .and_then(|item| {
+                    if let Some(sdf) = &item.sdf {
+                        Some(sdf.material.clone())
+                    } else {
+                        item.mesh
+                            .faces
+                            .first()
+                            .map(|face| face.material.clone())
+                            .filter(|_| item.is_mesh())
+                    }
+                })
+        });
+        if let Some(tag) = tag {
+            a.open_material_nodes(&tag);
+            return;
+        }
+        // No tag named: a Shader Tree selection opens its own Material
+        // Group without needing a tag; anything else follows the active
+        // item's material.
+        let selected_group =
+            a.shading.selected.last().copied().and_then(|id| {
+                crate::node_view_open::enclosing_group(&a.editor.scene.shader_tree, id)
+            });
+        if let Some(group) = selected_group {
+            a.open_group_nodes(group);
+            a.graph_window.reveal_shader_tree = true;
+            return;
+        }
+        match a.shader_nodes_target() {
+            Some(tag) => a.open_material_nodes(&tag),
+            None => {
+                a.status = "Shader Nodes: select a Shader Tree material or group, or an item \
+                    with a material (polygon or SDF)"
+                    .into()
+            }
+        }
+    });
+}
+
+fn menu_commands(r: &mut Commands) {
+    scene_and_project_commands(r);
+    view_and_panel_commands(r);
+    shader_node_commands(r);
     on_words(r, &["operandi.window.frameTime"], |a, c| {
         set_flag(a, c.rest, |a| &mut a.show_frame_time)
     });
@@ -1355,16 +1408,7 @@ fn handle_style_named(rest: &str) -> Option<crate::handle_preferences::HandleDet
 /// View's answers (menus as forms): the active view's state, as the
 /// old View menu read it.
 fn view_answers(r: &mut Commands) {
-    let lit: [(&str, StateHandler); 7] = [
-        ("operandi.view.hydra", |a, _| {
-            if crate::storm_view::available().is_some() {
-                CommandState::lit(a.storm_on(a.active_view))
-            } else {
-                CommandState::unless(Some(
-                    "Needs the Hydra kit, on, on a computer it runs on (the Mac for now)",
-                ))
-            }
-        }),
+    let lit: [(&str, StateHandler); 6] = [
         ("operandi.view.showLocked", |a, _| {
             CommandState::lit(a.show_locked)
         }),
@@ -1537,9 +1581,6 @@ fn select_answers(r: &mut Commands) {
     })
     .unwrap_or_else(|e| panic!("{e}"));
 }
-
-/// Why Render and Preview are greyed in a build without Cycles.
-pub(crate) const NO_CYCLES: &str = "This build has no Cycles renderer";
 
 fn form_editor(r: &mut Commands) {
     on_words(r, FORM_COMMANDS, |a, c| {
@@ -2218,6 +2259,7 @@ fn snapping_and_view_phrases(r: &mut Commands) {
     on(r, &["render"], |a, _| a.render_key());
     on(r, &["open render window"], |a, _| a.open_render_window());
     on(r, &["preview"], |a, _| a.open_preview());
+    on(r, &["preview snapshot"], |a, _| a.preview_snapshot());
     on(r, &["frame selection"], |a, _| a.frame(true));
     on(r, &["zoom in"], |a, _| a.zoom_step(true));
     on(r, &["zoom out"], |a, _| a.zoom_step(false));

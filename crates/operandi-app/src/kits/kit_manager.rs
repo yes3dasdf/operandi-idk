@@ -28,8 +28,6 @@ pub(crate) struct KitManager {
     listing: Option<Vec<FoundKit>>,
     install: Option<InstallAsk>,
     ask: Option<Ask>,
-    /// Get Arnold Kit… downloads (kit_get_ui.rs).
-    pub(crate) get: crate::kits::kit_get_ui::KitGet,
 }
 
 /// The install dialog for one package.
@@ -94,13 +92,6 @@ pub(crate) fn kit_adds(m: &KitManifest) -> Vec<String> {
         let names: Vec<String> = m.commands.iter().map(|c| c.name.clone()).collect();
         adds.push(format!("commands {}", names.join(", ")));
     }
-    if !m.renderers.is_empty() {
-        let labels: Vec<&str> = m.renderers.iter().map(|r| r.label.as_str()).collect();
-        adds.push(format!(
-            "renderers {} (Render item > Renderer)",
-            labels.join(", ")
-        ));
-    }
     if let Some(py) = &m.python
         && !py.commands.is_empty()
     {
@@ -151,7 +142,6 @@ pub(crate) fn kit_adds_counted(m: &KitManifest) -> Vec<String> {
     let mut adds: Vec<String> = [
         count(types, "import file type", "import file types"),
         count(m.commands.len(), "command", "commands"),
-        count(m.renderers.len(), "renderer", "renderers"),
         count(python, "Python command", "Python commands"),
         count(m.meshops.len(), "mesh operation", "mesh operations"),
         count(m.menus.len(), "menu entry", "menu entries"),
@@ -315,7 +305,6 @@ impl Operandi {
 
     /// One frame of the open kit dialog, if any.
     pub(crate) fn kit_manager_dialogs(&mut self, ctx: &Context) {
-        self.poll_kit_get();
         if let Some(mut ask) = self.kit_manager.install.take() {
             let outcome = self.show_form(ctx, &mut ask.dialog);
             self.kit_manager.install = Some(ask);

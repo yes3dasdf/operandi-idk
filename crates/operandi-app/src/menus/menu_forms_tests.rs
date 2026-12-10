@@ -379,14 +379,8 @@ fn check_snapshot(id: &str, golden: &str) {
         std::fs::write(path, &now).unwrap();
         return;
     }
-    // Snapshots are taken without Cycles; a build with it (merge-check,
-    // the nightly run) has the render lines lit instead of greyed.
-    let without_cycles = golden.replace(" (greyed: This build has no Cycles renderer)", "");
-    let golden = if cfg!(feature = "cycles") {
-        without_cycles.as_str()
-    } else {
-        golden
-    };
+    // Render and Preview are lit in every build (a build without tetopath
+    // opens the window and says the renderer isn't included).
     if now != golden {
         let diff: Vec<String> = now
             .lines()

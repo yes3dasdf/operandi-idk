@@ -434,7 +434,7 @@ impl<'a> Tx<'a> {
     fn add(&mut self, cycles: &'static str, name: &str) -> R<usize> {
         if self.nodes.len() >= MAX_NODES {
             return Err(problem(format!(
-                "A MaterialX material can generate at most {MAX_NODES} Cycles nodes"
+                "A MaterialX material can generate at most {MAX_NODES} shader nodes"
             )));
         }
         self.nodes.push(FlatNode {
@@ -1356,7 +1356,7 @@ impl<'a> Tx<'a> {
                     self.set(noise, "Detail", FlatValue::Float(0.));
                 }
                 self.notes.push(format!(
-                    "{name}: MaterialX {cat} rendered as Cycles noise (a different pattern)"
+                    "{name}: MaterialX {cat} rendered as procedural noise (a different pattern)"
                 ));
                 // Cycles' noise runs 0..1 around 0.5; MaterialX's -1..1
                 // around 0, times amplitude, plus pivot.
@@ -1823,12 +1823,12 @@ impl<'a> Tx<'a> {
         ] {
             if !is_all(&g(p), default) {
                 self.notes
-                    .push(format!("{name}: {} has no Cycles slot; left out", p.name()));
+                    .push(format!("{name}: {} has no shader slot; left out", p.name()));
             }
         }
         if !is_all(&g(TransmissionScatter), 0.) {
             self.notes.push(format!(
-                "{name}: transmission_scatter has no Cycles slot; left out"
+                "{name}: transmission_scatter has no shader slot; left out"
             ));
         }
         Ok(link(b, "BSDF", 0))

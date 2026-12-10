@@ -155,9 +155,6 @@ pub(crate) enum Purpose {
     ViewerLoad,
     /// Preferences > Rendering > Recent Frames Folder (IV-12).
     RecentFramesFolder,
-    /// Preferences > Rendering > Renderer Libraries: library `0` of
-    /// `kit_hydra::library_checks` (kit_library_preferences.rs).
-    KitLibraryFolder(usize),
     ImportColorScheme,
     ExportColorScheme,
     /// The photometry file for light item `0`.
@@ -802,7 +799,6 @@ impl crate::Operandi {
             Purpose::ViewerSave(d) => self.viewer_save_to(&path, d),
             Purpose::ViewerLoad => self.viewer_load(&path),
             Purpose::RecentFramesFolder => self.set_recent_frames_folder(Some(path)),
-            Purpose::KitLibraryFolder(i) => self.kit_library_folder_chosen(i, path),
             Purpose::ImportColorScheme => self.import_color_scheme(&path),
             Purpose::ExportColorScheme => self.export_color_scheme(path),
             Purpose::Photometry(item) => {

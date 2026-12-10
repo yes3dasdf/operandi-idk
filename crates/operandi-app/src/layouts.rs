@@ -48,6 +48,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use toolbox::{Category, ToolSet};
 
+/// The layout a fresh install opens (LAY-22, UIC-190): the recommended
+/// Tetopath workspace (Phase 6 of docs/additions/tetopath-layout-restructure.md,
+/// provisional). Existing profiles are untouched: `start_layouts` opens
+/// whatever the state file says, so only a new install sees this.
+pub(super) const FIRST_RUN_LAYOUT: &str = "Tetopath";
+
 /// The built-in layout files (LAY-75): every `*.json` in `assets/layouts`,
 /// listed by build.rs.
 pub(super) const SHIPPED: &[(&str, &str)] =
@@ -357,7 +363,12 @@ pub(super) struct Layouts {
 
 impl Default for Layouts {
     fn default() -> Self {
-        Self::read(&shipped(), None)
+        // A headless app (tests) starts in the built-in Model arrangement
+        // before `start_layouts` picks the first-run layout; its name says
+        // so, so a switch away and back restores this arrangement (LAY-33).
+        let mut layouts = Self::read(&shipped(), None);
+        layouts.current = "Model".into();
+        layouts
     }
 }
 
@@ -485,7 +496,9 @@ impl Layouts {
             (a.doc().order, a.name().to_lowercase()).cmp(&(b.doc().order, b.name().to_lowercase()))
         });
         let current = list
-            .first()
+            .iter()
+            .find(|e| e.name().eq_ignore_ascii_case(FIRST_RUN_LAYOUT))
+            .or_else(|| list.first())
             .map(|e| e.name().to_owned())
             .unwrap_or_default();
         let stars = list
@@ -706,7 +719,12 @@ impl Operandi {
                 .filter_map(|(n, l)| Some((self.layouts.find(n)?.name().to_owned(), *l)))
                 .collect();
         }
-        let Some(first) = self.layouts.list.first().map(|e| e.name().to_owned()) else {
+        let Some(first) = self
+            .layouts
+            .find(FIRST_RUN_LAYOUT)
+            .or_else(|| self.layouts.list.first())
+            .map(|e| e.name().to_owned())
+        else {
             self.refresh_bindings();
             return;
         };
@@ -725,22 +743,32 @@ impl Operandi {
                 self.layouts.note_shown(&current);
             }
             None => {
-                self.layouts.current = first.clone();
-                self.layouts.note_shown(&first);
                 let paths = self.environment.paths();
                 let old = [paths.view_layout(), paths.view_displays(), paths.layout()]
                     .iter()
                     .any(|p| p.is_file());
-                if old
-                    && self
-                        .layouts
-                        .find(&first)
-                        .is_some_and(|entry| entry.name() == "Model" && entry.user.is_none())
-                {
-                    // The old loaders, unchanged: Model looks as before.
-                    self.load_views();
-                    self.layouts.migrating = true;
+                // An existing profile keeps its arrangement: its old layout
+                // files become Model unchanged. The recommended first-run
+                // layout only applies to a truly new install (Phase 6).
+                let model = self
+                    .layouts
+                    .find("Model")
+                    .map(|e| (e.name().to_owned(), e.user.is_none()));
+                if old && let Some((name, shipped_only)) = model {
+                    self.layouts.current = name.clone();
+                    self.layouts.note_shown(&name);
+                    if shipped_only {
+                        // The old loaders, unchanged: Model looks as before.
+                        self.load_views();
+                        self.layouts.migrating = true;
+                    } else {
+                        let status = self.status.clone();
+                        self.open_layout_file(&name);
+                        self.status = status;
+                    }
                 } else {
+                    self.layouts.current = first.clone();
+                    self.layouts.note_shown(&first);
                     let status = self.status.clone();
                     self.open_layout_file(&first);
                     self.status = status;

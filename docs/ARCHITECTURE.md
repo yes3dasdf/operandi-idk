@@ -13,7 +13,8 @@ older design notes are in [Operandi_Architecture_v0_1.md](Operandi_Architecture_
 | `operandi-app` | The egui/eframe application: panels, toolbox, Tool Properties, viewport input and wgpu drawing, menus, preferences, dialogs, OS windows. Turns input into core commands and draws the result. | 176k lines |
 | `operandi-files` | The one safe file writer: a unique temporary beside the file, synced, then renamed over it. Scenes, images, exports and bakes save through it. | 0.1k lines |
 | `operandi-layout` | The workspace layout model: panes in splits and tab groups, torn-off windows, saved layouts. Panes are named, not tied to widgets. | 2k lines |
-| `operandi-cycles` | Final renders through Cycles (Blender's path tracer, Apache-2.0) as a C++ library behind a small C interface (`cycles/operandi_cycles.h`). Off unless built with `--features cycles`. | 10k lines + C++ |
+| `operandi-render` | The neutral scene packet every renderer reads: meshes, shaders, lights, environment and Settings. No renderer, no C++ (the Cycles bridge that used to live here is gone). | 5k lines |
+| `operandi-tetopath` | The renderer: turns the packet into tetopath's plan and drives it through a small C ABI (`native/ot.h`). Only built with `--features tetopath`. | 5k lines + C ABI |
 | `operandi-uv` | UV unwrapping and packing, a port of Blender's UV parametrizer, packer and SLIM solver (GPL-2.0-or-later / MPL-2.0). | 7k lines |
 | `operandi-usd` | USD export through OpenUSD: the prims are planned in Rust, and a C++ bridge (`bridge/`, built by `scripts/build-usd.sh`, the `usd` feature) writes them. Part of the bridge is Blender-derived. | 1k lines + C++ |
 | `operandi-alembic` | Alembic read and write through a small C shim over the vendored Alembic library (BSD-3-Clause). | <1k lines + C++ |
@@ -22,7 +23,7 @@ older design notes are in [Operandi_Architecture_v0_1.md](Operandi_Architecture_
 
 Outside the crates: `vendor/egui-winit` (a patched egui-winit for keypad
 keys), `tools/operandi-icons` (the Python icon generator), `tools/blender-export`
-(a Blender-side material exporter), `scripts/` (bundles, Cycles and release
+(a Blender-side material exporter), `scripts/` (bundles and release
 builds) and `fixtures/` (original test scenes).
 
 ## How an edit flows
@@ -121,15 +122,18 @@ builds) and `fixtures/` (original test scenes).
   guard test (`tool_speed_guard_tests.rs`) keep each drag frame under about
   16 ms on a 16k-polygon mesh.
 
-## Rendering with Cycles
+## Rendering with tetopath
 
-`operandi-cycles` builds Cycles at a pinned commit (`scripts/build-cycles.sh`)
-into `liboperandi_cycles`, which the Rust side links when the `cycles`
-feature is on. The app syncs the scene into a kept Cycles session (meshes in
-local space, instanced by key, materials from the shader tree) and streams
-progressive renders back. The C structs are versioned: change
-`operandi_cycles.h` and you bump `OC_ABI_VERSION` there and in
-`operandi-cycles/src/lib.rs`. See [CYCLES_SYNC_GUI_QA.md](CYCLES_SYNC_GUI_QA.md)
+The neutral scene packet lives in `operandi-render` (`RenderMesh`,
+`RenderShader`, `Settings`, lights, environment, outputs and
+`scene_meshes*`). `operandi-tetopath` turns that packet into tetopath's
+plan and drives the renderer through its C interface: the Preview, final
+stills, frame ranges, thumbnails and the icon studio all use the same
+packet and loop. tetopath is linked only with the `tetopath` feature;
+a build without it reports that the renderer is missing instead of
+falling back. The interface is versioned: change `native/ot.h` and bump
+both ABI numbers, then rebuild the dylib with
+`scripts/build-tetopath.sh`. See [RENDERING.md](RENDERING.md)
 and [RELEASE_BUILDS.md](RELEASE_BUILDS.md).
 
 ## Scripting and AI agents
@@ -149,20 +153,14 @@ lines Operandi already runs (`kit_commands` in core, registered through
 `Registry::register_kit`). Kits written for the reference app (an
 `index.cfg` folder) can be installed and read by `operandi.kit.check`,
 which prints a port report without running anything (`kit_reference` in
-core). Kit API 3 adds outside renderers: the Render item's Renderer
-choice comes from one table of built-in and kit renderers (`kit_render` in
-core), and for each frame a helper program reads a render snapshot ("ORS",
-`render_snapshot` in core, built from the Cycles hand-off's own data by
-`snapshot.rs` in operandi-cycles) and writes pictures that go through the
-usual output and save path (`kit_renderer.rs`). API 3 kits can also add
-item kinds (`kit_items` in core): one table of turned-on kinds that
-`item.create`, the Properties Kit Item tab, `item.channel` and the scene
-snapshot read; the item itself is the `KitItem` that already loaded
-without its kit (`kit_item.rs`). Kit materials (`kit_materials`) are
-Material layers in a stand-in colour carrying the same data in
-`LayerExtras::kit`, so the shader evaluation needs no new layer kind;
-the snapshot names each tag's topmost one. [KITS.md](KITS.md) is the
-contract.
+core). Kit API 3 adds item kinds (`kit_items` in core): one table of
+turned-on kinds that `item.create`, the Properties Kit Item tab,
+`item.channel` and the scene snapshot read; the item itself is the
+`KitItem` that already loaded without its kit (`kit_item.rs`). The old
+renderer-kit parts of API 3 (`[[renderer]]`, `[hydra]` and
+`[[material]]`) belonged to the removed renderer path and are refused;
+`LayerExtras::kit` still reads a kit material saved by an older scene so
+that scene opens unchanged. [KITS.md](KITS.md) is the contract.
 
 ## Where the specs fit
 

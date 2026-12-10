@@ -138,7 +138,7 @@ claude mcp add operandi-live -- /path/to/target/debug/operandi-mcp --attach
 | `pointer_stroke` | app only: press, drag and release in a viewport, one point per frame (below); answered after the release | scripted pointer events in `raw_input_hook` (`commands/mcp_pointer.rs`) |
 | `viewport_capture` | app only: PNG of the active view (current, a named view, or through a camera), saved and returned as an image | eframe screenshot, cropped to the view |
 | `render_settings_get` / `render_settings_set` | render settings: samples, denoise, adaptive threshold (scene, saved, native version 27), render camera resolution, and the Final Color output's exposure, white level, ISO and gamma; one undo step | `SetRenderSettings`, `EditCamera`, `ShaderTreeEdit::SetOutput` |
-| `render` / `render_status` | app only: Cycles render to a file at a chosen size and sample count; the answer returns the picture as an image (`include_image`, default true; `max_size`, default 1024 px longest side), as `viewport_capture` does; `render_status` gives progress and the last result, and its picture with `include_image: true` | Render > Render Viewport |
+| `render` / `render_status` | app only: tetopath render to a file at a chosen size and sample count; the answer returns the picture as an image (`include_image`, default true; `max_size`, default 1024 px longest side), as `viewport_capture` does; `render_status` gives progress and the last result, and its picture with `include_image: true` | Render > Render Viewport |
 | `undo` / `redo` | `count` steps; refuses more than the stack holds | `Undo` / `Redo` |
 | `pymeshop_list` / `pymeshop_get` | every Python Mesh Op (`op:<item>:<op>`, approved, channels, state); one in full: code, channels, error with traceback, printed text, input and result counts; `include_help` adds the scripting contract | reads `Scene`, `Runtime::current`, `Runtime::op_result` |
 | `pymeshop_validate` | syntax and sandbox check of a script without running it: issues with lines, `refused`, declared and used channels | `meshop_python::check` |
@@ -1477,7 +1477,7 @@ used in the app; `primitive_add` always starts from the Reset values.
   - `from` (integer, required): The source mesh item.
 - **`operandi.eval.graph`** — Read the evaluation graph as JSON: nodes (id, kind time/channel/field/transform/shownMesh, item, name, label, dirty) and edges [from, to] (to reads from). item limits it to one item's nodes and the edges touching them.
   - `item` (integer): Only this item's nodes.
-- **`operandi.render.frameRange`** — Render frames start..end (default the current range) with Cycles into folder (default the project's renders/) as <name>_0000.png; needs the running app. operandi.anim.query reports progress (job).
+- **`operandi.render.frameRange`** — Render frames start..end (default the current range) with tetopath into folder (default the project's renders/) as <name>_0000.png; needs the running app. operandi.anim.query reports progress (job).
   - `start` (number): First frame (default the current range's).
   - `end` (number): Last frame (default the current range's).
   - `range` (string): current (default) or scene: which range start and end default to.
@@ -1703,9 +1703,6 @@ used in the app; `primitive_add` always starts from the Reset values.
   - `image` (string, required): Scene image name or file path, or "none".
   - `name` (string): Not supported yet (the map's name); leave it out.
   - `layer` (integer, required): The Image Map layer's id.
-- **`operandi.shader.create`** — Add a kit's material (a renderer-owned material) to the Shader Tree.
-  - `type` (string, required): The kit material type, <kit id>.<name>.
-  - `layer` (integer): The selected layer it is placed relative to.
 - **`texture.delete`** — Delete a texture layer (Shader Tree or environment) and its unshared Texture Locator.
   - `item` (integer, required): The texture layer's id.
 - **`texture.setLocator`** — Set a texture layer's Texture Locator item (or none).
@@ -1834,15 +1831,6 @@ used in the app; `primitive_add` always starts from the Reset values.
 - **`hide.invert`** — Swap which elements of the active mesh are hidden, one undo step. No arguments.
 - **`unhide`** — Show every hidden element of the selected meshes (every mesh when none is selected), one undo step. No arguments.
 - **`operandi.render.addPerLightOutputs`** — Add one Light Path Expressions Render Output per renderable light, skipping lights that already have one. No arguments.
-- **`operandi.render.renderer`** — Set the scene's renderer to name (cycles, or a kit renderer's full id <kit>.<name>); name ? reads it.
-  - `name` (string, required): The renderer id, or ? to read it.
-- **`operandi.render.renderers`** — List the renderers as JSON: id, label, kit, available, missing, outputs. No arguments.
-- **`operandi.render.rendererSetting`** — Set one of the scene's kit renderer's own settings: key is the setting's key, value its new value (true/false, a number or text, as the setting takes). Without value, list the settings as JSON or read key's value.
-  - `key` (string): The setting's key (from the list).
-  - `value` (string): The new value; leave out to read.
-- **`operandi.render.snapshot`** — Write the render snapshot (scene.json, scene.bin, materials/) for the current frame or frame into the folder path, without rendering. Needs a render camera.
-  - `path` (string, required): The folder to write (made if needed).
-  - `frame` (number): The frame (default the current one).
 - **`operandi.passGroup.create`** — Create a render pass group, one undo step; it becomes the group the pass table shows.
   - `name` (string): Its name (default Passes).
   - `channels` (string): item:name, layer:id:name or scene:name, comma separated (default the channel selection).
@@ -1909,7 +1897,7 @@ used in the app; `primitive_add` always starts from the Reset values.
   - `pass` (string, required): Pass id, or name with group.
   - `group` (string): Group for a pass name.
   - `channel` (string, required): item:name, layer:id:name or scene:name.
-- **`operandi.pass.render`** — Render passes one after another with Cycles, each to <name>_<pass>.<format>; the passes active before come back at the end. The app runs it; cancel:true stops after the current picture.
+- **`operandi.pass.render`** — Render passes one after another with tetopath, each to <name>_<pass>.<format>; the passes active before come back at the end. The app runs it; cancel:true stops after the current picture.
   - `group` (string): Group id or name (default the current group).
   - `passes` (string): Pass ids or names (default every pass whose Render is on).
   - `all` (boolean): Every pass of the group.

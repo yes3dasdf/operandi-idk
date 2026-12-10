@@ -11,7 +11,7 @@ use operandi_core::render_outputs::{
     murmur3_32,
 };
 use operandi_core::shader_tree::{NewLayer, OutputEffect};
-use operandi_cycles::{Image, Pass, RenderControl, RenderMesh, Settings};
+use operandi_render::{Image, Pass, RenderControl, RenderMesh, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 

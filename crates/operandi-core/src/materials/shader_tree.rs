@@ -4,7 +4,7 @@
 //! layer. This slice is the data model only: item types, their channels,
 //! order and parenting, the default tree, and the edits the Shading panel
 //! makes. Nothing here renders yet; compiling the tree into Cycles shaders
-//! is ST-4 (TODO in `operandi-cycles`).
+//! is ST-4 (TODO in `operandi-render`).
 //!
 //! Layout: `nodes` is one flat list. A node's `parent` is `None` when it
 //! sits directly under the Render root, else the id of a Group or Folder.

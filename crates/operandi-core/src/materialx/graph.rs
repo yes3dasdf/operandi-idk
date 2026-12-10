@@ -92,7 +92,7 @@ pub fn preset(
     };
     scene.validate()?;
     let mut notes = vec![format!(
-        "{name}: kept as a MaterialX graph ({} Cycles nodes)",
+        "{name}: kept as a MaterialX graph ({} shader nodes)",
         translated.graph.nodes.len()
     )];
     notes.extend(translated.notes);

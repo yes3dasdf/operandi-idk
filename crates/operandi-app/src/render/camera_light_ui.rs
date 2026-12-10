@@ -2187,7 +2187,7 @@ impl Operandi {
                 &falloff,
                 LightEdit::Falloff,
             )
-            .on_hover_text("Cycles renders every falloff as inverse square (provisional)");
+            .on_hover_text("Every falloff renders as inverse square (provisional)");
         }
         let shadow = ShadowType::ALL.map(|v| (v, v.label()));
         self.light_choice(ui, id, "Shadow Type", l.shadow, &shadow, LightEdit::Shadow);
@@ -2205,7 +2205,7 @@ impl Operandi {
         if crate::option_row::check(ui, "Bounce Card", &mut bounce)
             .on_hover_text(
                 "A helper card that bounces light into the scene instead of lighting it \
-                 directly (tetopath only; Cycles has no bounce-card flag)",
+                 directly (tetopath's bounce-card flag)",
             )
             .changed()
         {
@@ -2213,8 +2213,7 @@ impl Operandi {
         }
     }
 
-    /// tetopath's soft-shadow quality rows. Cycles derives soft shadows from
-    /// the light's size and has no bias or sample count.
+    /// tetopath's soft-shadow quality rows: samples, softness and bias.
     fn light_shadow_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
         let edit = |edit: LightEdit| Command::EditLight { item: id, edit };
         self.locator_number(
@@ -2361,8 +2360,8 @@ impl Operandi {
                     self.probe_light_row(&edit(LightEdit::TwoSided(on)));
                     if crate::option_row::check(ui, "Two-Sided", &mut on)
                         .on_hover_text(
-                            "Emit from both faces of the area light (tetopath; Cycles \
-                             area lights are one-sided)",
+                            "Emit from both faces of the area light (tetopath's area \
+                             lights are one-sided unless this is on)",
                         )
                         .changed()
                     {
@@ -2376,8 +2375,8 @@ impl Operandi {
             self.probe_light_row(&edit(LightEdit::EnvironmentOnly(on)));
             if crate::option_row::check(ui, "Environment Only", &mut on)
                 .on_hover_text(
-                    "Gather only environment light through the portal. Cycles portals \
-                     always do, so this renders the same on or off",
+                    "Gather only environment light through the portal (tetopath's \
+                     portals always do, so this renders the same on or off)",
                 )
                 .changed()
             {
@@ -2421,7 +2420,7 @@ impl Operandi {
                 r
             } else {
                 r.on_hover_text(
-                    "Cycles can't tell reflections from refractions: either one lets \
+                    "tetopath can't tell reflections from refractions: either one lets \
                      bounced rays see the light's shape (provisional)",
                 )
             };
@@ -2534,7 +2533,7 @@ impl Operandi {
             let mut r = crate::option_row::check(ui, label, &mut on);
             if partial(value) {
                 r = r.on_hover_text(format!(
-                    "Loaded as {} %; Cycles renders it as on (100 %)",
+                    "Loaded as {} %; renders as on (100 %)",
                     value * 100.
                 ));
             }
@@ -2631,7 +2630,7 @@ mod tests {
             a.enter_camera_view();
             a.sync_camera_view(r);
             let view =
-                operandi_cycles::scene_camera_view(&a.editor.scene, f64::from(fw) / f64::from(fh))
+                operandi_render::scene_camera_view(&a.editor.scene, f64::from(fw) / f64::from(fh))
                     .unwrap();
             let frame = render_frame_rect(r);
             let at = view.position + view.forward * 4.0;

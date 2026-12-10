@@ -297,6 +297,13 @@ impl Operandi {
         }
     }
 
+    /// Select one layer in the Shader Tree (an SDF item's Open Shader
+    /// Nodes button, sdf_ui.rs).
+    pub(crate) fn select_shader_layer(&mut self, id: NodeId) {
+        self.shading.anchor = Some(id);
+        self.shading.selected = vec![id];
+    }
+
     /// Select the layers an edit just added (ids from `first` on that sit
     /// directly in a parent that isn't new).
     pub(crate) fn select_new_layers(&mut self, first: NodeId) {
@@ -928,12 +935,7 @@ impl Operandi {
         ui.gated_ui(
             crate::unavailable::unless(!locked, "Locked Library item: Unlock Preset to edit it"),
             |ui| {
-                // A kit's material shows the kit's values (kits/kit_material_ui.rs).
-                if node.extras.kit.is_some() {
-                    self.kit_material_rows(ui, &node);
-                } else {
-                    self.shading_layer_rows(ui, &node, &nodes);
-                }
+                self.shading_layer_rows(ui, &node, &nodes);
             },
         );
         crate::form::rows::clear_overridden();

@@ -1,5 +1,5 @@
 //! `operandi-icon-studio`: UI icons rendered from small 3D scenes with
-//! Cycles (the studio in `lib.rs`). A developer tool; the app only ships
+//! tetopath (the studio in `lib.rs`). A developer tool; the app only ships
 //! the finished PNGs.
 //!
 //! ```text
@@ -214,7 +214,7 @@ pub(crate) fn finish(mut rgba: Vec<f32>) -> Vec<u8> {
             }
         }
     }
-    operandi_cycles::srgb8(&rgba)
+    operandi_render::srgb8(&rgba)
 }
 
 /// Which outline a picture has. Every icon comes in two sets: a dark
@@ -265,11 +265,66 @@ pub(crate) struct Picture {
     pub rgba8: Vec<u8>,
 }
 
+/// The backend icons render on: Metal (the product path), or the CPU
+/// oracle with `OPERANDI_TETOPATH_BACKEND=cpu`.
+fn backend() -> operandi_tetopath::Backend {
+    match std::env::var("OPERANDI_TETOPATH_BACKEND").as_deref() {
+        Ok("cpu") | Ok("CPU") => operandi_tetopath::Backend::Cpu,
+        _ => operandi_tetopath::Backend::Metal,
+    }
+}
+
+/// How much of each pixel is the icon, from the Depth pass (0 where the
+/// ray missed), feathered one pixel. Falls back to the picture's alpha.
+fn depth_coverage(image: &operandi_render::Image) -> Vec<f32> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let hit: Vec<f32> = match image
+        .passes
+        .iter()
+        .find(|(p, _)| *p == operandi_render::Pass::Depth)
+    {
+        Some((_, depth)) if depth.len() >= w * h * 4 => depth
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| if p[0] > 0. { 1. } else { 0. })
+            .collect(),
+        _ => image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3].clamp(0., 1.))
+            .collect(),
+    };
+    if hit.len() != w * h {
+        return hit;
+    }
+    let mut out = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0f32;
+            let mut count = 0f32;
+            for sy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for sx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    sum += hit[sy * w + sx];
+                    count += 1.;
+                }
+            }
+            out[y * w + x] = sum / count.max(1.);
+        }
+    }
+    out
+}
+
 /// Renders `scene` (a studio render scene) to a `px`-pixel square,
 /// premultiplied linear RGBA with no outline yet.
 fn render_picture(scene: &Scene, px: u32, job: &RenderJob) -> Result<Vec<f32>, String> {
-    let view = operandi_cycles::scene_camera_view(scene, 1.).ok_or("The studio has no camera")?;
-    let mut settings = operandi_cycles::Settings::studio(px, px, view)
+    let view = operandi_render::scene_camera_view(scene, 1.).ok_or("The studio has no camera")?;
+    let mut settings = operandi_render::Settings::studio(px, px, view)
         .with_scene_world(scene)
         .with_only_scene_lights(scene);
     settings.samples = job.samples.unwrap_or(scene.render.samples.max(1));
@@ -277,10 +332,27 @@ fn render_picture(scene: &Scene, px: u32, job: &RenderJob) -> Result<Vec<f32>, S
     // work instead.
     settings.denoise = false;
     settings.adaptive_threshold = 0.;
-    settings.transparent = true;
-    let meshes = operandi_cycles::scene_meshes(scene).map_err(|e| e.to_string())?;
-    let image = operandi_cycles::render(&meshes, &settings).map_err(|e| e.to_string())?;
-    Ok(image.rgba)
+    // tetopath's film is opaque (no transparent alpha yet): the Depth pass
+    // below gives the coverage the icon's transparent edges need.
+    settings.transparent = false;
+    settings.passes = vec![operandi_render::Pass::Depth];
+    let meshes = operandi_render::scene_meshes(scene).map_err(|e| e.to_string())?;
+    let image = operandi_tetopath::still::render_still(
+        &meshes,
+        &settings,
+        &operandi_render::RenderControl::default(),
+        backend(),
+    )
+    .map_err(|e| e.to_string())?;
+    let coverage = depth_coverage(&image);
+    let mut rgba = image.rgba;
+    for (p, a) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&coverage) {
+        for c in &mut p[..3] {
+            *c *= a;
+        }
+        p[3] = *a;
+    }
+    Ok(rgba)
 }
 
 /// `rgba` (one render) finished with `kind`'s outline.
@@ -578,9 +650,9 @@ fn run(job: &Job) -> Result<(), String> {
             Ok(())
         }
         Job::Render(job) => {
-            if !operandi_cycles::available() {
+            if !operandi_tetopath::LiveSession::available() {
                 return Err(
-                    "This build has no Cycles renderer (build with --features cycles)".into(),
+                    "This build has no tetopath renderer (build with --features tetopath)".into(),
                 );
             }
             let studio = studio_of(job)?;

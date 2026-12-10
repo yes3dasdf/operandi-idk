@@ -101,8 +101,8 @@ if [ ! -f "$TREE/Cargo.toml" ]; then
     git -C "$REPO" worktree lock --reason "Operandi Test app (scripts/tester-build.sh)" "$TREE" 2>/dev/null || true
 fi
 git -C "$TREE" checkout --quiet --force --detach main || exit 1
-# The Cycles and USD libraries are built once in the main checkout.
-for lib in cycles usd; do
+# The USD libraries are built once in the main checkout.
+for lib in usd; do
     if [ -d "$REPO/development/$lib/install" ] && [ ! -e "$TREE/development/$lib" ]; then
         mkdir -p "$TREE/development"
         ln -s "$REPO/development/$lib" "$TREE/development/$lib"
@@ -112,7 +112,7 @@ SUBJECT=$(git -C "$TREE" log -1 --format=%s | tr -d '"\\')
 status "Building main at \`$MAIN\` ($SUBJECT)..."
 OUT="$STATE/out"
 rm -rf "$OUT"
-if (cd "$TREE" && OPERANDI_CYCLES=1 OPERANDI_DEV_NAME="$NAME" OPERANDI_DEV_OUTPUT="$OUT" \
+if (cd "$TREE" && OPERANDI_DEV_NAME="$NAME" OPERANDI_DEV_OUTPUT="$OUT" \
     sh scripts/bundle-dev.sh) >"$STATE/build.log" 2>&1; then
     rm -rf "$STAGE"
     mkdir -p "$STAGE"

@@ -1,5 +1,6 @@
 ## empty: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -23,6 +24,7 @@
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -32,6 +34,7 @@ Compact
 Standard
 ## mesh: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -55,6 +58,7 @@ Standard
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -64,6 +68,7 @@ Compact
 Standard
 ## scenes: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -87,6 +92,7 @@ Standard
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -96,6 +102,7 @@ Compact
 Standard
 ## tool: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -119,6 +126,7 @@ Standard
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -128,6 +136,7 @@ Compact
 Standard
 ## item: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -151,6 +160,7 @@ Standard
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -160,6 +170,7 @@ Compact
 Standard
 ## session: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -183,6 +194,7 @@ Standard
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time
@@ -192,6 +204,7 @@ Compact
 Standard
 ## modal: Window
 > Layouts
+  Tetopath (greyed: Finish the open dialog, menu or drag first)
   [x] Model (greyed: Finish the open dialog, menu or drag first)
   UV (greyed: Finish the open dialog, menu or drag first)
   Animate (greyed: Finish the open dialog, menu or drag first)
@@ -215,6 +228,7 @@ Standard
   Schematic (greyed: Finish the open dialog, menu or drag first)
   Preview (greyed: Finish the open dialog, menu or drag first)
   Render (greyed: Finish the open dialog, menu or drag first)
+  Live Render (greyed: Finish the open dialog, menu or drag first)
 ---
 Diagnostics… (greyed: Finish the open dialog, menu or drag first)
 Frame Time (greyed: Finish the open dialog, menu or drag first)
@@ -224,6 +238,7 @@ Compact (greyed: Finish the open dialog, menu or drag first)
 Standard (greyed: Finish the open dialog, menu or drag first)
 ## bound: Window
 > Layouts
+  Tetopath
   [x] Model
   UV
   Animate
@@ -247,6 +262,7 @@ Standard (greyed: Finish the open dialog, menu or drag first)
   Schematic
   Preview
   Render
+  Live Render
 ---
 Diagnostics…
 Frame Time

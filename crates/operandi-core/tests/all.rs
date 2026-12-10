@@ -421,22 +421,14 @@ mod item_transforms_measured;
 mod join_symmetry;
 #[path = "kit_commands.rs"]
 mod kit_commands;
-#[path = "kit_hydra.rs"]
-mod kit_hydra;
 #[path = "kit_item_kinds.rs"]
 mod kit_item_kinds;
-#[path = "kit_live.rs"]
-mod kit_live;
-#[path = "kit_materials.rs"]
-mod kit_materials;
 #[path = "kit_packages.rs"]
 mod kit_packages;
 #[path = "kit_reach.rs"]
 mod kit_reach;
 #[path = "kit_reference.rs"]
 mod kit_reference;
-#[path = "kit_renderers.rs"]
-mod kit_renderers;
 #[path = "kits.rs"]
 mod kits;
 #[path = "last_mesh.rs"]

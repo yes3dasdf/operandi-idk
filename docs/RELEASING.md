@@ -73,11 +73,12 @@ The files are named `Operandi-<version>-macOS.dmg`,
 `Operandi-<version>-Linux-x86_64.AppImage`, and a copy stays in
 `~/Developer/Operandi-Builds/release-<version>/upload`.
 
-All three include Cycles rendering and 3D painting. The Mac version also
-includes the Preview's tetopath engine (the live path tracer), with its Metal
-kernels. USD import/export is in the Mac version only for now (it isn't built
-for Windows or Linux yet). `OPERANDI_PAINTING=0` leaves painting out of a
-build.
+All three include 3D painting. The Mac version renders with **tetopath**
+(the live path tracer), with its Metal kernels; Windows and Linux builds have
+no renderer yet, because tetopath is macOS-only in this fork (they say so in
+the Preview). USD import/export is in the Mac version only for now (it isn't
+built for Windows or Linux yet). `OPERANDI_PAINTING=0` leaves painting out of
+a build.
 
 ### One-time setup
 
@@ -102,8 +103,8 @@ build.
   4. Restart the service after installing new tools (Services app >
      "GitHub Actions Runner" > Restart).
 
-  The first release build on each machine takes about an hour (it builds
-  Cycles); later ones take minutes, because each machine keeps that work in
+  The first release build on each machine downloads its Rust dependencies;
+  later ones take minutes, because each machine keeps that work in
   `~/operandi-release-build` (deleting that folder is safe, just slow next
   time).
 - The Windows version isn't signed, so Windows shows a SmartScreen warning
@@ -177,14 +178,13 @@ If you have uncommitted changes the script still runs, but the name gets a
 
 ## What the script does, step by step
 
-1. **Builds** Operandi in release mode with the Cycles renderer and the
-   Preview's tetopath engine, set up as a packaged app (settings go in your
-   user folders, the MCP bridge is off unless someone turns it on). It builds
-   Cycles first if needed (about an hour the very first time on a machine)
-   and tetopath when its library or staged licence notices are missing.
-2. **Makes the app**, `Operandi.app`, with its icons, the Cycles and tetopath
-   libraries, tetopath's Metal kernels and the licence texts. This part is
-   shared with the QA builds (`scripts/macos-app-bundle.sh`).
+1. **Builds** Operandi in release mode with the tetopath renderer, set up
+   as a packaged app (settings go in your user folders, the MCP bridge is off
+   unless someone turns it on). It builds tetopath when its library or staged
+   licence notices are missing.
+2. **Makes the app**, `Operandi.app`, with its icons, the tetopath library,
+   its Metal kernels and the licence texts. This part is shared with the QA
+   builds (`scripts/macos-app-bundle.sh`).
 3. **Signs** every library inside the app, then the app itself, with your
    certificate. It also turns on Apple's "hardened runtime" (a set of safety
    restrictions Apple requires for notarization) and adds a secure time stamp.
@@ -210,7 +210,6 @@ set them for one run, e.g. `OPERANDI_BUNDLE_ID=com.example.Operandi scripts/rele
 | `OPERANDI_BUNDLE_ID` | `org.operandi3d.Operandi` | The app's permanent name to macOS, made from the project's domain, operandi3d.org. Don't change it: macOS would treat the app as a different program (settings and permissions start fresh). |
 | `OPERANDI_SIGN_IDENTITY` | `Developer ID Application: Jason Morris (PNA7R84ZP6)` | The certificate's name in your keychain. |
 | `OPERANDI_NOTARY_PROFILE` | `operandi` | The saved login the script uses to talk to Apple's notary service. |
-| `OPERANDI_CYCLES_LIB_DIR` | (build Cycles here) | Use a finished Cycles build from another folder, e.g. `~/Developer/Operandi/development/cycles/install/lib`, to skip building it again in a new worktree. |
 | `OPERANDI_RELEASE_OUTPUT` | `~/Developer/Operandi-Builds` | Where the `.dmg` goes. |
 | `OPERANDI_SKIP_NOTARIZE=1` | off | Sign and pack only, without asking Apple. For testing the script; the result is not a real release. |
 

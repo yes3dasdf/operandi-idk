@@ -1,24 +1,20 @@
-//! Render > Render Viewport (Cycles): a final-quality still of the current
-//! scene from the scene's render camera (CL-1; the viewport camera when the
-//! scene has no camera), rendered off the UI thread. Only in builds made
-//! with `--features cycles`. Uses the GPU (Metal) and denoising when
-//! available; the first GPU render compiles Cycles' kernels, which takes a
-//! while once.
+//! Render > Render Viewport (tetopath): a final-quality still of the current
+//! scene from the scene's render camera (CL-1), rendered off the UI thread.
+//! tetopath prepares its plans and compiles its Metal kernels on the first
+//! render, which takes a while once.
 //!
 //! The picture appears in its own Render window, the Image Viewer
-//! (image_viewer_ui.rs), and fills in as Cycles works. While it renders:
+//! (image_viewer_ui.rs), and fills in as tetopath works. While it renders:
 //! Pause/Resume (P), Finish (stop adding samples, denoise and keep what's
-//! there) and Cancel. Drag a rectangle on the picture, then Render Region to
-//! re-render only that area into the picture (a click clears the
-//! rectangle). Every finished render joins the window's history strip as
-//! float OpenEXR files in the Recent Frames cache (IV-12); it is saved to
+//! there) and Cancel. Every finished render joins the window's history strip
+//! as float OpenEXR files in the Recent Frames cache (IV-12); it is saved to
 //! ~/Pictures/Operandi Renders only when Preferences > Rendering > Also Save
 //! Every Render to Pictures is on (Jason, 2026-11-07), or for an MCP call.
 use crate::camera::View;
 use crate::image_viewer::{self, History, Slot, SlotKind, Stats, ViewerPreferences};
 use crate::{Camera, Operandi};
 use eframe::egui::{self, Pos2, Rect, TextureHandle, Vec2};
-use operandi_cycles::{Image, Region, RenderControl, RenderMesh, Settings};
+use operandi_render::{Image, Region, RenderControl, RenderMesh, Settings};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -38,12 +34,50 @@ pub(crate) struct Done {
 }
 type Finished = Result<Done, String>;
 
-/// The function that renders; tests swap in a stand-in for Cycles.
+/// The function that renders; tests swap in a light stand-in.
 pub(crate) type Renderer =
     fn(&[RenderMesh], &Settings, Option<Vec<f32>>, &RenderControl) -> operandi_core::Result<Image>;
 
-/// The renderer one job runs: Cycles (`Renderer`) or a kit's
-/// (`operandi_cycles::kit_renderer`).
+/// The final still: tetopath, through the same packet and lifecycle the
+/// Preview uses (Phase 2 of the hard fork, `tetopath-replaces-cycles.md`).
+/// The window's `Renderer` seam keeps its old signature; `base` held the
+/// picture a region render painted over, and tetopath has no region render.
+/// Thumbnails (Phase 3) render through the same seam.
+pub(crate) fn tetopath_renderer(
+    meshes: &[RenderMesh],
+    settings: &Settings,
+    _base: Option<Vec<f32>>,
+    control: &RenderControl,
+) -> operandi_core::Result<Image> {
+    tetopath_renderer_with_backend(
+        meshes,
+        settings,
+        _base,
+        control,
+        crate::preview_ui::tetopath_backend(),
+    )
+}
+
+/// [`tetopath_renderer`] on a named backend (the CPU oracle in tests).
+pub(crate) fn tetopath_renderer_with_backend(
+    meshes: &[RenderMesh],
+    settings: &Settings,
+    _base: Option<Vec<f32>>,
+    control: &RenderControl,
+    backend: operandi_tetopath::Backend,
+) -> operandi_core::Result<Image> {
+    #[cfg(feature = "tetopath")]
+    {
+        operandi_tetopath::still::render_still(meshes, settings, control, backend)
+    }
+    #[cfg(not(feature = "tetopath"))]
+    {
+        let _ = (meshes, settings, control, backend);
+        Err(operandi_tetopath::NOT_INCLUDED.to_string())
+    }
+}
+
+/// The renderer one job runs: tetopath (`Renderer`).
 type RunRender = Arc<
     dyn Fn(
             &[RenderMesh],
@@ -59,8 +93,6 @@ type RunRender = Arc<
 pub(crate) struct Job {
     rx: mpsc::Receiver<Finished>,
     pub(crate) control: Arc<RenderControl>,
-    /// The part being rendered; the whole picture when `None`.
-    pub(crate) region: Option<Region>,
     /// The last preview pasted into the picture.
     seen: u64,
     started: Instant,
@@ -136,10 +168,6 @@ pub(crate) struct RenderState {
     pub(crate) picture: Option<Picture>,
     /// The Render window is showing.
     pub(crate) open: bool,
-    /// The rectangle drawn on the picture, in picture pixels.
-    pub(crate) region: Option<Region>,
-    /// Picture pixel where the current drag began.
-    pub(crate) drag_from: Option<[u32; 2]>,
     pub(crate) texture: Option<TextureHandle>,
     pub(crate) texture_stale: bool,
     renderer: Renderer,
@@ -178,11 +206,9 @@ impl Default for RenderState {
             rendering_to: None,
             picture: None,
             open: false,
-            region: None,
-            drag_from: None,
             texture: None,
             texture_stale: false,
-            renderer: operandi_cycles::render_live,
+            renderer: tetopath_renderer,
             folder: None,
             // The app points this at Recent Frames when it starts.
             history: History::empty(
@@ -236,12 +262,12 @@ impl RenderState {
 
 /// The viewport camera in the renderer's terms. Matches `Camera::project`:
 /// the viewport's half height spans 1/1.8 at unit depth.
-pub(crate) fn render_view(camera: &Camera) -> Result<operandi_cycles::View, String> {
+pub(crate) fn render_view(camera: &Camera) -> Result<operandi_render::View, String> {
     if camera.view != View::Perspective {
         return Err("Render Viewport works from the Perspective view for now".into());
     }
     let (position, right, up, forward) = camera.basis();
-    Ok(operandi_cycles::View::perspective(
+    Ok(operandi_render::View::perspective(
         position,
         right,
         up,
@@ -339,7 +365,7 @@ pub(crate) fn output_file(
 /// 8-bit RGBA: sRGB-encoded, or the linear numbers as they are.
 pub(crate) fn rgba8(rgba: &[f32], srgb: bool) -> Vec<u8> {
     if srgb {
-        return operandi_cycles::srgb8(rgba);
+        return operandi_render::srgb8(rgba);
     }
     rgba.iter()
         .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
@@ -368,20 +394,6 @@ pub(crate) fn pixel_at(shown: Rect, size: [u32; 2], pos: Pos2) -> [u32; 2] {
     ]
 }
 
-/// The rectangle between two picture pixels, both included. `None` when it
-/// is too small to mean anything (a click rather than a drag).
-pub(crate) fn region_between(a: [u32; 2], b: [u32; 2]) -> Option<Region> {
-    let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
-    let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
-    let region = Region {
-        x: x0,
-        y: y0,
-        width: x1 - x0 + 1,
-        height: y1 - y0 + 1,
-    };
-    (region.width >= 4 && region.height >= 4).then_some(region)
-}
-
 /// Picture pixels to window points.
 pub(crate) fn region_rect(shown: Rect, size: [u32; 2], r: Region) -> Rect {
     let sx = shown.width() / size[0].max(1) as f32;
@@ -399,13 +411,13 @@ impl Operandi {
     pub(crate) fn render_frame(
         &self,
         pixels_per_point: f32,
-    ) -> Result<(u32, u32, operandi_cycles::View), String> {
+    ) -> Result<(u32, u32, operandi_render::View), String> {
         let scene = &self.editor.scene;
         if let Some(id) = scene.render_camera() {
             // CP-V17: the camera's Resolution Override, else the frame.
             let [w, h] = crate::camera_light_ui::camera_render_size(scene, id);
             if let Some(view) =
-                operandi_cycles::camera_view(scene, id, f64::from(w) / f64::from(h.max(1)))
+                operandi_render::camera_view(scene, id, f64::from(w) / f64::from(h.max(1)))
             {
                 return Ok((w, h, view));
             }
@@ -425,7 +437,7 @@ impl Operandi {
         &self,
         pixels_per_point: f32,
         overrides: &RenderOverrides,
-    ) -> Result<(u32, u32, operandi_cycles::View), String> {
+    ) -> Result<(u32, u32, operandi_render::View), String> {
         let scene = &self.editor.scene;
         let camera = match overrides.camera {
             Some(id) => {
@@ -446,42 +458,33 @@ impl Operandi {
         let [w, h] = overrides
             .size
             .unwrap_or_else(|| crate::camera_light_ui::camera_render_size(scene, id));
-        let view = operandi_cycles::camera_view(scene, id, f64::from(w) / f64::from(h.max(1)))
+        let view = operandi_render::camera_view(scene, id, f64::from(w) / f64::from(h.max(1)))
             .ok_or("The camera can't render (check its settings)")?;
         Ok((w, h, view))
     }
 
     /// File > Render Viewport: render the whole picture.
     pub(crate) fn start_render(&mut self, ctx: &egui::Context) {
-        self.begin_render(ctx.pixels_per_point(), false);
+        self.begin_render(ctx.pixels_per_point());
     }
 
-    /// Starts a render in the Render window; `region` re-renders only the
-    /// rectangle drawn on the current picture.
-    pub(crate) fn begin_render(&mut self, pixels_per_point: f32, region: bool) {
+    /// Starts a render in the Render window.
+    pub(crate) fn begin_render(&mut self, pixels_per_point: f32) {
         if self.render.busy() {
             return;
         }
         self.render.open = true;
-        // RP-Q9: never two Cycles renders flat out; the Preview waits.
+        // RP-Q9: never two renders flat out; the Preview waits.
         self.hold_preview_for_final();
-        match self.prepare_render(pixels_per_point, region) {
+        match self.prepare_render(pixels_per_point) {
             Ok(note) => {
-                let id = &self.editor.scene.render.renderer;
-                let label = operandi_core::kit_render::label_of(id);
-                self.status = if self.render.job.as_ref().is_some_and(|j| j.region.is_some()) {
-                    format!("Rendering the region with {label}…")
-                } else if operandi_core::kit_render::is_built_in(id) {
-                    "Rendering with Cycles… (the first GPU render takes longer)".into()
-                } else {
-                    format!("Rendering with {label}…")
-                };
+                self.status = "Rendering with tetopath… (the first render takes longer)".into();
                 if let Some(note) = note {
                     self.status = format!("{} · {note}", self.status);
                 }
                 // CL-Q14/Q15, GR-Q04: say what the lights and shaders can't carry over.
-                let mut notes = operandi_cycles::light_notes(&self.editor.scene);
-                notes.extend(operandi_cycles::shading_notes(&self.editor.scene));
+                let mut notes = operandi_render::light_notes(&self.editor.scene);
+                notes.extend(operandi_render::shading_notes(&self.editor.scene));
                 if !notes.is_empty() {
                     self.status = format!("{} · {}", self.status, notes.join(" · "));
                 }
@@ -493,19 +496,14 @@ impl Operandi {
         }
     }
 
-    /// Sets up the job; returns a note when a region render became a full
-    /// one.
-    fn prepare_render(
-        &mut self,
-        pixels_per_point: f32,
-        region: bool,
-    ) -> Result<Option<String>, String> {
+    /// Sets up the job; returns the notes to show with its status line.
+    fn prepare_render(&mut self, pixels_per_point: f32) -> Result<Option<String>, String> {
         // An MCP call always gets a file it can read back.
         let from_mcp = self.render.overrides.is_some();
         let overrides = self.render.overrides.take().unwrap_or_default();
         // Render fix F6: a scene with no polygons still renders its
         // environment (handy for checking an HDRI and its rotation).
-        let mut meshes = operandi_cycles::scene_meshes(
+        let mut meshes = operandi_render::scene_meshes(
             &self
                 .editor
                 .evaluated(operandi_core::evaluate::Purpose::Final),
@@ -515,20 +513,6 @@ impl Operandi {
         if outputs.is_empty() {
             return Err("Nothing to render: no Render Output is enabled".into());
         }
-        // Renderer kits: a kit's renderer gets the outputs it can make
-        // (the others are left out with a note); a missing or unrunnable
-        // one refuses here.
-        let renderer_id = self.editor.scene.render.renderer.clone();
-        let kit = if operandi_core::kit_render::is_built_in(&renderer_id) {
-            None
-        } else {
-            operandi_core::kit_render::check(&renderer_id)?;
-            operandi_core::kit_render::renderer(&renderer_id)
-        };
-        let kit_plan = kit
-            .as_ref()
-            .map(|r| operandi_cycles::kit_outputs::plan(&outputs, &r.outputs, &r.label));
-        let outputs = kit_plan.as_ref().map_or(outputs, |p| p.outputs.clone());
         let (w, h, view) = self.render_frame_with(pixels_per_point, &overrides)?;
         let triangles = meshes.iter().map(|m| m.triangles.len() as u64).sum();
         let camera = match overrides.camera.or(self.editor.scene.render_camera()) {
@@ -542,10 +526,10 @@ impl Operandi {
         // Render fix F3: only the scene's own lights, none added; the
         // Render item's rows (`final_settings`).
         let mut settings =
-            operandi_cycles::final_settings(&self.editor.scene, w, h, view, &outputs);
+            operandi_render::final_settings(&self.editor.scene, w, h, view, &outputs);
         // Preferences > Rendering > Render Threads.
         settings.threads = self.render_preferences.render_threads();
-        // tetopath's internal film scale; the Cycles path renders at 1.
+        // tetopath's internal film scale.
         settings.film_scale = self.editor.scene.render.film_scale;
         // An MCP call's samples win (final_settings already filled the rest).
         if let Some(samples) = overrides.samples {
@@ -553,46 +537,19 @@ impl Operandi {
         }
         // Group D: Light Path Expressions' light groups, Shaded AA
         // Samples' pass, and the notes they leave for the status line.
-        let output_context = operandi_cycles::OutputContext::of(&self.editor.scene, &settings);
-        let mut output_notes =
-            operandi_cycles::prepare_outputs(&mut settings, &mut meshes, &outputs, &output_context);
-        // A kit renderer: no light-group pictures (they aren't in the
-        // published outputs yet).
-        let kit_job = kit.zip(kit_plan);
-        if let Some((kit, plan)) = &kit_job {
-            if !settings.light_groups.is_empty() {
-                output_notes.push(format!("{} doesn't make light groups", kit.label));
-            }
-            settings.light_groups.clear();
-            output_notes.extend(plan.notes.iter().cloned());
-        }
-        let mut note = None;
-        let mut base = None;
-        if region {
-            match (&self.render.picture, self.render.region) {
-                (Some(p), Some(r)) if p.width == w && p.height == h && r.fits(w, h) => {
-                    settings.region = Some(r);
-                    base = Some(p.rgba.clone());
-                }
-                (Some(_), Some(_)) => {
-                    note = Some("the picture size changed, so the whole picture".into());
-                    self.render.region = None;
-                }
-                _ => {}
-            }
-        }
-        if settings.region.is_none() {
-            // A fresh picture fills in as it renders.
-            self.render.picture = Some(Picture {
-                width: w,
-                height: h,
-                rgba: vec![0.0; w as usize * h as usize * 4],
-                slot: None,
-            });
-            self.render.outputs.clear();
-            self.render.shown = None;
-            self.render.texture_stale = true;
-        }
+        let output_context = operandi_render::OutputContext::of(&self.editor.scene, &settings);
+        let output_notes =
+            operandi_render::prepare_outputs(&mut settings, &mut meshes, &outputs, &output_context);
+        // A fresh picture fills in as it renders.
+        self.render.picture = Some(Picture {
+            width: w,
+            height: h,
+            rgba: vec![0.0; w as usize * h as usize * 4],
+            slot: None,
+        });
+        self.render.outputs.clear();
+        self.render.shown = None;
+        self.render.texture_stale = true;
         // The window follows the render while it runs.
         self.render.viewer.show_live();
         // The render becomes this history slot; its files go to the cache.
@@ -630,53 +587,31 @@ impl Operandi {
         if background.is_some() {
             settings.transparent = true;
         }
-        // The snapshot's scene part is made here, where the scene is (the
-        // settings are final now); the geometry on the render thread.
-        let run: RunRender = match kit_job {
-            Some((kit, plan)) => {
-                let prepared = operandi_cycles::snapshot::prepare(
-                    &self.editor.scene,
-                    &meshes,
-                    &settings,
-                    &plan.names,
-                );
-                std::sync::Arc::new(move |meshes, settings, base, control| {
-                    operandi_cycles::kit_renderer::render(
-                        &kit,
-                        prepared.clone(),
-                        meshes,
-                        settings,
-                        base,
-                        control,
-                    )
-                })
-            }
-            None => {
-                let renderer = self.render.renderer;
-                std::sync::Arc::new(move |meshes, settings, base, control| {
-                    renderer(meshes, settings, base, control)
-                })
-            }
+        let run: RunRender = {
+            let renderer = self.render.renderer;
+            std::sync::Arc::new(move |meshes, settings, base, control| {
+                renderer(meshes, settings, base, control)
+            })
         };
+        let base = None;
         let control = Arc::new(RenderControl::default());
         let (tx, rx) = mpsc::channel();
         let renderer = run;
-        let job_region = settings.region;
         let thread_control = Arc::clone(&control);
         std::thread::Builder::new()
-            .name("cycles-render".into())
+            .name("operandi-render".into())
             .spawn(move || {
                 let result = renderer(&meshes, &settings, base, &thread_control)
                     .and_then(|mut image| {
                         // Group D (D-Q2): the lamps-only, shadowless helper
                         // render after the main one, when an output needs it.
                         if let Some(helper) =
-                            operandi_cycles::unshadowed_settings(&settings, &outputs)
+                            operandi_render::unshadowed_settings(&settings, &outputs)
                         {
-                            thread_control.set_step(Some(operandi_cycles::UNSHADOWED_STEP));
+                            thread_control.set_step(Some(operandi_render::UNSHADOWED_STEP));
                             let done = renderer(&meshes, &helper, None, &thread_control);
                             thread_control.set_step(None);
-                            operandi_cycles::attach_unshadowed(&mut image, done?);
+                            operandi_render::attach_unshadowed(&mut image, done?);
                         }
                         Ok(image)
                     })
@@ -696,12 +631,12 @@ impl Operandi {
                         // Each output's picture, processed; the first Final
                         // Color output's processing is the picture's own.
                         let mut pictures =
-                            operandi_cycles::output_pictures_in(&outputs, &image, &output_context);
+                            operandi_render::output_pictures_in(&outputs, &image, &output_context);
                         // Light Path Expressions' hidden light groups are
                         // neither shown nor saved (RO-Q25).
                         image
                             .light_groups
-                            .retain(|(g, _)| !operandi_cycles::is_hidden_group(g));
+                            .retain(|(g, _)| !operandi_render::is_hidden_group(g));
                         let first_final = outputs.iter().position(|o| {
                             o.effect == operandi_core::shader_tree::OutputEffect::FinalColor
                         });
@@ -745,7 +680,7 @@ impl Operandi {
                             image_viewer::write_slot_files(&cache, &slot, &all, thumb_view);
                         // Cryptomatte's raw ranked ids, for an OpenEXR
                         // Multilayer save later.
-                        let crypto = operandi_cycles::cryptomatte_layers(&outputs, &image);
+                        let crypto = operandi_render::cryptomatte_layers(&outputs, &image);
                         if cached.is_ok() && !crypto.is_empty() {
                             cached = crate::exr_multilayer::write(
                                 &slot.crypto_file(&cache),
@@ -845,7 +780,7 @@ impl Operandi {
                             let pass = light_group_path(&path, label);
                             crate::file_io_preferences::save_rgba(
                                 &pass,
-                                &operandi_cycles::srgb8(rgba),
+                                &operandi_render::srgb8(rgba),
                                 image.width,
                                 image.height,
                                 image_options,
@@ -866,7 +801,6 @@ impl Operandi {
         self.render.job = Some(Job {
             rx,
             control,
-            region: job_region,
             seen: 0,
             started: Instant::now(),
             paused_since: None,
@@ -878,7 +812,7 @@ impl Operandi {
             scene: self.scene_label(),
             pass: overrides.pass.clone(),
         });
-        let notes: Vec<String> = note.into_iter().chain(output_notes).collect();
+        let notes: Vec<String> = output_notes;
         Ok((!notes.is_empty()).then(|| notes.join(" · ")))
     }
 
@@ -905,8 +839,8 @@ impl Operandi {
             && let Some(p) = &mut self.render.picture
         {
             job.seen = generation;
-            let region = job.region.unwrap_or(Region::whole(p.width, p.height));
-            operandi_cycles::paste_region(&mut p.rgba, p.width, region, &area);
+            let region = Region::whole(p.width, p.height);
+            operandi_render::paste_region(&mut p.rgba, p.width, region, &area);
             self.render.texture_stale = true;
         }
         match job.rx.try_recv() {
@@ -935,18 +869,13 @@ impl Operandi {
                 } else {
                     String::new()
                 };
-                let what = if job.region.is_some() {
-                    "Region rendered"
-                } else {
-                    "Rendered"
-                };
+                let what = "Rendered";
                 let place = match &saved {
                     Some(path) => format!(" · saved {}", path.display()),
                     None => String::new(),
                 };
                 self.status = format!("{what} in {seconds:.1} s on {device}{samples}{place}");
-                // A kit renderer's notes (its `note:` lines, outputs it
-                // didn't write, "(cancelled)").
+                // The renderer's notes for the status line.
                 let notes = job.control.notes();
                 if !notes.is_empty() {
                     self.status = format!("{} · {}", self.status, notes.join(" · "));
@@ -973,7 +902,7 @@ impl Operandi {
                         camera: job.camera.clone(),
                         device: image.device.clone(),
                         denoised: image.denoised,
-                        region: job.region.is_some(),
+                        region: false,
                         finished_early: early,
                     },
                 };
@@ -1051,7 +980,6 @@ impl Operandi {
             c.cancel();
         }
         self.render.open = false;
-        self.render.drag_from = None;
         self.save_render_window();
     }
 }
@@ -1061,7 +989,7 @@ mod tests {
     use super::*;
     use crate::tests::{box_app, draw};
 
-    /// Stands in for Cycles: paints the rendered area a flat 0.5 grey over
+    /// Stands in for the engine: paints the rendered area a flat 0.5 grey over
     /// `base`, or, for a 100-sample render, waits to be finished or
     /// cancelled first.
     fn fake(
@@ -1082,7 +1010,7 @@ mod tests {
         let mut rgba = base.unwrap_or_else(|| vec![0.0; s.width as usize * s.height as usize * 4]);
         let r = s.region.unwrap_or(Region::whole(s.width, s.height));
         let area = vec![0.5; r.width as usize * r.height as usize * 4];
-        operandi_cycles::paste_region(&mut rgba, s.width, r, &area);
+        operandi_render::paste_region(&mut rgba, s.width, r, &area);
         Ok(Image {
             width: s.width,
             height: s.height,
@@ -1124,75 +1052,25 @@ mod tests {
         panic!("render never finished");
     }
 
+    /// The final still's default renderer is tetopath. A build without it
+    /// says so instead of switching engines (Phase 2 of the hard fork).
+    #[cfg(not(feature = "tetopath"))]
     #[test]
-    fn a_region_render_repaints_only_the_region_and_saves_the_picture() {
-        let (mut a, ctx, folder) = app("region");
+    fn a_build_without_tetopath_refuses_the_final_still() {
+        let mut a = box_app();
+        a.camera.view = View::Perspective;
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            draw(&mut a, &ctx, Vec2::new(800., 600.), vec![]);
+        }
         a.start_render(&ctx);
-        assert!(a.render.open && a.render.busy());
         wait(&mut a, &ctx);
-        assert!(a.status.starts_with("Rendered in"), "{}", a.status);
-        let p = a.render.picture.as_ref().unwrap();
-        let (w, h) = (p.width, p.height);
-        assert!(p.rgba.iter().all(|&v| v == 0.5));
-        // IV-12: it is a slot, its floats in the cache, not in Pictures.
-        let slot = a.render.history.get(p.slot.unwrap()).unwrap();
-        assert!(slot.output_file(&a.render.history.folder, 0).exists());
-        assert!(slot.saved.is_none());
-        // Make the picture recognisable, then draw a region and render it.
-        a.render.picture.as_mut().unwrap().rgba.fill(0.25);
-        let r = Region {
-            x: 10,
-            y: 20,
-            width: 30,
-            height: 40,
-        };
-        a.render.region = Some(r);
-        a.begin_render(1.0, true);
-        wait(&mut a, &ctx);
-        assert!(a.status.starts_with("Region rendered"), "{}", a.status);
-        let p = a.render.picture.as_ref().unwrap();
-        assert_eq!((p.width, p.height), (w, h));
-        let at = |x: u32, y: u32| p.rgba[((y * w + x) * 4) as usize];
-        assert_eq!(at(10, 20), 0.5);
-        assert_eq!(at(39, 59), 0.5);
-        assert_eq!(at(40, 59), 0.25);
-        assert_eq!(at(9, 20), 0.25);
-        assert_eq!(at(10, 60), 0.25);
-        // Two slots, nothing in Pictures, and the region stays for another go.
-        assert_eq!(a.render.history.slots.len(), 2);
-        assert!(a.render.history.slots[0].stats.region);
-        assert_eq!(
-            std::fs::read_dir(&folder).unwrap().count(),
-            1,
-            "only the cache"
+        assert!(!a.render.busy());
+        assert!(
+            a.status.contains("doesn't include the tetopath renderer"),
+            "{}",
+            a.status
         );
-        assert_eq!(a.render.region, Some(r));
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn a_region_from_another_picture_size_renders_the_whole_picture() {
-        let (mut a, ctx, folder) = app("resized");
-        a.render.picture = Some(Picture {
-            width: 64,
-            height: 64,
-            rgba: vec![0.25; 64 * 64 * 4],
-            slot: None,
-        });
-        a.render.region = Some(Region {
-            x: 0,
-            y: 0,
-            width: 8,
-            height: 8,
-        });
-        a.begin_render(1.0, true);
-        assert!(a.status.contains("whole picture"), "{}", a.status);
-        wait(&mut a, &ctx);
-        let p = a.render.picture.as_ref().unwrap();
-        assert_ne!((p.width, p.height), (64, 64));
-        assert!(p.rgba.iter().all(|&v| v == 0.5));
-        assert_eq!(a.render.region, None);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1389,30 +1267,22 @@ mod tests {
     }
 
     #[test]
-    fn dragging_on_the_picture_makes_a_region_in_picture_pixels() {
+    fn picture_pixels_map_to_the_shown_picture() {
         // A 720 × 480 picture shown at half size.
         let shown = Rect::from_min_size(Pos2::new(10., 20.), Vec2::new(360., 240.));
         let size = [720, 480];
         let a = pixel_at(shown, size, Pos2::new(10. + 50., 20. + 30.));
         let b = pixel_at(shown, size, Pos2::new(10. + 150., 20. + 130.));
         assert_eq!((a, b), ([100, 60], [300, 260]));
-        // Either drag direction gives the same rectangle, corners included.
-        let r = region_between(b, a).unwrap();
-        assert_eq!(
-            r,
-            Region {
-                x: 100,
-                y: 60,
-                width: 201,
-                height: 201
-            }
-        );
-        assert_eq!(region_between(a, b), Some(r));
         // Past the edge clamps to the picture.
         assert_eq!(pixel_at(shown, size, Pos2::new(900., -5.)), [719, 0]);
-        // A click (or a sliver) is not a region.
-        assert_eq!(region_between(a, [a[0] + 2, a[1] + 40]), None);
-        // And back to window points for the outline.
+        // And back to window points for an outline.
+        let r = Region {
+            x: 100,
+            y: 60,
+            width: 201,
+            height: 201,
+        };
         let rect = region_rect(shown, size, r);
         assert!((rect.min.x - 60.).abs() < 1e-3 && (rect.min.y - 50.).abs() < 1e-3);
         assert!((rect.width() - 100.5).abs() < 1e-3);

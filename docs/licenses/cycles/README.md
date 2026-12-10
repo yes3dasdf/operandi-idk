@@ -1,20 +1,22 @@
 # Cycles
 
-Operandi renders with **Cycles**, the path-tracing renderer made by the
-Blender Foundation and the Cycles contributors (see `AUTHORS`) as part of
-the Blender project. Thank you to everyone who built it.
+Operandi's shader and viewport code adapts parts of **Cycles**, the
+path-tracing renderer made by the Blender Foundation and the Cycles
+contributors (see `AUTHORS`) as part of the Blender project. Thank you to
+everyone who built it.
+
+Cycles itself is **no longer built or shipped** in this fork (tetopath is the
+renderer, `docs/additions/tetopath-replaces-cycles.md`). These notices stay
+because the code adapted below ships in every build.
 
 - Project: https://www.cycles-renderer.org
 - Source: https://projects.blender.org/blender/cycles
-- Version used: commit `3eb35f85996baa6c1b2e19bf297b22745c85e321`
-  (main, 2026-10-26, Cycles 5.3.0 alpha), pinned in `scripts/build-cycles.sh`.
+- Adapted from: commit `3eb35f85996baa6c1b2e19bf297b22745c85e321`
+  (main, 2026-10-26, Cycles 5.3.0 alpha).
 - Licence: Apache License 2.0 (`LICENSE`). Copyright 2011-2025 Blender
   Authors / Blender Foundation.
-- Changes: none. Operandi builds Cycles unmodified and talks to it through
-  its own C bridge in `crates/operandi-cycles/cycles/`.
 
-Parts of Cycles carry their own licences (all kept in the source files
-that ship with the app under `Contents/Resources/cycles/source/`):
+Parts of Cycles carry their own licences, kept here for the adapted code:
 
 | Part | Copyright | Licence |
 |---|---|---|
@@ -26,14 +28,10 @@ that ship with the app under `Contents/Resources/cycles/source/`):
 | Atomic hash set in MikkTSpace (simplified from Folly) | 2012-2021 Meta Platforms, Inc. | Apache-2.0 |
 | Some closures, OSL shaders and sampling code | Sony Pictures Imageworks, Larry Gritz, NVIDIA, Intel, Blender Foundation | BSD-3-Clause |
 
-The generic licence texts Cycles installs are in
-`Contents/Resources/cycles/license/` inside the app.
-
 ## Code adapted into Operandi's own source
 
 The viewport draws node graph layers with sums rewritten from Cycles'
-kernel (MaterialX stage 5, 2026-11-20), so they are in every build, not
-only `--features cycles` ones:
+kernel (MaterialX stage 5, 2026-11-20):
 
 | Operandi file | Adapted from (Cycles, same commit) | Licence |
 |---|---|---|

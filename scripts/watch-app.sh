@@ -8,7 +8,6 @@
 # Usage:
 #   ./scripts/watch-app.sh                  # watch defaults, rebuild on change
 #   OPERANDI_DEV_NAME="My Build" ./scripts/watch-app.sh
-#   OPERANDI_CYCLES=1 ./scripts/watch-app.sh
 #
 # Press Ctrl-C to stop.
 #
@@ -18,9 +17,9 @@ set -eu
 cd "$(dirname "$0")/.."
 
 : "${OPERANDI_DEV_PROFILE:=qa}"
-: "${OPERANDI_CYCLES:=0}"
-# USD off by default: enabling it needs scripts/build-cycles.sh's library
-# pack + scripts/build-usd.sh first (see rebuild-app.sh).
+# USD off by default: enabling it needs Blender's library pack
+# (scripts/fetch-library-pack.sh) and scripts/build-usd.sh first (see
+# rebuild-app.sh).
 : "${OPERANDI_USD:=0}"
 : "${OPERANDI_PYTHON_BUILD:=0}"
 : "${OPERANDI_PAINTING:=1}"
@@ -29,7 +28,7 @@ if [ "${OPERANDI_OFFLINE:-0}" = 1 ]; then
     export CARGO_NET_OFFLINE=true
 fi
 
-export OPERANDI_DEV_PROFILE OPERANDI_CYCLES OPERANDI_USD OPERANDI_PYTHON_BUILD OPERANDI_PAINTING
+export OPERANDI_DEV_PROFILE OPERANDI_USD OPERANDI_PYTHON_BUILD OPERANDI_PAINTING
 
 # Initial build so there's always an .app to look at.
 echo "==> Initial build before watching..."

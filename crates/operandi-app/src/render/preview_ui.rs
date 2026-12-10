@@ -1,22 +1,20 @@
 //! The Preview window (F8; RP-*): a floating OS window with a progressive
-//! Cycles render of the scene that starts over whenever something it shows
+//! tetopath render of the scene that starts over whenever something it shows
 //! changes. It opens paused; Play (or the Status button) starts it.
 //!
-//! Each start renders a coarse pass first (an eighth of the pixels across,
-//! one sample) so something shows at once, then the full-size pass with
-//! adaptive sampling up to the sample target and denoising at the end
-//! (RP-Q3). Both run on their own thread, so the main window never waits.
-//! A final render (F9) pauses the Preview and resumes it afterwards, so two
-//! Cycles renders never run flat out together.
+//! Each start runs tetopath's live loop with adaptive sampling up to the
+//! sample target and denoising at the end (RP-Q3). It runs on its own thread,
+//! so the main window never waits. A final render (F9) pauses the Preview and
+//! resumes it afterwards, so two renders never run flat out together.
 //!
-//! With a kit's live renderer chosen in the Render item (Storm, or another
-//! Hydra renderer), the Preview draws with that instead (preview_kit.rs).
+//! tetopath is this fork's only engine (docs/additions/tetopath-replaces-cycles.md);
+//! a build without the feature says so instead of switching engines.
 use crate::camera::View;
 use crate::input::NavigationKind;
 use crate::preview::{
-    self, Effect, Elapsed, Lut, Options, Request, Saved, Shading, Status, StatusClick, Threads,
+    self, Effect, Elapsed, Lut, Options, Quality, Request, Saved, Shading, Status, StatusClick,
+    Threads,
 };
-use crate::render::preview_kit::{self, KitPreview};
 use crate::unavailable::Gate;
 use crate::{Camera, Operandi};
 use eframe::egui::{
@@ -25,15 +23,17 @@ use eframe::egui::{
 };
 use glam::DVec3;
 use operandi_core::Command;
-use operandi_core::kit_render::KitRenderer;
 use operandi_core::render_settings::{
     FILM_SCALES, MAX_ADAPTIVE_SAMPLES, MAX_DEPTH, MAX_PATH_TERMINATION_POWER, MIN_ADAPTIVE_SAMPLES,
 };
-use operandi_cycles::{Image, RenderControl, RenderMesh, Settings};
+use operandi_render::{Image, RenderControl};
+#[cfg(test)]
+use operandi_render::{RenderMesh, Settings};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// The renderer the preview calls; tests swap in a stand-in.
+/// The stand-in renderer tests swap in.
+#[cfg(test)]
 pub(crate) type PreviewRenderer =
     fn(&[RenderMesh], &Settings, Option<Vec<f32>>, &RenderControl) -> operandi_core::Result<Image>;
 
@@ -68,7 +68,7 @@ const TETOPATH_SUPPORTS: &[&str] = &[
     "One image or Checker/Noise texture on Base Color or Roughness",
     "Procedural displacement: one Checker or Noise height on Displacement, baked into the mesh at plan time",
     "UV-mapped Bump and Normal images, including clear-coat relief",
-    "Sun, point, spot and area lights, in Cycles' physical units",
+    "Sun, point, spot and area lights, in physical units",
     "Object light linking (a light's Item Group as Include/Exclude object names; the preview renders this packet on the CPU)",
     "Denoising: auto, OIDN, bilateral and atrous, plus the opt-in MetalFX temporal filter; the status line names the filter that ran",
     "Environment layers: HDRI, Constant and 2 Color Gradient, with per-ray visibility",
@@ -95,90 +95,74 @@ const TETOPATH_LIMITS: &[&str] = &[
     "The CPU oracle has no OSL interpreter; OSL programs need the Metal backend",
 ];
 
-/// What Cycles will not draw in `scene`, one entry per item: the capability
-/// panel and its badge name each one, so the picture is never silently
-/// incomplete. tetopath's own reasons arrive with its translation report;
-/// Cycles needs no report for anything else it draws.
-fn cycles_caveats(scene: &operandi_core::Scene) -> Vec<String> {
-    scene
-        .items
-        .iter()
-        .filter(|item| item.sdf.is_some() && scene.shows(item))
-        .map(|item| {
-            format!(
-                "{}: an SDF item is not drawn by Cycles (tetopath raymarches it)",
-                item.name
-            )
-        })
-        .collect()
-}
-
-/// The Preview's renderer choice.
+/// The Preview's renderer. This fork is tetopath-only: there is no engine
+/// picker and no fallback (docs/additions/tetopath-replaces-cycles.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Engine {
-    Cycles,
     Tetopath,
+    /// Tests only: the stand-in renderer in `tests::fake` keeps the preview
+    /// lifecycle tests fast and deterministic. The app never offers or
+    /// selects it.
+    #[cfg(test)]
+    StandIn,
+}
+
+/// The Render Device preference's CPU choice (Preferences > Rendering),
+/// applied by the settings page every frame.
+static PREFER_CPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the backend every later tetopath render uses.
+pub(crate) fn set_tetopath_cpu(cpu: bool) {
+    PREFER_CPU.store(cpu, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The backend the tetopath engine renders on. Metal is the product path;
-/// `OPERANDI_TETOPATH_BACKEND=cpu` selects the CPU oracle for QA.
-fn tetopath_backend() -> operandi_tetopath::Backend {
+/// `OPERANDI_TETOPATH_BACKEND=cpu` selects the CPU oracle for QA (and wins
+/// over the preference), as does `=metal`; otherwise the Render Device
+/// preference decides.
+pub(crate) fn tetopath_backend() -> operandi_tetopath::Backend {
     match std::env::var("OPERANDI_TETOPATH_BACKEND").as_deref() {
         Ok("cpu") | Ok("CPU") => operandi_tetopath::Backend::Cpu,
+        Ok("metal") | Ok("METAL") => operandi_tetopath::Backend::Metal,
+        _ if PREFER_CPU.load(std::sync::atomic::Ordering::Relaxed) => {
+            operandi_tetopath::Backend::Cpu
+        }
         _ => operandi_tetopath::Backend::Metal,
     }
 }
 
 impl Engine {
-    const ALL: [Engine; 2] = [Engine::Cycles, Engine::Tetopath];
-
-    /// Cycles is turned off as a Preview engine for now (the maintainer,
-    /// 2026-12-04): tetopath is the only choice while it is the main
-    /// renderer. A build without tetopath falls back to Cycles anyway (see
-    /// [`Engine::offered`]), so the Preview still works there. The variant
-    /// and its render path stay so turning Cycles back on is one line.
-    const CYCLES_PREVIEW: bool = false;
-
-    fn label(self) -> &'static str {
-        match self {
-            Engine::Cycles => "Cycles",
-            Engine::Tetopath => "tetopath",
-        }
-    }
-
-    /// The engine the Preview opens with: tetopath where the build has it,
-    /// the kept Cycles path otherwise (feature-off and release builds).
+    /// The engine the Preview opens with: tetopath is the fork's only
+    /// renderer.
     fn default_engine() -> Self {
-        if Self::Tetopath.available() {
-            Self::Tetopath
-        } else {
-            Self::Cycles
-        }
+        Self::Tetopath
     }
 
-    /// Whether the engine is offered in the Preview's engine picker. Cycles
-    /// comes back when tetopath is not in the build, so a feature-off build
-    /// keeps a working Preview. tetopath stays listed while unavailable so
-    /// the picker can grey it out and say "not in this build".
-    fn offered(self) -> bool {
+    /// Whether tetopath renders only through a scene camera. It does (plan
+    /// of record §5.1). The test stand-in keeps the old viewport-camera
+    /// behaviour so lifecycle tests don't need a scene camera.
+    fn needs_scene_camera(self) -> bool {
         match self {
-            Engine::Cycles => Self::CYCLES_PREVIEW || !Self::Tetopath.available(),
             Engine::Tetopath => true,
+            #[cfg(test)]
+            Engine::StandIn => false,
         }
     }
 
     /// Whether this build can render with the engine.
     fn available(self) -> bool {
         match self {
-            Engine::Cycles => operandi_cycles::available(),
             Engine::Tetopath => operandi_tetopath::LiveSession::available(),
+            #[cfg(test)]
+            Engine::StandIn => true, // the test stand-in always runs
         }
     }
 }
 
 /// What the render thread sends back.
 enum Message {
-    /// The coarse pass, to show while the full pass renders.
+    /// The test stand-in's coarse pass, to show while its full pass renders.
+    #[cfg(test)]
     Coarse(Image),
     /// A progressive tetopath frame: full extent, samples accumulating.
     Frame(Image),
@@ -197,8 +181,10 @@ enum Message {
 struct Job {
     control: Arc<RenderControl>,
     rx: mpsc::Receiver<Message>,
-    /// The full-size pass has begun (the coarse picture arrived).
+    /// The full-size pass has begun (a frame or the stand-in's coarse pass
+    /// arrived).
     full: bool,
+    #[cfg(test)]
     seen: u64,
 }
 
@@ -207,17 +193,18 @@ struct Picture {
     width: u32,
     height: u32,
     rgba: Vec<f32>,
-    /// Coarse pixels are drawn as big squares (nearest filtering).
+    /// Coarse pixels are drawn as big squares (nearest filtering); only the
+    /// test stand-in produces a coarse picture.
     coarse: bool,
     /// The Render Output AOVs tetopath returned with the final film (Q2);
-    /// empty for a coarse or in-progress picture and for the other engines.
-    passes: Vec<(operandi_cycles::Pass, Vec<f32>)>,
+    /// empty for an in-progress picture.
+    passes: Vec<(operandi_render::Pass, Vec<f32>)>,
 }
 
 /// Lock: what the picture keeps while locked.
 #[derive(Clone, Copy)]
 struct Locked {
-    view: operandi_cycles::View,
+    view: operandi_render::View,
     width: u32,
     height: u32,
     /// The camera the locked view came from (its lens rides on the request).
@@ -233,8 +220,7 @@ pub(crate) struct PreviewState {
     saved_changed: Option<Instant>,
     pub(crate) options: Options,
     pub(crate) effect: Effect,
-    /// Which renderer draws the picture (the maintainer chose tetopath as a
-    /// permanent second engine, docs/additions/TRACKER.md).
+    /// The renderer: tetopath, this fork's only engine.
     engine: Engine,
     /// The last tetopath translation report's summary, for the warning badge.
     note: Option<String>,
@@ -289,13 +275,16 @@ pub(crate) struct PreviewState {
     /// The picture area's size in device pixels last frame.
     area_pixels: [u32; 2],
     pub(crate) error: Option<String>,
+    /// The Live Render strip's short-lived confirmation or failure, shown
+    /// over the status line for a few seconds (Phase 4).
+    pub(crate) strip_note: Option<(String, Instant)>,
     /// Bring the window to the front on the next frame.
     focus: bool,
     /// Start rendering once the window has drawn (OPERANDI_QA_PREVIEW).
     pub(crate) autostart: bool,
+    /// The stand-in renderer for the lifecycle tests (test builds only).
+    #[cfg(test)]
     renderer: PreviewRenderer,
-    /// Drawing with a kit's live renderer instead of Cycles (preview_kit.rs).
-    kit: Option<KitPreview>,
 }
 
 impl Default for PreviewState {
@@ -338,12 +327,13 @@ impl Default for PreviewState {
             picture_rect: Rect::NOTHING,
             area_pixels: [640, 400],
             error: None,
+            strip_note: None,
             focus: false,
             autostart: false,
-            // One Cycles kept while the Preview is open: a restart only
-            // rebuilds what changed (operandi_cycles::Session).
-            renderer: operandi_cycles::render_kept,
-            kit: None,
+            // The test stand-in: cheap and only read by the lifecycle
+            // tests' fake path.
+            #[cfg(test)]
+            renderer: tests::fake,
         }
     }
 }
@@ -361,9 +351,6 @@ impl PreviewState {
     /// Paused (never started, held, or held for a final render),
     /// Rendering, or Finished.
     pub(crate) fn status(&self) -> Status {
-        if let Some(kit) = &self.kit {
-            return kit.status();
-        }
         match &self.job {
             Some(job) if job.control.pause_requested() => Status::Paused,
             Some(_) => Status::Rendering,
@@ -404,31 +391,7 @@ impl PreviewState {
         self.locked.is_some()
     }
 
-    /// The kit renderer the Preview draws with, if not Cycles.
-    pub(crate) fn kit_label(&self) -> Option<&str> {
-        self.kit.as_ref().map(KitPreview::label)
-    }
-
-    /// The live session's folder (tests).
-    #[cfg(test)]
-    pub(crate) fn kit_folder(&self) -> Option<std::path::PathBuf> {
-        self.kit.as_ref().map(KitPreview::folder)
-    }
-
-    /// The live session's builder has sent its scene (tests).
-    #[cfg(test)]
-    pub(crate) fn kit_scene_sent(&self) -> bool {
-        self.kit.as_ref().is_some_and(KitPreview::scene_sent)
-    }
-
-    /// The picture's top-left pixel, linear RGBA (tests).
-    #[cfg(test)]
-    pub(crate) fn first_pixel(&self) -> Option<[f32; 4]> {
-        let p = self.picture.as_ref()?;
-        p.rgba.first_chunk::<4>().copied()
-    }
-
-    fn mark_saved(&mut self) {
+    pub(crate) fn mark_saved(&mut self) {
         self.saved_changed = Some(Instant::now());
     }
 
@@ -443,7 +406,7 @@ impl PreviewState {
 /// The view the Preview looks through before navigation, and the scene
 /// camera that supplied it.
 struct PreviewBase {
-    view: operandi_cycles::View,
+    view: operandi_render::View,
     /// Picture width / height of the camera's render frame.
     aspect: f64,
     /// The camera item; `None` for the viewport-camera fallback.
@@ -451,7 +414,7 @@ struct PreviewBase {
 }
 
 /// An orbit camera placed at `view`, aimed `distance` ahead.
-fn orbit_from(view: &operandi_cycles::View, distance: f64) -> Camera {
+fn orbit_from(view: &operandi_render::View, distance: f64) -> Camera {
     let toward = -view.forward.normalize_or(-DVec3::Z);
     Camera {
         view: View::Perspective,
@@ -473,9 +436,9 @@ fn orbit_from(view: &operandi_cycles::View, distance: f64) -> Camera {
 }
 
 /// `view` moved to where `camera` looks from; lens, film and clipping stay.
-fn view_through(base: operandi_cycles::View, camera: &Camera) -> operandi_cycles::View {
+fn view_through(base: operandi_render::View, camera: &Camera) -> operandi_render::View {
     let (position, right, up, forward) = camera.basis();
-    operandi_cycles::View {
+    operandi_render::View {
         position,
         right,
         up,
@@ -596,20 +559,6 @@ fn glyph_button(ui: &mut Ui, glyph: Glyph, selected: bool, tip: &str) -> egui::R
     response.on_hover_text(tip)
 }
 
-/// The Preview's note when the scene renders with a kit's renderer that
-/// can't draw live (no `live = true`): the Preview keeps using Cycles.
-pub(crate) fn preview_kit_note(scene: &operandi_core::Scene) -> Option<String> {
-    let id = &scene.render.renderer;
-    let no_note =
-        operandi_core::kit_render::is_built_in(id) || preview_kit::live_renderer(scene).is_some();
-    (!no_note).then(|| {
-        format!(
-            "Preview uses Cycles; {} previews come in a later update.",
-            operandi_core::kit_render::label_of(id)
-        )
-    })
-}
-
 impl Operandi {
     /// F8 / Preview button: open the Preview, or bring it to the front.
     /// It never closes it.
@@ -630,7 +579,7 @@ impl Operandi {
             self.render.open = true;
             self.render.focus = true;
         } else {
-            self.begin_render(self.render.pixels_per_point, false);
+            self.begin_render(self.render.pixels_per_point);
         }
     }
 
@@ -638,10 +587,6 @@ impl Operandi {
     pub(crate) fn close_preview(&mut self) {
         let p = &mut self.preview;
         p.drop_job();
-        p.kit = None;
-        // Let go of the kept renderer once the cancelled render is out of
-        // it, off the UI thread (that can take a moment).
-        std::thread::spawn(operandi_cycles::release_kept);
         p.open = false;
         p.picture = None;
         p.texture = None;
@@ -679,13 +624,6 @@ impl Operandi {
     /// A final render is starting: hold a running preview until it ends.
     pub(crate) fn hold_preview_for_final(&mut self) {
         let p = &mut self.preview;
-        if let Some(kit) = &mut p.kit
-            && kit.status() == Status::Rendering
-        {
-            kit.pause();
-            p.elapsed.stop(Instant::now());
-            p.held_for_final = true;
-        }
         if let Some(job) = &p.job
             && !job.control.pause_requested()
         {
@@ -738,7 +676,7 @@ impl Operandi {
             crate::camera_light_ui::camera_render_size(scene, id)
         });
         let aspect = f64::from(w) / f64::from(h.max(1));
-        if let Some(view) = id.and_then(|id| operandi_cycles::camera_view(scene, id, aspect)) {
+        if let Some(view) = id.and_then(|id| operandi_render::camera_view(scene, id, aspect)) {
             return Some(PreviewBase {
                 view,
                 aspect,
@@ -765,14 +703,8 @@ impl Operandi {
     pub(crate) fn preview_request(&self) -> Option<Request> {
         let p = &self.preview;
         // Plan of record §5.1: tetopath looks through a scene camera or
-        // shows nothing. The viewport-camera fallback is a Cycles
-        // convenience, not a scene-camera render. A live kit renderer draws
-        // from the viewport camera itself (restart_preview hands it the
-        // request), so the tetopath gate doesn't apply to it.
-        if p.engine == Engine::Tetopath
-            && preview_kit::live_renderer(&self.editor.scene).is_none()
-            && !self.preview_has_scene_camera()
-        {
+        // shows nothing.
+        if p.engine.needs_scene_camera() && !self.preview_has_scene_camera() {
             return None;
         }
         let base = self.preview_base_view()?;
@@ -811,6 +743,7 @@ impl Operandi {
             // Render Time.
             samples: self.editor.scene.render.preview_samples(p.saved.samples),
             threshold: p.saved.threshold,
+            adaptive_min_samples: p.saved.adaptive_min_samples,
             denoise: p.saved.denoise,
             denoise_metalfx: p.saved.denoise_metalfx,
             time_limit: self.editor.scene.render.preview_seconds() as f32,
@@ -837,11 +770,12 @@ impl Operandi {
         self.preview.denoise = None;
         self.preview.applied_serial = self.preview.scene_serial;
         let engine = self.preview.engine;
+        if engine == Engine::Tetopath && !engine.available() {
+            self.preview.error = Some(operandi_tetopath::NOT_INCLUDED.into());
+            return;
+        }
         let Some(request) = self.preview_request() else {
-            self.preview.error = Some(match engine {
-                Engine::Tetopath => "tetopath live preview needs a scene camera".into(),
-                Engine::Cycles => "Nothing to look through: no camera and no view".into(),
-            });
+            self.preview.error = Some("tetopath live preview needs a scene camera".into());
             return;
         };
         self.preview.request = Some(request.clone());
@@ -855,11 +789,6 @@ impl Operandi {
             self.preview.held_for_final = true;
             return;
         }
-        if let Some(renderer) = preview_kit::live_renderer(&self.editor.scene) {
-            self.push_kit_preview(&request, renderer);
-            return;
-        }
-        self.preview.kit = None;
         let scene = preview::filtered_scene(
             &self
                 .editor
@@ -868,78 +797,82 @@ impl Operandi {
         );
         let control = Arc::new(RenderControl::default());
         let (tx, rx) = mpsc::channel();
+        #[cfg(test)]
         let renderer = self.preview.renderer;
         let thread_control = Arc::clone(&control);
         let spawned = std::thread::Builder::new()
-            .name(if engine == Engine::Tetopath {
-                "tetopath-preview".into()
-            } else {
-                "cycles-preview".into()
-            })
+            .name("tetopath-preview".into())
             .spawn(move || {
                 let meshes =
-                    match operandi_cycles::scene_meshes_at(&scene, request.render_subdivision) {
+                    match operandi_render::scene_meshes_at(&scene, request.render_subdivision) {
                         Ok(m) => m,
                         Err(e) => {
                             let _ = tx.send(Message::Done(Err(e)));
                             return;
                         }
                     };
-                if engine == Engine::Tetopath {
-                    // M1: progressive linear frames from the same packet
-                    // Cycles renders. The Preview owns exposure and display.
-                    // The scene's Render Outputs ride along so the packet can
-                    // ask for the AOVs tetopath can produce (Q2).
-                    let settings = request.tetopath_settings(&scene);
-                    let backend = tetopath_backend();
-                    let mut send_note = |report: &operandi_tetopath::packet::Report| {
-                        // Always send, even when empty: a new render must
-                        // clear the previous scene's warnings.
-                        let _ = tx.send(Message::Report {
-                            summary: report.summary(),
-                            entries: report.unsupported.clone(),
-                        });
-                    };
-                    let mut send_frame = |film: operandi_tetopath::Film| {
-                        match operandi_tetopath::preview::film_to_image(film, &settings, backend) {
-                            Ok(image) => {
-                                let _ = tx.send(Message::Frame(image));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(Message::Done(Err(e)));
+                #[cfg(test)]
+                if engine == Engine::StandIn {
+                    // The stand-in's old two-pass lifecycle, for the preview
+                    // lifecycle tests: coarse, then the full pass.
+                    match renderer(&meshes, &request.coarse(&scene), None, &thread_control) {
+                        Ok(image) => {
+                            if tx.send(Message::Coarse(image)).is_err() {
+                                return;
                             }
                         }
-                    };
-                    let mut send_status = |status: &operandi_tetopath::Status| {
-                        if !status.denoise.is_empty() {
-                            let _ = tx.send(Message::Denoise(status.denoise.clone()));
-                        }
-                    };
-                    let result = operandi_tetopath::preview::render_preview_live(
-                        &meshes,
-                        &settings,
-                        &thread_control,
-                        backend,
-                        &mut send_note,
-                        &mut send_frame,
-                        &mut send_status,
-                    );
-                    let _ = tx.send(Message::Done(result));
-                    return;
-                }
-                // Render fix F6: no polygons still shows the environment.
-                match renderer(&meshes, &request.coarse(&scene), None, &thread_control) {
-                    Ok(image) => {
-                        if tx.send(Message::Coarse(image)).is_err() {
+                        Err(e) => {
+                            let _ = tx.send(Message::Done(Err(e)));
                             return;
                         }
                     }
-                    Err(e) => {
-                        let _ = tx.send(Message::Done(Err(e)));
-                        return;
-                    }
+                    let result =
+                        renderer(&meshes, &request.settings(&scene), None, &thread_control);
+                    let _ = tx.send(Message::Done(result));
+                    return;
                 }
-                let result = renderer(&meshes, &request.settings(&scene), None, &thread_control);
+                // M1: progressive linear frames from the same packet the
+                // surface export builds. The Preview owns exposure and
+                // display. The scene's Render Outputs ride along so the
+                // packet can ask for the AOVs tetopath can produce (Q2).
+                let settings = request.tetopath_settings(&scene);
+                let backend = tetopath_backend();
+                let mut send_note = |report: &operandi_tetopath::packet::Report| {
+                    // Always send, even when empty: a new render must clear
+                    // the previous scene's warnings.
+                    let _ = tx.send(Message::Report {
+                        summary: report.summary(),
+                        entries: report.unsupported.clone(),
+                    });
+                };
+                let mut send_frame = |film: operandi_tetopath::Film| {
+                    match operandi_tetopath::preview::film_to_image(film, &settings, backend) {
+                        Ok(image) => {
+                            let _ = tx.send(Message::Frame(image));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Message::Done(Err(e)));
+                        }
+                    }
+                };
+                let mut sent_denoise = String::new();
+                let mut send_status = |status: &operandi_tetopath::Status| {
+                    // The live loop reports every new pass too; only the
+                    // denoise line needs the UI's channel.
+                    if !status.denoise.is_empty() && status.denoise != sent_denoise {
+                        sent_denoise = status.denoise.clone();
+                        let _ = tx.send(Message::Denoise(status.denoise.clone()));
+                    }
+                };
+                let result = operandi_tetopath::preview::render_preview_live(
+                    &meshes,
+                    &settings,
+                    &thread_control,
+                    backend,
+                    &mut send_note,
+                    &mut send_frame,
+                    &mut send_status,
+                );
                 let _ = tx.send(Message::Done(result));
             });
         match spawned {
@@ -948,6 +881,7 @@ impl Operandi {
                     control,
                     rx,
                     full: false,
+                    #[cfg(test)]
                     seen: 0,
                 });
                 self.preview.elapsed.run(Instant::now());
@@ -964,17 +898,12 @@ impl Operandi {
                 if let Some(job) = &self.preview.job {
                     job.control.pause();
                 }
-                if let Some(kit) = &mut self.preview.kit {
-                    kit.pause();
-                }
                 self.preview.held_for_final = false;
                 self.preview.elapsed.stop(Instant::now());
             }
             StatusClick::Resume => {
                 let carry_on = !self.preview.stale && self.preview.job.is_some();
-                if self.preview.kit.is_some() && !self.preview.stale && !self.render.busy() {
-                    self.resume_kit_preview();
-                } else if carry_on && !self.render.busy() {
+                if carry_on && !self.render.busy() {
                     if let Some(job) = &self.preview.job {
                         job.control.resume();
                     }
@@ -983,12 +912,7 @@ impl Operandi {
                     self.restart_preview();
                 }
             }
-            StatusClick::Restart => {
-                // A kit renderer that finished draws again only from a new
-                // session.
-                self.preview.kit = None;
-                self.restart_preview();
-            }
+            StatusClick::Restart => self.restart_preview(),
         }
     }
 
@@ -1070,15 +994,12 @@ impl Operandi {
     }
 
     fn take_preview_pictures(&mut self, ctx: &egui::Context, now: Instant) {
-        if self.preview.kit.is_some() {
-            self.take_kit_pictures(ctx, now);
-            return;
-        }
         let p = &mut self.preview;
         let Some(job) = &mut p.job else {
             return;
         };
-        // In-progress pictures of the full pass.
+        // In-progress pictures of the stand-in's full pass.
+        #[cfg(test)]
         if job.full
             && let Some(request) = &p.request
             && let Some((generation, area)) = job.control.preview_since(job.seen)
@@ -1109,6 +1030,7 @@ impl Operandi {
                     p.report = Some(entries);
                 }
                 Ok(Message::Denoise(text)) => p.denoise = Some(text),
+                #[cfg(test)]
                 Ok(Message::Coarse(image)) => {
                     job.full = true;
                     job.seen = job.control.progress().preview_generation;
@@ -1123,11 +1045,12 @@ impl Operandi {
                 }
                 Ok(Message::Frame(image)) => {
                     // tetopath's frames are already at the full extent and in
-                    // linear RGBA, so they are not a coarse pass. Its engine
-                    // never fills RenderControl's Cycles preview slot, so
-                    // keep `seen` at 0 for `preview_since`.
+                    // linear RGBA, so they are not a coarse pass.
                     job.full = true;
-                    job.seen = 0;
+                    #[cfg(test)]
+                    {
+                        job.seen = 0;
+                    }
                     p.picture = Some(Picture {
                         width: image.width,
                         height: image.height,
@@ -1173,79 +1096,6 @@ impl Operandi {
         }
     }
 
-    /// Bring the kit renderer's session to `request` (starting it, or a new
-    /// one when the renderer changed or its helper stopped) and carry on.
-    fn push_kit_preview(&mut self, request: &Request, renderer: KitRenderer) {
-        let p = &mut self.preview;
-        if p.kit
-            .as_ref()
-            .is_some_and(|k| k.renderer_id() != renderer.id || k.stopped().is_some())
-        {
-            p.kit = None;
-        }
-        if p.kit.is_none() {
-            match KitPreview::start(renderer) {
-                Ok(kit) => p.kit = Some(kit),
-                Err(e) => {
-                    p.error = Some(e);
-                    return;
-                }
-            }
-        }
-        p.error = None;
-        let (options, editor) = (p.options, &self.editor);
-        if let Some(kit) = &mut p.kit {
-            kit.push(request, || {
-                preview::filtered_scene(
-                    &editor.evaluated(operandi_core::evaluate::Purpose::Final),
-                    &options,
-                )
-            });
-        }
-        p.elapsed.run(Instant::now());
-    }
-
-    /// Resume a paused kit preview where it was.
-    fn resume_kit_preview(&mut self) {
-        match (
-            self.preview.request.clone(),
-            preview_kit::live_renderer(&self.editor.scene),
-        ) {
-            (Some(request), Some(renderer)) => self.push_kit_preview(&request, renderer),
-            _ => self.restart_preview(),
-        }
-    }
-
-    /// Take in the kit renderer's newest picture; time runs while it draws.
-    fn take_kit_pictures(&mut self, ctx: &egui::Context, now: Instant) {
-        let p = &mut self.preview;
-        let Some(kit) = &mut p.kit else {
-            return;
-        };
-        let polled = kit.poll();
-        let status = kit.status();
-        if let Some(picture) = polled.picture {
-            p.picture = Some(Picture {
-                width: picture.width,
-                height: picture.height,
-                rgba: picture.rgba,
-                coarse: false,
-                passes: Vec::new(),
-            });
-            p.texture_stale = true;
-        }
-        if let Some(why) = polled.stopped {
-            p.error = Some(why);
-        }
-        p.finished = status == Status::Finished;
-        if status == Status::Rendering {
-            // Pictures come in on their own.
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else {
-            p.elapsed.stop(now);
-        }
-    }
-
     /// The Preview window: its own OS window (see native::install).
     pub(crate) fn preview_window(&mut self, ctx: &egui::Context) {
         if !self.preview.open {
@@ -1283,14 +1133,9 @@ impl Operandi {
             if self.preview.capabilities_open {
                 self.preview_capabilities_window(ctx);
             }
-            // The Kernel palette only exists for tetopath; leaving tetopath
-            // closes it.
+            // The Kernel palette is tetopath's.
             if self.preview.kernel_open {
-                if self.preview.engine == Engine::Tetopath {
-                    self.preview_kernel_window(ctx);
-                } else {
-                    self.preview.kernel_open = false;
-                }
+                self.preview_kernel_window(ctx);
             }
             let (inner, outer) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
             if let Some(r) = inner {
@@ -1325,10 +1170,6 @@ impl Operandi {
     /// it starts the Preview as opening its window does.
     pub(crate) fn preview_panel(&mut self, ui: &mut Ui) {
         if !self.preview.open {
-            if !operandi_cycles::available() {
-                ui.label("This build has no Cycles renderer");
-                return;
-            }
             self.open_preview();
         }
         self.preview.focus = false;
@@ -1611,17 +1452,13 @@ impl Operandi {
             self.lut_control(ui);
         });
         ui.separator();
-        if self.preview.engine == Engine::Tetopath {
-            ui.label(
-                RichText::new("tetopath Kernel")
-                    .strong()
-                    .color(crate::theme::orange()),
-            );
-            ui.label(RichText::new("The Render item's ray and clamp values").small());
-            self.kernel_rows(ui);
-        } else {
-            ui.label(RichText::new("Kernel controls appear with the tetopath engine.").small());
-        }
+        ui.label(
+            RichText::new("tetopath Kernel")
+                .strong()
+                .color(crate::theme::orange()),
+        );
+        ui.label(RichText::new("The Render item's ray and clamp values").small());
+        self.kernel_rows(ui);
     }
 
     /// Samples and Full Resolution: applied live (a restart) while the
@@ -1667,71 +1504,22 @@ impl Operandi {
         }
     }
 
+    /// The renderer row: this fork's only engine and its capability badge.
     fn engine_control(&mut self, ui: &mut Ui) {
-        let engine = self.preview.engine;
-        egui::ComboBox::from_id_salt("preview-engine")
-            .selected_text(format!("Engine: {}", engine.label()))
-            .width(130.)
-            .show_ui(ui, |ui| {
-                for choice in Engine::ALL {
-                    if !choice.offered() {
-                        continue;
-                    }
-                    let available = choice.available();
-                    let text = if available {
-                        choice.label().to_string()
-                    } else {
-                        format!("{} (not in this build)", choice.label())
-                    };
-                    let why = crate::unavailable::unless(
-                        available,
-                        match choice {
-                            Engine::Cycles => {
-                                "This build of Operandi doesn't include the Cycles renderer."
-                            }
-                            Engine::Tetopath => operandi_tetopath::NOT_INCLUDED,
-                        },
-                    );
-                    if ui
-                        .gated(why, egui::Button::selectable(engine == choice, text))
-                        .clicked()
-                        && engine != choice
-                    {
-                        self.preview.engine = choice;
-                        self.preview.capabilities_open = false;
-                        // The popover can change the engine while the
-                        // Preview is closed; don't render into nothing.
-                        if self.preview.open {
-                            self.restart_preview();
-                        }
-                    }
-                }
-            });
-        // Both engines have a capability badge: tetopath reports its own
-        // translation gaps, while Cycles has no report and only the item
-        // kinds it cannot draw (the SDF item today).
-        let shown = self.preview.engine;
-        let caveats = match shown {
-            Engine::Tetopath => self.preview.report.clone().unwrap_or_default(),
-            Engine::Cycles => cycles_caveats(&self.editor.scene),
-        };
+        ui.label("Engine: tetopath");
+        // tetopath reports its own translation gaps; the badge counts them.
+        let caveats = self.preview.report.clone().unwrap_or_default();
         let count = caveats.len();
         let text = if count > 0 {
             format!("⚠ {count}")
         } else {
             "Capabilities".to_string()
         };
-        let hover = match shown {
-            Engine::Tetopath => self
-                .preview
-                .note
-                .clone()
-                .unwrap_or_else(|| "Engine capabilities and unsupported features".to_string()),
-            Engine::Cycles => caveats
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "Engine capabilities and unsupported features".to_string()),
-        };
+        let hover = self
+            .preview
+            .note
+            .clone()
+            .unwrap_or_else(|| "Engine capabilities and unsupported features".to_string());
         if ui.button(text).on_hover_text(hover).clicked() {
             // The capabilities window lives in the Preview window.
             self.open_preview();
@@ -1803,7 +1591,7 @@ impl Operandi {
             });
     }
 
-    fn exposure_control(&mut self, ui: &mut Ui) {
+    pub(crate) fn exposure_control(&mut self, ui: &mut Ui) {
         // Physical exposure: stops on the linear film, before the LUT.
         // The same control serves both engines; changing it only re-displays
         // the frame, it does not restart the render.
@@ -1822,18 +1610,15 @@ impl Operandi {
             self.preview.texture_stale = true;
         }
         response.on_hover_text(
-            "Display exposure in stops (EV): +1 doubles the light. Applies to both engines without re-rendering",
+            "Display exposure in stops (EV): +1 doubles the light. Applies without re-rendering",
         );
     }
 
-    /// tetopath's kernel rows the scene already stores. Cycles changes too:
-    /// there is one Render item, not a second copy of these values (RI-04).
-    /// The button toggles a floating palette like Preview Settings and Engine
-    /// Capabilities, not a popup.
+    /// tetopath's kernel rows the scene already stores. There is one Render
+    /// item, not a second copy of these values (RI-04). The button toggles a
+    /// floating palette like Preview Settings and Engine Capabilities, not a
+    /// popup.
     fn kernel_control(&mut self, ui: &mut Ui) {
-        if self.preview.engine != Engine::Tetopath {
-            return;
-        }
         let open = ui
             .selectable_label(self.preview.kernel_open, "Kernel")
             .on_hover_text("tetopath's kernel knobs, saved with the Render item");
@@ -1955,7 +1740,7 @@ impl Operandi {
         );
         ui.horizontal(|ui| {
             ui.label("Film Scale").on_hover_text(
-                "tetopath renders at this multiple of the picture size and box-resolves back down; trades render time for antialiasing (Cycles renders at 1×)",
+                "tetopath renders at this multiple of the picture size and box-resolves back down; trades render time for antialiasing",
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("preview-film-scale")
@@ -1973,10 +1758,7 @@ impl Operandi {
                     });
             });
         });
-        ui.label(
-            RichText::new("Depth and clamp also drive Cycles: one Render item, one undo step")
-                .small(),
-        );
+        ui.label(RichText::new("Depth and clamp are one Render item, one undo step").small());
         if s == before {
             if !ui.input(|i| i.pointer.any_down()) {
                 self.preview.kernel_gesture = None;
@@ -2007,13 +1789,11 @@ impl Operandi {
             ui.gated(Some("Not available yet"), egui::Button::new(label));
         };
         ui.set_min_width(220.);
-        if self.preview.engine == Engine::Tetopath {
-            if ui.button("Capabilities…").clicked() {
-                self.preview.capabilities_open = true;
-                ui.close();
-            }
-            ui.separator();
+        if ui.button("Capabilities…").clicked() {
+            self.preview.capabilities_open = true;
+            ui.close();
         }
+        ui.separator();
         // Geometry.
         let _ = ui.radio(true, "Scene Preview");
         for label in ["Sphere", "Plane", "Preset Sphere", "Environment"] {
@@ -2043,16 +1823,12 @@ impl Operandi {
         }
         later(ui, "Render All Outputs", false);
         ui.separator();
-        // Light paths: Cycles' own; a kit renderer has its own settings.
-        let cycles_only =
-            crate::unavailable::unless(self.preview.kit.is_none(), preview_kit::CYCLES_ONLY);
+        // Light paths: tetopath's own.
         let o = &mut self.preview.options;
-        ui.gated_ui(cycles_only, |ui| {
-            ui.checkbox(&mut o.light_paths.shadows, "Shadows");
-            ui.checkbox(&mut o.light_paths.diffuse, "Global Illumination");
-            ui.checkbox(&mut o.light_paths.glossy, "Reflections");
-            ui.checkbox(&mut o.light_paths.transmission, "Refractions");
-        });
+        ui.checkbox(&mut o.light_paths.shadows, "Shadows");
+        ui.checkbox(&mut o.light_paths.diffuse, "Global Illumination");
+        ui.checkbox(&mut o.light_paths.glossy, "Reflections");
+        ui.checkbox(&mut o.light_paths.transmission, "Refractions");
         for (label, ticked) in [
             ("Displacements", true),
             ("Draft Displacements", true),
@@ -2072,11 +1848,9 @@ impl Operandi {
         .on_hover_text("Off: edits show after Reset Render, or pausing and resuming");
         ui.separator();
         let threads = &mut self.preview.options.threads;
-        ui.gated_ui(cycles_only, |ui| {
-            ui.radio_value(threads, Threads::Multiple, "Use Multiple Threads")
-                .on_hover_text("Every core but one");
-            ui.radio_value(threads, Threads::All, "Use All Threads");
-        });
+        ui.radio_value(threads, Threads::Multiple, "Use Multiple Threads")
+            .on_hover_text("Every core but one");
+        ui.radio_value(threads, Threads::All, "Use All Threads");
         ui.separator();
         ui.checkbox(
             &mut self.preview.options.only_selected,
@@ -2129,14 +1903,7 @@ impl Operandi {
         let render = format!("Render{}", self.shortcut("Render"));
         if ui
             .gated(
-                crate::unavailable::unless(
-                    operandi_cycles::available() && !self.render.busy(),
-                    if !operandi_cycles::available() {
-                        "This build has no Cycles renderer"
-                    } else {
-                        "A render is already running"
-                    },
-                ),
+                crate::unavailable::unless(!self.render.busy(), "A render is already running"),
                 egui::Button::new(render),
             )
             .clicked()
@@ -2151,6 +1918,9 @@ impl Operandi {
     fn preview_settings_window(&mut self, ctx: &egui::Context) {
         let mut open = true;
         let before = self.preview.saved;
+        // A Quality pick is applied after the window closure, which holds
+        // the settings' borrow (it also restarts a running Preview).
+        let mut chosen_quality = None;
         let (still_open, _) = self.palette_window(
             ctx,
             "preview-settings",
@@ -2158,15 +1928,31 @@ impl Operandi {
             [330., 440.],
             None,
             |app, ui| {
-                // A kit renderer's own settings are the Render item's.
-                let cycles_only =
-                    crate::unavailable::unless(app.preview.kit.is_none(), preview_kit::CYCLES_ONLY);
+                // Every row here is tetopath's now.
+                let no_gate: Option<&str> = None;
                 let s = &mut app.preview.saved;
                 let d = crate::preview::Saved::default();
                 use crate::form::{Unit, rows};
                 ui.set_width(300.);
                 rows::scope(ui, "preview-settings", |ui| {
-                    ui.gated_ui(cycles_only, |ui| {
+                    ui.gated_ui(no_gate, |ui| {
+                        let mut quality = Quality::of_saved(s);
+                        let mut options: Vec<(Option<Quality>, &str)> = vec![(None, "Custom")];
+                        options.extend(Quality::ALL.into_iter().map(|q| (Some(q), q.label())));
+                        if rows::choice_d(
+                            ui,
+                            "Quality",
+                            &mut quality,
+                            &None,
+                            &options,
+                            "The Preview's sampling preset; a final render keeps the Render item's values",
+                        )
+                        .changed()
+                            && let Some(q) = quality
+                        {
+                            q.apply(s);
+                            chosen_quality = Some(q);
+                        }
                         rows::number_d(
                             ui,
                             "Samples",
@@ -2184,6 +1970,15 @@ impl Operandi {
                             Unit::Scalar,
                             0.0..=1.0,
                             "Adaptive sampling stops where noise is below this; 0 = off",
+                        );
+                        rows::number_d(
+                            ui,
+                            "Adaptive Min Samples",
+                            &mut s.adaptive_min_samples,
+                            d.adaptive_min_samples,
+                            Unit::Count,
+                            1..=1_000_000,
+                            "Fewest samples the adaptive gate takes before a pixel may stop; only used while Noise Threshold is above 0",
                         );
                         rows::check_d(
                             ui,
@@ -2257,6 +2052,19 @@ impl Operandi {
             }
             self.preview.mark_saved();
         }
+        if let Some(quality) = chosen_quality {
+            // Applies all three rows and starts over at the new stop.
+            self.preview_set_quality(quality);
+        } else {
+            // A hand-edited sampling stop applies like the toolbar's: once
+            // the drag or typing settles, not at every step.
+            let sampling_changed = self.preview.saved.samples != before.samples
+                || self.preview.saved.threshold != before.threshold
+                || self.preview.saved.adaptive_min_samples != before.adaptive_min_samples;
+            if sampling_changed && self.preview.open && !ctx.input(|i| i.pointer.any_down()) {
+                self.restart_preview();
+            }
+        }
         if !open {
             self.preview.settings_open = false;
         }
@@ -2274,31 +2082,14 @@ impl Operandi {
             None,
             |app, ui| {
                 ui.set_width(410.);
-                ui.label(RichText::new("Cycles").strong());
-                ui.label(
-                    "The Preview's ray-traced engine. Item kinds it cannot draw are listed \
-                     here rather than leaving the picture silently incomplete.",
-                );
-                ui.add_space(4.);
-                let caveats = cycles_caveats(&app.editor.scene);
-                if caveats.is_empty() {
-                    ui.label("Every item in this scene is drawn.");
-                } else {
-                    for entry in &caveats {
-                        ui.label(format!("• {entry}"));
-                    }
-                }
-                ui.add_space(6.);
-                ui.separator();
-                ui.add_space(6.);
                 ui.label(
                     RichText::new("tetopath")
                         .strong()
                         .color(crate::theme::orange()),
                 );
                 ui.label(
-                    "Draws the same scene description Cycles gets. Anything below is \
-                     approximated by a fallback or left out, never silently.",
+                    "The Preview's path tracer. Anything below is approximated by a \
+                     fallback or left out, never silently.",
                 );
                 ui.add_space(6.);
                 ui.label(RichText::new("This scene").strong());
@@ -2344,25 +2135,15 @@ impl Operandi {
         painter.rect_filled(rect, 0., Color32::from_gray(24));
         let status = self.preview.status();
         let (done, total) = self.preview.samples();
-        let left = match (&self.preview.error, self.preview.kit_label()) {
-            (Some(e), _) => e.clone(),
-            // A kit renderer counts no samples Operandi can see.
-            (None, Some(label)) => format!("{} · {label}", status.label()),
-            (None, None) => preview::status_text(status, done, total),
-        };
-        // Renderer kits slice A: the Preview stays Cycles.
-        let left = match preview_kit_note(&self.editor.scene) {
-            Some(note) => format!("{left} · {note}"),
-            None => left,
+        let left = match &self.preview.error {
+            Some(e) => e.clone(),
+            None => preview::status_text(status, done, total),
         };
         // W7: tetopath names the filter that actually denoised, including a
-        // named fallback; Cycles has no such status line.
-        let left = match (
-            self.preview.engine,
-            preview::denoise_note(self.preview.denoise.as_deref()),
-        ) {
-            (Engine::Tetopath, Some(note)) => format!("{left} · denoise: {note}"),
-            _ => left,
+        // named fallback.
+        let left = match preview::denoise_note(self.preview.denoise.as_deref()) {
+            Some(note) => format!("{left} · denoise: {note}"),
+            None => left,
         };
         let color = Color32::from_gray(200);
         let font = egui::FontId::proportional(12.);
@@ -2380,7 +2161,7 @@ impl Operandi {
             font,
             color,
         );
-        if total > 0 && self.preview.kit.is_none() {
+        if total > 0 {
             let fill = (done as f32 / total as f32).clamp(0.0, 1.0);
             let strip = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.), rect.max);
             painter.rect_filled(
@@ -2786,12 +2567,12 @@ pub(crate) fn preview_id() -> egui::ViewportId {
 mod tests {
     use super::*;
     use crate::tests::{box_app, draw, key};
-    use operandi_cycles::Region;
+    use operandi_render::{Region, RenderMesh, Settings};
 
-    /// Stands in for Cycles: a flat picture of the asked size; with more
-    /// than one sample it waits to be cancelled (or finished) when
+    /// Stands in for the renderer: a flat picture of the asked size; with
+    /// more than one sample it waits to be cancelled (or finished) when
     /// `SLOW` is set, so tests can watch a running preview.
-    fn fake(
+    pub(super) fn fake(
         _meshes: &[RenderMesh],
         s: &Settings,
         _base: Option<Vec<f32>>,
@@ -2810,7 +2591,7 @@ mod tests {
         }
         let value = if s.samples == 1 { 0.25 } else { 0.5 };
         let mut rgba = vec![value; s.width as usize * s.height as usize * 4];
-        operandi_cycles::paste_region(&mut rgba, s.width, Region::whole(s.width, s.height), &[]);
+        operandi_render::paste_region(&mut rgba, s.width, Region::whole(s.width, s.height), &[]);
         Ok(Image {
             width: s.width,
             height: s.height,
@@ -2833,9 +2614,10 @@ mod tests {
     fn app() -> (Operandi, egui::Context) {
         let mut a = box_app();
         a.camera.view = View::Perspective;
-        // The product Preview offers tetopath only; these tests drive the
-        // kept Cycles renderer through `fake`, so pin the engine to Cycles.
-        a.preview.engine = Engine::Cycles;
+        // The product Preview is tetopath-only. These lifecycle tests drive
+        // the test stand-in (the `Engine::StandIn` variant exists in test
+        // builds only) so they stay fast and do not need a scene camera.
+        a.preview.engine = Engine::StandIn;
         a.preview.set_renderer(fake);
         let ctx = egui::Context::default();
         for _ in 0..2 {
@@ -2860,7 +2642,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_paused_then_renders_coarse_then_finishes() {
+    fn opens_paused_then_renders_and_finishes() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         SLOW.store(false, std::sync::atomic::Ordering::SeqCst);
         let (mut a, ctx) = app();
@@ -3022,33 +2804,6 @@ mod tests {
         assert!((fwd - before.forward).length() < 1e-6);
     }
 
-    /// The real thing: Cycles renders the coarse pass, then the full pass
-    /// to its (small) sample target. `--features cycles` only.
-    #[cfg(feature = "cycles")]
-    #[test]
-    fn cycles_renders_the_preview() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut a, ctx) = app();
-        a.preview.set_renderer(operandi_cycles::render_live);
-        a.preview.saved.samples = 8;
-        a.preview.area_pixels = [96, 64];
-        a.open_preview();
-        a.preview_status_click();
-        for _ in 0..3000 {
-            a.poll_preview(&ctx);
-            if a.preview.status() == Status::Finished || a.preview.error.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(a.preview.error, None);
-        assert_eq!(a.preview.status(), Status::Finished);
-        let p = a.preview.picture.as_ref().unwrap();
-        assert!(!p.coarse && p.rgba.iter().all(|v| v.is_finite()));
-        assert!(p.rgba.iter().any(|&v| v > 0.0));
-        a.close_preview();
-    }
-
     /// A tetopath progressive frame is already a full linear picture: it is
     /// not a coarse pass, and it must leave the job running until Done.
     #[test]
@@ -3083,41 +2838,15 @@ mod tests {
         assert!(a.preview.texture_stale);
         let job = a.preview.job.as_ref().expect("the job keeps rendering");
         assert!(job.full);
-        assert_eq!(job.seen, 0, "tetopath does not fill Cycles' preview slot");
+        assert_eq!(job.seen, 0, "a tetopath frame never fills the preview slot");
         assert_eq!(a.preview.status(), Status::Rendering);
     }
 
-    /// Where the build has tetopath, the Preview offers it only for now; the
-    /// test helper above pins Cycles because it drives the kept Cycles
-    /// renderer.
+    /// This fork has one Preview renderer: tetopath. There is no picker and
+    /// no fallback engine.
     #[test]
-    fn tetopath_is_the_default_and_only_offered_preview_engine() {
-        if !Engine::Tetopath.available() {
-            return; // feature-off build: the fallback test below covers it
-        }
-        let offered: Vec<Engine> = Engine::ALL.into_iter().filter(|e| e.offered()).collect();
-        assert_eq!(offered, [Engine::Tetopath]);
+    fn tetopath_is_the_only_preview_engine() {
         assert_eq!(PreviewState::default().engine, Engine::Tetopath);
-        assert!(Engine::Tetopath.offered());
-        assert!(!Engine::Cycles.offered());
-    }
-
-    /// P3: a build without tetopath falls back to Cycles, so the Preview
-    /// still renders in feature-off and release builds instead of opening on
-    /// an engine that isn't there.
-    #[test]
-    fn cycles_is_the_preview_fallback_when_tetopath_is_not_in_the_build() {
-        if Engine::Tetopath.available() {
-            return; // tetopath build: the test above covers it
-        }
-        let offered: Vec<Engine> = Engine::ALL.into_iter().filter(|e| e.offered()).collect();
-        assert_eq!(offered, [Engine::Cycles, Engine::Tetopath]);
-        assert_eq!(PreviewState::default().engine, Engine::Cycles);
-        assert!(Engine::Cycles.offered());
-        assert!(
-            Engine::Tetopath.offered(),
-            "still listed as not in this build"
-        );
     }
 
     /// A tetopath report carries every reason (not just the summary) to the
@@ -3152,29 +2881,6 @@ mod tests {
         a.take_preview_pictures(&ctx, Instant::now());
         assert!(a.preview.note.is_none());
         assert_eq!(a.preview.report.as_ref().map(Vec::len), Some(0));
-    }
-
-    /// Cycles has no translation report, so the capability panel names the
-    /// item kinds it cannot draw from the scene itself: SDF items today.
-    #[test]
-    fn cycles_capabilities_name_the_sdf_item_it_cannot_draw() {
-        let (mut a, _ctx) = app();
-        assert!(cycles_caveats(&a.editor.scene).is_empty());
-        a.editor
-            .dispatch(Command::AddItem(
-                operandi_core::item_list::AddItemKind::Mandelbulb,
-            ))
-            .expect("add a Mandelbulb");
-        let id = a.editor.scene.selection.item.expect("the bulb is selected");
-        let caveats = cycles_caveats(&a.editor.scene);
-        assert_eq!(caveats.len(), 1, "{caveats:?}");
-        assert!(
-            caveats[0].contains("SDF item") && caveats[0].contains("Cycles"),
-            "{caveats:?}"
-        );
-        // A hidden item is not in the picture, so it is not a caveat.
-        a.editor.dispatch(Command::Visibility(id)).expect("hide it");
-        assert!(cycles_caveats(&a.editor.scene).is_empty());
     }
 
     /// A click: move, press, release, move away.
@@ -3226,7 +2932,7 @@ mod tests {
         // And a click in the viewport, away from the popover.
         a.corner.render_popover = Some(view);
         draw(&mut a, &ctx, size, vec![]);
-        click_at(&mut a, &ctx, size, pos2(size.x * 0.4, size.y * 0.6));
+        click_at(&mut a, &ctx, size, pos2(size.x * 0.2, size.y * 0.9));
         assert_eq!(a.corner.render_popover, None);
     }
 

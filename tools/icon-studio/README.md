@@ -1,8 +1,8 @@
 # Icon studio
 
 Rendered UI icons: small 3D scenes modelled in Operandi and rendered with
-Cycles, so every icon made this way shares one camera, one light rig and one
-set of materials. It is a tool for **new** icons. The existing icons come
+tetopath, so every icon made this way shares one camera, one light rig and
+one set of materials. It is a tool for **new** icons. The existing icons come
 from the vector generator in `tools/operandi-icons` and are approved as they
 are; nothing here redraws them.
 
@@ -17,8 +17,8 @@ are; nothing here redraws them.
 Code: the developer-tool crate `crates/operandi-icon-studio` (the app
 doesn't depend on it): `src/studio.rs` (the studio and how icon scenes are
 rendered through it) and `src/main.rs` (the `operandi-icon-studio` command:
-the Cycles renders, outline and contact sheet). The app ships only the
-finished PNGs.
+the tetopath renders, outline and contact sheet). The app ships only
+the finished PNGs.
 
 ## The studio
 
@@ -67,7 +67,8 @@ the studio restyles every icon at once.
 scripts/render-icons.sh
 ```
 
-builds the app with Cycles (the `qa` profile, as QA builds use) and renders
+builds the studio with tetopath (the `qa` profile, as QA builds use) and
+renders
 every icon in `icons/` to `development/icon-studio/`:
 
 - two sets with the same file names: `<slug>/dark-outline/` for light
@@ -79,7 +80,7 @@ every icon in `icons/` to `development/icon-studio/`:
   preview background, the light-outline set on its dark one.
 
 Each size is **rendered at that size**: the camera's frame is fitted to a 16,
-20, 24 or 32 px picture (or twice that), and Cycles' own pixel filter and
+20, 24 or 32 px picture (or twice that), and tetopath's own pixel filter and
 samples anti-alias the edges. Nothing is shrunk from a big render.
 
 After the render each picture gets an outline round its silhouette, the
@@ -125,7 +126,7 @@ operandi-icon-studio render <icon.opscene | folder>... --out <folder>
 - Only silhouette outlines: inner edges show by shading alone.
 - **Curves** are modelled as thin tubes (`icon_studio::tube`, smoothed
   through their points with `through`), with small balls for their points:
-  Cycles renders surfaces, not lines. Cyan for the new curve, Clay for
+  tetopath renders surfaces, not lines. Cyan for the new curve, Clay for
   points, Selected for handles.
 - The light is the "more dramatic" rig Jason chose (2026-11-20): a strong
   key with crisp shadows and about half the sky fill of the first rig. Faces

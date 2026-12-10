@@ -1,5 +1,4 @@
-//! Item kinds from kits (`[[item]]`, docs/KITS.md "Item kinds"; KIT-1,
-//! renderer kits slice C).
+//! Item kinds from kits (`[[item]]`, docs/KITS.md "Item kinds"; KIT-1).
 //!
 //! A kit declares an item kind and its values (`[[item.field]]`, the same
 //! field kinds as `[[meshop.field]]`). A turned-on kit's kinds go in one
@@ -7,8 +6,8 @@
 //! (a [`KitItem`] on an ordinary item: it has a transform, a parent, tags
 //! and channels like any item, and no mesh), Properties shows a form for
 //! its values, `item.channel` sets them as one undo step each, and
-//! `operandi.scene.snapshot` lists it under `kit_items`, so the kit's
-//! renderer or bridge can use it. The item draws as its box.
+//! `operandi.scene.snapshot` lists it under `kit_items`, so a bridge or
+//! other outside program can use it. The item draws as its box.
 //!
 //! A scene with the item opens without the kit too (kit_item.rs): it
 //! keeps its values, shows as needing its kit and saves back unchanged.
@@ -192,7 +191,6 @@ impl Scene {
         text: &str,
     ) -> Option<Result<Command>> {
         value_command(self, target, key, text)
-            .or_else(|| super::kit_materials::value_command(self, target, key, text))
     }
 
     /// [`snapshot`] as a method, so the scene snapshot (command_registry)

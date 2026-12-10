@@ -21,7 +21,7 @@
 #
 # It builds what is on GitHub, never a local-only commit, so each file's
 # source is public (the GPL). The Mac app is a QA build
-# (scripts/bundle-dev.sh with Cycles), not signed or notarized. All
+# (scripts/bundle-dev.sh, tetopath on), not signed or notarized. All
 # three are built for the "test" update channel. The build
 # happens in its own worktree, ~/Developer/Operandi-test-build, so it
 # never switches branches in your main checkout. It never touches real
@@ -43,7 +43,7 @@ WIN_FILE=Operandi-Test-Windows-x64.zip
 LINUX_FILE=Operandi-Test-Linux-x86_64.AppImage
 # File names that must never be in a public download: Sylvain's model,
 # Foundry content, Modo scenes and presets, and Mesa's software OpenGL
-# (a Hydra testing aid on GPU-less Windows VMs, never shipped).
+# (a testing aid on GPU-less Windows VMs, never shipped).
 FORBIDDEN='sylvain|hc02|foundry|modo|\.lx[op]$|opengl32\.dll$|libgallium'
 
 # ---- Arguments
@@ -160,8 +160,8 @@ if [ ! -f "$TREE/Cargo.toml" ]; then
     git -C "$TREE" branch -q -d test-build 2>/dev/null || true
 fi
 git -C "$TREE" checkout --quiet --force --detach "$COMMIT"
-# The Cycles and USD libraries are built once, in the main checkout.
-for lib in cycles usd; do
+# The USD libraries are built once, in the main checkout.
+for lib in usd; do
     [ -d "$REPO/development/$lib/install" ] || continue
     [ -L "$TREE/development/$lib" ] && continue
     mkdir -p "$TREE/development"
@@ -254,10 +254,10 @@ fi
 # ---- macOS
 if [ "$WANT_MAC" = 1 ]; then
     say
-    say "== macOS (scripts/bundle-dev.sh with Cycles; log: $OUT/mac.log)"
-    if ! (cd "$TREE" && OPERANDI_CYCLES=1 OPERANDI_DEV_NAME="Operandi Test Build" OPERANDI_DEFAULT_UPDATE_CHANNEL=test sh scripts/bundle-dev.sh) > "$OUT/mac.log" 2>&1; then
+    say "== macOS (scripts/bundle-dev.sh; log: $OUT/mac.log)"
+    if ! (cd "$TREE" && OPERANDI_DEV_NAME="Operandi Test Build" OPERANDI_DEFAULT_UPDATE_CHANNEL=test sh scripts/bundle-dev.sh) > "$OUT/mac.log" 2>&1; then
         tail -30 "$OUT/mac.log" >&2
-        stop "The Mac build failed (above; whole log: $OUT/mac.log). If it's about Cycles or USD, rebuild them in the main checkout (scripts/build-cycles.sh, scripts/build-usd.sh) and run this again."
+        stop "The Mac build failed (above; whole log: $OUT/mac.log). If it's about USD, rebuild it in the main checkout (scripts/build-usd.sh) and run this again."
     fi
     APP="$(tail -1 "$OUT/mac.log")"
     case "$APP" in *.app) [ -d "$APP" ] ;; *) false ;; esac || stop "The Mac build finished but left no app (log: $OUT/mac.log)."
