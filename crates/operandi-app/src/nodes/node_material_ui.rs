@@ -42,7 +42,8 @@ pub(crate) struct GraphWindow {
 }
 
 impl Operandi {
-    /// Add Layer ▸ Import Node Material…: a node graph file (NM-05).
+    /// Add Layer ▸ Import Node Material…: a node graph file (NM-05), a
+    /// tetopath `.mrx` scene or a tetopath material library.
     pub(crate) fn request_import_node_material(&mut self) {
         let selected = self.shading.selected.last().copied();
         // Where the last imported graph's pictures are, else home.
@@ -80,14 +81,40 @@ impl Operandi {
                 return;
             }
         };
-        let (mut graphs, refused) =
+        let (mut graphs, refused) = if operandi_core::tetograph::is_library(&text)
+            || operandi_core::tetograph::is_scene(&text)
+        {
+            // A tetopath `.mrx` scene or material library: its graphs are
+            // kept as they are (items and links), not translated.
+            let mut imported = match operandi_core::tetograph::import_text(&text, path.parent()) {
+                Ok(i) => i,
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            };
+            // Pictures are copied into the active project like a node
+            // graph's are, and the graphs' paths follow them.
+            let mut moved = std::collections::HashMap::new();
+            for image in &imported.images {
+                let adopted = self.adopt_file(crate::project_files::SOURCE_IMAGES, image);
+                moved.insert(image.clone(), adopted);
+            }
+            for g in &mut imported.graphs {
+                if let Some(t) = g.tetograph.as_mut() {
+                    t.repath_images(&moved);
+                }
+            }
+            (imported.graphs, imported.refused)
+        } else {
             match operandi_core::node_graph::import_report(&text, path.parent()) {
                 Ok(g) => g,
                 Err(e) => {
                     self.status = e;
                     return;
                 }
-            };
+            }
+        };
         // The graphs' pictures are copied into the active project
         // (project_files.rs); packed ones live in the scene.
         for g in &mut graphs {
@@ -119,6 +146,16 @@ impl Operandi {
                     match crate::backdrop_ui::decode(std::path::Path::new(&img.path)) {
                         Ok((_, (w, h))) => images.push((img.path.clone(), w, h)),
                         Err(_) => missing.push(img.path.clone()),
+                    }
+                }
+            }
+            // A tetopath graph's pictures are its items' `file` channels;
+            // they join the Clips list and the missing-picture report too.
+            if let Some(teto) = &g.tetograph {
+                for path in teto.image_paths() {
+                    match crate::backdrop_ui::decode(std::path::Path::new(path)) {
+                        Ok((_, (w, h))) => images.push((path.to_owned(), w, h)),
+                        Err(_) => missing.push(path.to_owned()),
                     }
                 }
             }
@@ -211,7 +248,10 @@ impl Operandi {
             );
         }
         let mut continuing = false;
-        if graph.material.exposed.is_empty() && graph.materialx.is_none() {
+        if graph.material.exposed.is_empty()
+            && graph.materialx.is_none()
+            && graph.tetograph.is_none()
+        {
             ui.weak("This graph has no exposed inputs");
         }
         let mut reset: Option<String> = None;
@@ -236,6 +276,11 @@ impl Operandi {
                     "MaterialX graph: renders with tetopath; the viewport shows its base colour",
                 );
                 return;
+            }
+            if graph.tetograph.is_some() {
+                ui.weak(
+                    "tetopath graph: renders with tetopath; the viewport shows its base colour",
+                );
             }
             if ui
                 .button("Show Graph")
@@ -540,10 +585,17 @@ impl Operandi {
             }
         } else if let Some(id) = self.graph_window.graph {
             match self.editor.scene.shader_tree.node_graphs.get(id).cloned() {
-                Some(graph) => Some(match materialx_view(&graph) {
-                    Some(Ok(g)) => (g, "Read-only in this version".to_string()),
-                    Some(Err(e)) => (graph, e),
-                    None => (graph, "Read-only in this version".to_string()),
+                Some(graph) => Some(match (&graph.tetograph, materialx_view(&graph)) {
+                    (Some(t), _) => (
+                        StoredGraph {
+                            material: t.view(),
+                            ..graph.clone()
+                        },
+                        "Read-only: a tetopath graph".to_string(),
+                    ),
+                    (None, Some(Ok(g))) => (g, "Read-only in this version".to_string()),
+                    (None, Some(Err(e))) => (graph, e),
+                    (None, None) => (graph, "Read-only in this version".to_string()),
                 }),
                 None => {
                     self.graph_window.graph = None;
@@ -847,6 +899,7 @@ fn view_graph(material: operandi_core::node_graph::GraphMaterial) -> StoredGraph
         source: serde_json::Value::Null,
         licence: serde_json::Value::Null,
         materialx: None,
+        tetograph: None,
     }
 }
 

@@ -1925,15 +1925,21 @@ impl Operandi {
             "Automatic Geometry Updates",
         )
         .on_hover_text("Off: edits show after Reset Render, or pausing and resuming");
-        ui.add_enabled_ui(self.preview.options.automatic_updates, |ui| {
-            ui.checkbox(
-                &mut self.preview.options.follow_playhead,
-                "Follow Playhead While Playing",
-            )
-            .on_hover_text(
-                "While the timeline plays, restart the Preview on each pose at Playback Samples",
-            );
-        });
+        ui.gated_ui(
+            crate::unavailable::unless(
+                self.preview.options.automatic_updates,
+                "Turn on Automatic Geometry Updates first",
+            ),
+            |ui| {
+                ui.checkbox(
+                    &mut self.preview.options.follow_playhead,
+                    "Follow Playhead While Playing",
+                )
+                .on_hover_text(
+                    "While the timeline plays, restart the Preview on each pose at Playback Samples",
+                );
+            },
+        );
         ui.separator();
         let threads = &mut self.preview.options.threads;
         ui.radio_value(threads, Threads::Multiple, "Use Multiple Threads")

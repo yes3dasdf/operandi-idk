@@ -494,7 +494,7 @@ pub(crate) const IMAGE_COMMANDS: [(&str, &str); 3] = [
 pub(crate) const NODE_COMMANDS: [(&str, &str); 3] = [
     (
         "operandi.nodeMaterial.import",
-        "Help: operandi.nodeMaterial.import [filename:]<file> [layer:<id>] imports a node graph file (JSON) as Node Material layers, placed as Add Layer places one next to the layer. All or nothing: a graph with a node Operandi can't render is refused. One undo step.",
+        "Help: operandi.nodeMaterial.import [filename:]<file> [layer:<id>] imports a node graph file (JSON), a tetopath .mrx scene or a tetopath material library as Node Material layers, placed as Add Layer places one next to the layer. A tetopath scene or library is kept as its own items and links and renders in tetopath; a node graph with a node Operandi can't render is refused whole. One undo step.",
     ),
     (
         "operandi.nodeMaterial.showGraph",

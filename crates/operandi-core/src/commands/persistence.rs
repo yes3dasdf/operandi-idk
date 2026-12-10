@@ -19,7 +19,19 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = LIGHT_EXTRAS_VERSION;
+const CURRENT_VERSION: u32 = TETOPATH_GRAPH_VERSION;
+/// Version 96: Node Materials kept as tetopath-native graphs (items and
+/// links in the `.mrx` shape). An older build would show the layer with an
+/// empty graph, so it refuses the file instead.
+const TETOPATH_GRAPH_VERSION: u32 = 96;
+fn has_v96_tetographs(scene: &Scene) -> bool {
+    scene
+        .shader_tree
+        .node_graphs
+        .graphs
+        .iter()
+        .any(|g| g.tetograph.is_some())
+}
 /// Version 95: light extras (exposure, shadow samples/softness/bias,
 /// two-sided area emission and the rig role). tetopath reads them; Cycles
 /// ignores the tetopath-only ones, and a light at their defaults keeps its
@@ -920,7 +932,9 @@ fn native_version(
     preset: Option<&crate::preset::PresetHeader>,
     has_graphs: bool,
 ) -> u32 {
-    if has_v95_light_extras(scene) {
+    if has_v96_tetographs(scene) {
+        TETOPATH_GRAPH_VERSION
+    } else if has_v95_light_extras(scene) {
         LIGHT_EXTRAS_VERSION
     } else if has_v94_camera_shape(scene) {
         CAMERA_SHAPE_VERSION
@@ -1248,6 +1262,9 @@ fn decode_document(
     }
     if doc.version < SOLID_SKETCH_VERSION && has_v45_solid_sketch(&doc.scene) {
         return Err("Solid Sketch data requires native version 45".into());
+    }
+    if doc.version < TETOPATH_GRAPH_VERSION && has_v96_tetographs(&doc.scene) {
+        return Err("tetopath graphs require native version 96".into());
     }
     if doc.version < NODE_GRAPH_VERSION && has_v38_node_graphs(&doc.scene) {
         return Err("Node Materials require native version 38".into());
@@ -1815,6 +1832,57 @@ pub fn guard_destination(path: &Path, scene: &Scene) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_tetopath_graph_saves_reopens_and_needs_version_96() {
+    let library = r#"{
+      "format": "tetopath-material-library",
+      "version": 1,
+      "entries": [{
+        "id": "lib/Paint",
+        "name": "Paint",
+        "root": 1,
+        "items": [
+          {"id": 1, "name": "Paint", "type": "Material", "channels": {
+            "model": {"type": "string", "v": "Specular"},
+            "roughness": {"type": "float", "v": 0.4}
+          }},
+          {"id": 2, "name": "paintImage", "type": "TexImage", "channels": {
+            "file": {"type": "string", "v": "/textures/paint.png"}
+          }}
+        ],
+        "links": [
+          {"from": {"node": 2, "channel": "output"},
+           "to": {"item": 1, "channel": "albedo"}}
+        ]
+      }]
+    }"#;
+    let graph = crate::tetograph::import_text(library, None)
+        .unwrap()
+        .graphs
+        .remove(0);
+    let mut scene = Scene::default();
+    scene.shader_tree.node_graphs.graphs.push(graph);
+    let bytes = encode(&scene).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], TETOPATH_GRAPH_VERSION);
+
+    let back = decode(&bytes).unwrap();
+    let graph = back.shader_tree.node_graphs.graphs[0]
+        .tetograph
+        .as_ref()
+        .expect("a tetopath graph");
+    assert_eq!(graph.name(), "Paint");
+    assert_eq!(graph.links.len(), 1);
+
+    let mut old = doc;
+    old["version"] = serde_json::Value::from(TETOPATH_GRAPH_VERSION - 1);
+    let refused = decode(&serde_json::to_vec(&old).unwrap()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "tetopath graphs require native version 96"
+    );
 }
 
 #[cfg(test)]

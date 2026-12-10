@@ -174,8 +174,9 @@ pub(crate) enum Purpose {
     SaveEnvironmentPreset(operandi_core::preset::EnvironmentPresetOptions),
     /// Load a preset; a material preset goes into this material group.
     LoadPreset(Option<operandi_core::shader_tree::NodeId>),
-    /// Import Node Material…: placed as Add Layer places a layer next to
-    /// this selected shader tree layer.
+    /// Import Node Material… (a node graph JSON, a tetopath `.mrx` scene or
+    /// a tetopath material library): placed as Add Layer places a layer next
+    /// to this selected shader tree layer.
     ImportNodeGraph(Option<operandi_core::shader_tree::NodeId>),
     /// Run Script…: run the chosen .py file.
     RunScript,
@@ -293,6 +294,23 @@ fn save_or_pick(d: rfd::AsyncFileDialog, name: Option<String>) -> Answer {
             Box::pin(async move { path(f.await) })
         }
     }
+}
+
+/// Import Node Material…'s panel: a node graph JSON, a tetopath `.mrx` scene
+/// or a tetopath material library (one filter for all three, then one each).
+fn node_graph_picker(folder: PathBuf) -> Answer {
+    save_or_pick(
+        rfd::AsyncFileDialog::new()
+            .set_title("Import Node Material")
+            .set_directory(folder)
+            .add_filter(
+                "Node graphs and tetopath graphs",
+                &["json", "JSON", "mrx", "MRX"],
+            )
+            .add_filter("Node graphs", &["json", "JSON"])
+            .add_filter("tetopath scenes", &["mrx", "MRX"]),
+        None,
+    )
 }
 
 /// Show the native panel for `request` without blocking.
@@ -449,13 +467,7 @@ pub(crate) fn start(request: Choose, purpose: Purpose) -> Pending {
                 .add_filter("Kit packages", &["opkit", "OPKIT", "zip", "ZIP"]),
             None,
         ),
-        Choose::NodeGraph { folder } => save_or_pick(
-            D::new()
-                .set_title("Import Node Material")
-                .set_directory(folder)
-                .add_filter("Node graphs", &["json", "JSON"]),
-            None,
-        ),
+        Choose::NodeGraph { folder } => node_graph_picker(folder),
         Choose::LoadColorScheme { folder } => save_or_pick(
             D::new()
                 .set_title("Import Color Scheme")

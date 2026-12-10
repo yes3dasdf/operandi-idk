@@ -1,4 +1,4 @@
-<!-- help-ids: Shader Tree, Shader Nodes, operandi.material.showNodes ; template: panel ; since: 0.1.0 -->
+<!-- help-ids: Shader Tree, Shader Nodes, operandi.material.showNodes, operandi.nodeMaterial.import ; template: panel ; since: 0.1.0 -->
 # Shader Tree
 
 The **Shader Tree** lists the layers that make up how the scene renders:
@@ -39,6 +39,13 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
 - **Reorder**: drag a layer up or down.
 - **Right-click** a layer for its menu (instance, duplicate, delete and
   more).
+- **Import a node material**: **Add Layer ▾ ▸ Import Node Material…** takes a
+  node graph JSON file, a tetopath `.mrx` scene, or a tetopath material
+  library. Each material becomes a Node Material layer. A tetopath graph is
+  kept as its own items and links (it is not translated); use the tetopath
+  **Preview** to see it, as the 3D view draws the layer with the plain
+  default material. Pictures a tetopath scene reads are copied into the
+  project.
 - **Edit a material's nodes**: select its Material or Material Group and
   click **Shader Nodes** (or right-click the group and choose **Show as
   Nodes**). With nothing selected in the Shader Tree, the button uses the

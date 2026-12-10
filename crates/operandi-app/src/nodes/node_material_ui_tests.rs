@@ -43,6 +43,62 @@ fn import_command_adds_a_selected_layer_in_one_undo_step() {
 }
 
 #[test]
+fn a_tetopath_scene_imports_as_a_node_material() {
+    let mut app = box_app();
+    let dir = std::env::temp_dir().join(format!("nm-mrx-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Paint.mrx");
+    std::fs::write(
+        &file,
+        r#"{
+          "format": "tetopath-scene",
+          "version": 1,
+          "items": [
+            {"id": 1, "name": "Paint", "type": "Material", "channels": {
+              "model": {"type": "string", "v": "Specular"},
+              "roughness": {"type": "float", "v": 0.4}
+            }},
+            {"id": 2, "name": "paintImage", "type": "TexImage", "channels": {
+              "file": {"type": "string", "v": "paint.ppm"}
+            }}
+          ],
+          "links": [
+            {"from": {"node": 2, "channel": "output"},
+             "to": {"item": 1, "channel": "albedo"}}
+          ]
+        }"#,
+    )
+    .unwrap();
+    app.execute(&format!(
+        "operandi.nodeMaterial.import filename:{}",
+        file.display()
+    ));
+    let ids = node_materials(&app);
+    assert_eq!(ids.len(), 1, "{}", app.status);
+    assert_eq!(app.shading.selected, ids);
+    let NodeKind::NodeMaterial(material) = &app.editor.scene.shader_tree.get(ids[0]).unwrap().kind
+    else {
+        panic!("not a Node Material layer");
+    };
+    let graph = app
+        .editor
+        .scene
+        .shader_tree
+        .node_graphs
+        .get(material.graph.expect("a graph"))
+        .expect("the stored graph");
+    let teto = graph.tetograph.as_ref().expect("a tetopath graph");
+    assert_eq!(teto.name(), "Paint");
+    assert_eq!(teto.items.len(), 2);
+    assert_eq!(teto.links.len(), 1);
+    // The picture is missing, and the status says so rather than failing.
+    assert!(app.status.contains("missing"), "{}", app.status);
+    app.execute("undo");
+    assert!(node_materials(&app).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn bad_files_leave_the_scene_and_say_why() {
     let mut app = box_app();
     let before = app.editor.scene.clone();

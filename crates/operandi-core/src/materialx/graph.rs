@@ -50,6 +50,7 @@ pub fn preset(
         source: Default::default(),
         licence: Default::default(),
         materialx: Some(MaterialXGraph::new(&name, folder, text)),
+        tetograph: None,
     };
     // The stored text must read back as the same render.
     let again = graph.flatten(&Default::default())?;

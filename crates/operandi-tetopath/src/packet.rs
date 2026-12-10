@@ -906,7 +906,7 @@ fn material_channels(
         ] {
             report_missing(input, report);
         }
-        if shader.node_graph.is_some() {
+        if shader.node_graph.is_some() && shader.tetograph.is_none() {
             report.note(format!(
                 "material {owner}: node graphs are not supported; the surface's constants and mapped textures are used"
             ));
@@ -2136,6 +2136,22 @@ fn push_material(
     tag: &str,
     report: &mut Report,
 ) -> u64 {
+    // A tetopath-native graph becomes its own items and links: the shape
+    // names the graph's root Material, and every node the graph had comes
+    // with it.
+    if let Some(graph) = shader.and_then(|s| s.tetograph.as_deref()) {
+        if shader.is_some_and(|s| s.node_graph.as_ref().is_some_and(|g| g.mix >= 0)) {
+            report.note(format!(
+                "material {owner}: a tetopath graph shades the whole surface; the layer's opacity and mask are not applied"
+            ));
+        }
+        match push_tetograph(items, links, next_id, graph, name) {
+            Ok(id) => return id,
+            Err(e) => report.note(format!(
+                "material {owner}: its tetopath graph was not used ({e}); the surface's constants and mapped textures are used"
+            )),
+        }
+    }
     let material_id = *next_id;
     *next_id += 1;
     let (channels, textures) = material_channels(shader, settings, owner, report);
@@ -2197,6 +2213,54 @@ fn push_material(
         }
     }
     material_id
+}
+
+/// Writes a tetopath-native Node Material graph as packet items and links
+/// (the `.mrx` scene shape), renumbering its item ids onto the packet's own
+/// and naming the root Material after `name`, the name the shape's
+/// `material` channel resolves.
+fn push_tetograph(
+    items: &mut Vec<Value>,
+    links: &mut Vec<Value>,
+    next_id: &mut u64,
+    graph: &operandi_core::tetograph::Tetograph,
+    name: &str,
+) -> Result<u64, String> {
+    graph.validate()?;
+    let mut ids = std::collections::BTreeMap::new();
+    for item in &graph.items {
+        ids.insert(item.id, *next_id);
+        *next_id += 1;
+    }
+    for item in &graph.items {
+        // The root answers to the packet's own material name; the other
+        // nodes keep theirs behind it, so two materials from one library
+        // never share a name.
+        let item_name = if item.id == graph.root {
+            name.to_string()
+        } else {
+            format!("{name}/{}", item.name)
+        };
+        items.push(json!({
+            "id": ids[&item.id],
+            "name": item_name,
+            "type": item.kind,
+            "channels": item.channels,
+        }));
+    }
+    for link in &graph.links {
+        links.push(json!({
+            "from": {
+                "node": ids[&link.from.id()],
+                "channel": link.from.channel,
+            },
+            "to": {
+                "item": ids[&link.to.id()],
+                "channel": link.to.channel,
+            },
+        }));
+    }
+    Ok(ids[&graph.root])
 }
 
 /// Splits a Cycles RGB strength into tetopath's colour × intensity pair so
@@ -3783,6 +3847,57 @@ mod tests {
         assert_eq!(link["from"]["node"], texture["id"]);
         assert_eq!(link["to"]["item"], material["id"]);
         assert!(packet.report.unsupported.is_empty(), "{:?}", packet.report);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A Node Material kept as a tetopath graph writes its items and links
+    /// into the packet as they are; the root Material takes the packet's
+    /// material name so the shape's `material` channel finds it.
+    #[test]
+    fn a_tetopath_graph_becomes_packet_items_and_links() {
+        let dir = temp_dir("tetograph");
+        let graph: operandi_core::tetograph::Tetograph = serde_json::from_value(json!({
+            "root": 7,
+            "items": [
+                {"id": 7, "name": "Steel", "type": "Material", "channels": {
+                    "model": {"type": "string", "v": "Metal"},
+                    "roughness": {"type": "float", "v": 0.2}
+                }},
+                {"id": 3, "name": "steelImage", "type": "TexImage", "channels": {
+                    "file": {"type": "string", "v": "/textures/steel.png"}
+                }}
+            ],
+            "links": [
+                {"from": {"node": 3, "channel": "output"},
+                 "to": {"item": 7, "channel": "albedo"}}
+            ]
+        }))
+        .unwrap();
+        graph.validate().unwrap();
+        let mut mesh = cube();
+        let mut shader = plain_shader();
+        shader.tetograph = Some(std::sync::Arc::new(graph));
+        mesh.shader = Some(shader);
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        assert!(packet.report.unsupported.is_empty(), "{:?}", packet.report);
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        assert_eq!(material["name"], "mat0");
+        assert_eq!(material["channels"]["model"]["v"], "Metal");
+        assert_eq!(material["channels"]["roughness"]["v"], 0.2);
+        let texture = item_of(&scene, "TexImage");
+        assert_eq!(texture["name"], "mat0/steelImage");
+        assert_eq!(texture["channels"]["file"]["v"], "/textures/steel.png");
+        let link = scene["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["to"]["channel"] == "albedo")
+            .expect("albedo link");
+        assert_eq!(link["from"]["node"], texture["id"]);
+        assert_eq!(link["to"]["item"], material["id"]);
+        // The graph's ids are local; the packet renumbers them.
+        assert_ne!(material["id"].as_u64(), Some(7));
         fs::remove_dir_all(dir).ok();
     }
 

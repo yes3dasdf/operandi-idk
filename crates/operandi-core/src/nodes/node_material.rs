@@ -117,7 +117,10 @@ impl ShaderTree {
     /// else a new entry's.
     pub fn adopt_node_graph(&mut self, g: &StoredGraph) -> u64 {
         if let Some(same) = self.node_graphs.graphs.iter().find(|x| {
-            x.material == g.material && x.groups == g.groups && x.materialx == g.materialx
+            x.material == g.material
+                && x.groups == g.groups
+                && x.materialx == g.materialx
+                && x.tetograph == g.tetograph
         }) {
             return same.id;
         }

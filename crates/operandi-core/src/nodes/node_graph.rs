@@ -335,6 +335,11 @@ pub struct StoredGraph {
     /// 1): `material` then holds only its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub materialx: Option<MaterialXGraph>,
+    /// A tetopath-native material graph (items and links in the `.mrx`
+    /// scene shape). `material` then holds only its name; the tetopath
+    /// packet writes the graph instead of translating the surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tetograph: Option<crate::tetograph::Tetograph>,
 }
 
 /// One MaterialX material kept in the scene as MaterialX text
@@ -460,6 +465,10 @@ impl NodeSection {
             check_graph_node_count(g.material.nodes.len(), &g.material.name)?;
             if let Some(mx) = &g.materialx {
                 crate::materialx::check_file_size(mx.text.len() as u64)
+                    .map_err(|e| format!("{}: {e}", g.material.name))?;
+            }
+            if let Some(t) = &g.tetograph {
+                t.validate()
                     .map_err(|e| format!("{}: {e}", g.material.name))?;
             }
         }
@@ -747,6 +756,7 @@ fn import_material(
         source: file.source.clone(),
         licence: file.licence.clone(),
         materialx: None,
+        tetograph: None,
     };
     // Catches broken links, loops and missing outputs before the scene
     // changes.
@@ -896,6 +906,11 @@ impl StoredGraph {
         if let Some(mx) = &self.materialx {
             return mx.unsupported().to_vec();
         }
+        // A tetopath graph's node types are tetopath's own; it validates
+        // them when the packet loads.
+        if self.tetograph.is_some() {
+            return Vec::new();
+        }
         self.material
             .unsupported(&self.groups)
             .into_iter()
@@ -906,17 +921,38 @@ impl StoredGraph {
     /// Text identifying the graph's content, for caches (NM-40).
     pub fn content_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
-        let text = serde_json::to_string(&(&self.material, &self.groups, &self.materialx))
-            .unwrap_or_default();
+        let text = serde_json::to_string(&(
+            &self.material,
+            &self.groups,
+            &self.materialx,
+            &self.tetograph,
+        ))
+        .unwrap_or_default();
         let mut h = std::collections::hash_map::DefaultHasher::new();
         text.hash(&mut h);
         h.finish()
     }
 
+    /// A MaterialX graph's Cycles form, or a tetopath graph's refusal; `None`
+    /// for a graph this build flattens itself.
+    fn not_cycles_nodes(&self) -> Option<crate::Result<FlatGraph>> {
+        if let Some(mx) = &self.materialx {
+            return Some(mx.translate().map(|t| t.graph));
+        }
+        // A tetopath graph's node types are tetopath's own: only the
+        // tetopath packet renders it.
+        self.tetograph.as_ref().map(|_| {
+            Err(format!(
+                "{}: a tetopath graph renders in tetopath, not as Cycles nodes",
+                self.material.name
+            ))
+        })
+    }
+
     /// The graph as Cycles nodes, with `exposed` applied.
     pub fn flatten(&self, exposed: &ExposedValues) -> crate::Result<FlatGraph> {
-        if let Some(mx) = &self.materialx {
-            return mx.translate().map(|t| t.graph);
+        if let Some(done) = self.not_cycles_nodes() {
+            return done;
         }
         let m = &self.material;
         if let Some((node, idname)) = self.unsupported().first() {

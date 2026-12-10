@@ -19,6 +19,11 @@ reference (`docs/RENDERING.md`).
 - Live renderer M1 and the M2 slices: image textures, Checker/Noise
   procedurals, environment/HDRI layers, bump/normal, material constants,
   physical lights, capability panel.
+- Node Materials from tetopath: a `.mrx` scene or a
+  `tetopath-material-library` JSON imports as native graph items and links
+  (`StoredGraph.tetograph`, native version 96); the packet writes them back,
+  the Node View draws them read-only, and their pictures join the project.
+  Guide: `panels/shader-tree.md`.
 - Backend wiring: ray depths, Maximum Radiance, World Lights Diffuse, lens
   distortion, film back, round edges, coat darkening, coat IOR, sheen tint,
   dispersion.

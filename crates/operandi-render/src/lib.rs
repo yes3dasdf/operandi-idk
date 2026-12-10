@@ -590,6 +590,11 @@ pub struct RenderShader {
     /// A Node Material's graph mixed over this surface (NM-31), `None`
     /// for layer-only materials (which then render exactly as before).
     pub node_graph: Option<RenderGraph>,
+    /// A Node Material kept as a tetopath-native graph (items and links in
+    /// the `.mrx` shape): the tetopath packet writes it verbatim, and the
+    /// Cycles path has no form for it. `node_graph` then holds only the
+    /// layer's coverage, if any.
+    pub tetograph: Option<std::sync::Arc<operandi_core::tetograph::Tetograph>>,
     /// Per material value (`MaterialValue::ALL` order): the node an output
     /// AOV writes, or -1 (material_values.rs).
     pub values: [i32; MaterialValue::COUNT],
@@ -768,6 +773,7 @@ impl RenderShader {
             glass_principled: p.glass_principled,
             output_groups: 0,
             node_graph: None,
+            tetograph: None,
             values: [-1; MaterialValue::COUNT],
             osl: None,
         };
@@ -801,26 +807,52 @@ impl RenderShader {
                 }
             };
         }
-        if let Some(n) = &p.node
-            && let Some(g) = out.compile_graph(n, scene, &mut seen)
-        {
-            // Free nodes driving channels (NE-03) came first; the Node
-            // Material's nodes follow them.
-            match &mut out.node_graph {
-                Some(free) => {
-                    let at = free.graph.nodes.len();
-                    free.graph.nodes.extend(g.graph.nodes);
-                    free.graph
-                        .links
-                        .extend(g.graph.links.into_iter().map(|mut l| {
-                            l.from += at;
-                            l.to += at;
-                            l
-                        }));
-                    free.drivers = g.drivers;
-                    free.mix = g.mix;
+        if let Some(n) = &p.node {
+            // A tetopath-native graph is not Cycles-shaped: carry it as it
+            // is, with the layer's coverage when that isn't full.
+            if let Some(t) = scene
+                .shader_tree
+                .node_graphs
+                .get(n.graph)
+                .and_then(|g| g.tetograph.clone())
+            {
+                let mix = if n.coverage == Expr::scalar(1.) {
+                    -1
+                } else {
+                    out.emit(&n.coverage, false, scene, &mut seen)
+                };
+                out.tetograph = Some(std::sync::Arc::new(t));
+                match &mut out.node_graph {
+                    Some(g) => g.mix = mix,
+                    None => {
+                        out.node_graph = Some(RenderGraph {
+                            graph: Default::default(),
+                            drivers: Vec::new(),
+                            mix,
+                            sockets: Vec::new(),
+                            free: Vec::new(),
+                        });
+                    }
                 }
-                None => out.node_graph = Some(g),
+            } else if let Some(g) = out.compile_graph(n, scene, &mut seen) {
+                // Free nodes driving channels (NE-03) came first; the Node
+                // Material's nodes follow them.
+                match &mut out.node_graph {
+                    Some(free) => {
+                        let at = free.graph.nodes.len();
+                        free.graph.nodes.extend(g.graph.nodes);
+                        free.graph
+                            .links
+                            .extend(g.graph.links.into_iter().map(|mut l| {
+                                l.from += at;
+                                l.to += at;
+                                l
+                            }));
+                        free.drivers = g.drivers;
+                        free.mix = g.mix;
+                    }
+                    None => out.node_graph = Some(g),
+                }
             }
         }
         for (v, e) in &p.values {
@@ -2000,56 +2032,62 @@ pub fn light_volumes(scene: &Scene) -> Result<Vec<RenderMesh>> {
             segment_color: operandi_core::render_outputs::segment_color(item.id, ""),
             item_id: item.id,
             principled: None,
-            shader: Some(RenderShader {
-                ops: Vec::new(),
-                inputs: [-1; Input::COUNT],
-                images: Vec::new(),
-                image_filters: Vec::new(),
-                // A beam is a volume only: no surface relief or see-through part.
-                image_raw: Vec::new(),
-                image_vectors: Vec::new(),
-                image_extensions: Vec::new(),
-                ramps: Vec::new(),
-                attributes: Vec::new(),
-                uv_map: None,
-                bump: -1,
-                normal_map: -1,
-                displacement: -1,
-                coat_bump: 0.0,
-                transparency_mode: 0,
-                transparency_amount: -1,
-                transparency_color: -1,
-                refraction_ior: -1,
-                refraction_roughness: -1,
-                visible_to_camera: true,
-                visible_to_diffuse: true,
-                visible_to_glossy: true,
-                visible_to_transmission: true,
-                cast_shadows: true,
-                shadow_catcher: false,
-                volume: Some(VolumeBeam {
-                    color: v.color.map(|c| c as f32),
-                    density: v.density as f32,
-                    attenuation: v.attenuation as f32,
-                    origin: origin.as_vec3().to_array(),
-                }),
-                lightgroup: None,
-                look: SurfaceLook::default(),
-                rounded_edge: 0.0,
-                rounded_edge_roundness: 1.0,
-                coat_darkening: 1.0,
-                absorption: ([1.0; 3], 0.0),
-                scatter: ([1.0; 3], 0.0, 0.0),
-                thin_wall: false,
-                glass_principled: false,
-                output_groups: 0,
-                node_graph: None,
-                values: [-1; MaterialValue::COUNT],
-                osl: None,
-            }),
+            shader: Some(beam_shader(v, origin)),
         });
     }
     Ok(out)
+}
+
+/// A light's volumetric beam as a shader: a volume only, so no surface relief
+/// or see-through part.
+fn beam_shader(v: &operandi_core::camera_light::Volumetrics, origin: DVec3) -> RenderShader {
+    RenderShader {
+        ops: Vec::new(),
+        inputs: [-1; Input::COUNT],
+        images: Vec::new(),
+        image_filters: Vec::new(),
+        image_raw: Vec::new(),
+        image_vectors: Vec::new(),
+        image_extensions: Vec::new(),
+        ramps: Vec::new(),
+        attributes: Vec::new(),
+        uv_map: None,
+        bump: -1,
+        normal_map: -1,
+        displacement: -1,
+        coat_bump: 0.0,
+        transparency_mode: 0,
+        transparency_amount: -1,
+        transparency_color: -1,
+        refraction_ior: -1,
+        refraction_roughness: -1,
+        visible_to_camera: true,
+        visible_to_diffuse: true,
+        visible_to_glossy: true,
+        visible_to_transmission: true,
+        cast_shadows: true,
+        shadow_catcher: false,
+        volume: Some(VolumeBeam {
+            color: v.color.map(|c| c as f32),
+            density: v.density as f32,
+            attenuation: v.attenuation as f32,
+            origin: origin.as_vec3().to_array(),
+        }),
+        lightgroup: None,
+        look: SurfaceLook::default(),
+        rounded_edge: 0.0,
+        rounded_edge_roundness: 1.0,
+        coat_darkening: 1.0,
+        absorption: ([1.0; 3], 0.0),
+        scatter: ([1.0; 3], 0.0, 0.0),
+        thin_wall: false,
+        glass_principled: false,
+        output_groups: 0,
+        node_graph: None,
+        tetograph: None,
+        values: [-1; MaterialValue::COUNT],
+        osl: None,
+    }
 }
 
 /// One environment of the render world (environments-2026-11-09, "ENV"):
@@ -3335,6 +3373,7 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
         glass_principled: false,
         output_groups: 0,
         node_graph: None,
+        tetograph: None,
         values: [-1; MaterialValue::COUNT],
         osl: None,
     })

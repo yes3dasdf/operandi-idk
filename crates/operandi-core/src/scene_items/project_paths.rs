@@ -55,6 +55,11 @@ pub fn for_each_path_mut(scene: &mut Scene, mut f: impl FnMut(PathRole, &mut Str
         if let Some(graph) = &mut graph.materialx {
             f(PathRole::Directory, &mut graph.folder);
         }
+        if let Some(teto) = &mut graph.tetograph {
+            for path in teto.image_paths_mut() {
+                f(PathRole::Input, path);
+            }
+        }
         let groups = graph.groups.iter_mut().flat_map(|g| g.nodes.iter_mut());
         for node in graph.material.nodes.iter_mut().chain(groups) {
             if let Some(image) = node.image.as_mut().filter(|i| !i.packed) {
@@ -86,6 +91,11 @@ fn for_each_path(scene: &Scene, mut f: impl FnMut(PathRole, &str)) {
     for graph in &scene.shader_tree.node_graphs.graphs {
         if let Some(graph) = &graph.materialx {
             f(PathRole::Directory, &graph.folder);
+        }
+        if let Some(teto) = &graph.tetograph {
+            for path in teto.image_paths() {
+                f(PathRole::Input, path);
+            }
         }
         let groups = graph.groups.iter().flat_map(|g| g.nodes.iter());
         for node in graph.material.nodes.iter().chain(groups) {
@@ -323,6 +333,49 @@ mod tests {
         assert_eq!(relative_part("project:a/../../x.png"), None);
         assert_eq!(relative_part("project:"), None);
         assert_eq!(relative_part("/abs/x.png"), None);
+    }
+
+    #[test]
+    fn tetopath_graph_pictures_are_project_paths() {
+        let root =
+            std::env::temp_dir().join(format!("operandi-project-paths-{}", std::process::id()));
+        let picture = root.join("sourceimages").join("paint.png");
+        let library = serde_json::json!({
+            "format": "tetopath-material-library",
+            "version": 1,
+            "entries": [{
+                "id": "lib/Paint",
+                "name": "Paint",
+                "root": 1,
+                "items": [
+                    {"id": 1, "name": "Paint", "type": "Material", "channels": {}},
+                    {"id": 2, "name": "paintImage", "type": "TexImage", "channels": {
+                        "file": {"type": "string", "v": picture.to_string_lossy()}
+                    }}
+                ],
+                "links": [
+                    {"from": {"node": 2, "channel": "output"},
+                     "to": {"item": 1, "channel": "albedo"}}
+                ]
+            }]
+        });
+        let graph = crate::tetograph::import_text(&library.to_string(), None)
+            .unwrap()
+            .graphs
+            .remove(0);
+        let mut scene = crate::Scene::default();
+        scene.shader_tree.node_graphs.graphs.push(graph);
+        assert!(!has_project_paths(&scene));
+        let relative = to_project_relative(&scene, &root).expect("a project-relative scene");
+        assert!(has_project_paths(&relative));
+        let path = relative.shader_tree.node_graphs.graphs[0]
+            .tetograph
+            .as_ref()
+            .unwrap()
+            .image_paths()
+            .next()
+            .unwrap();
+        assert_eq!(path, "project:sourceimages/paint.png");
     }
 
     #[test]
