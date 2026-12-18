@@ -1,9 +1,15 @@
 tetopath renderer source, maintained in this repository (hard fork).
-This file records the last refresh from an external working checkout by
-scripts/sync-tetopath.sh. The tree is the fork's source of truth; edit it in
-place rather than treating this as a read-only snapshot.
-source: /Volumes/build/devel/projects/tetopath
+This file records the last refresh from an external working checkout
+by scripts/sync-tetopath.sh. The tree is the fork's source of truth;
+edit it in place rather than treating this as a read-only snapshot.
+source: /Volumes/archive/data/projects/tetopath
 commit: ee2086b4cb96
 tag:    operandi-pin-2026-12-04-2-gee2086b
-dirty:  10 path(s) uncommitted in the source checkout when synced
-synced: 2026-12-07T06:23:50Z
+dirty:  55 path(s) uncommitted in the source checkout when synced
+synced: 2026-12-12T09:41:15Z
+merge:  2026-12-12 three-way merge at ee2086b with this fork's work since
+        that commit (SDF programs 12-18 and the warp stack, specular
+        tint, diffuse roughness, MaterialX import). The shader contract
+        is version 23 (each side called its own change 22). One synced
+        bug fixed here: parse_curve_points now stores the numbers it
+        parses. See docs/PROGRESS.md, 2026-12-12.

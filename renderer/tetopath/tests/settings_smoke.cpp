@@ -69,7 +69,7 @@ Channel tex_constant(double value) {
 int main() {
   // 1 — catalog shape.
   const std::vector<KnobDef>& defs = kernel_knob_defs();
-  ok(defs.size() == 20, "catalog has twenty realized knobs");
+  ok(defs.size() == 24, "catalog has twenty-four realized knobs");
   ok(find_knob("spp") != nullptr, "find_knob resolves a known channel");
   ok(find_knob("not-a-knob") == nullptr, "find_knob rejects an unknown channel");
 
@@ -93,10 +93,10 @@ int main() {
       ok(def.step > 0.0, "numeric knobs have a positive step");
     }
   }
-  ok(sections.size() == 5, "catalog groups into five sections");
+  ok(sections.size() == 6, "catalog groups into six sections");
   ok(sections.count("Transport") && sections.count("Sampling") &&
          sections.count("GI") && sections.count("Film") &&
-         sections.count("Neural"),
+         sections.count("Neural") && sections.count("Lighting"),
      "section names are the documented ones");
 
   // 2 — documented defaults on a fresh demo document.
@@ -126,6 +126,8 @@ int main() {
   ok(form.read("giClamp", &v) && v.b, "demo's giClamp reads back");
   ok(form.read("giClampValue", &v) && near(v.f, 1.0),
      "absent giClampValue reads its default");
+  ok(form.read("clampFirefly", &v) && near(v.f, 0.0),
+     "absent clampFirefly reads off");
   ok(form.read("rayConeFiltering", &v) && !v.b,
      "absent rayConeFiltering reads false");
   ok(form.read("nrc.enabled", &v) && !v.b,
@@ -190,6 +192,12 @@ int main() {
   ok(form.write_number("giClampValue", -3.0, &out) == KnobEdit::kOk &&
          near(out.f, 0.01),
      "giClampValue clamps to a positive value");
+  ok(form.write_number("clampFirefly", -3.0, &out) == KnobEdit::kOk &&
+         near(out.f, 0.0),
+     "clampFirefly clamps to off");
+  ok(form.write_number("clampFirefly", 5000.0, &out) == KnobEdit::kOk &&
+         near(out.f, 1000.0),
+     "clampFirefly clamps to its ceiling");
   ok(form.write_number("exposure", -1.0, &out) == KnobEdit::kOk &&
          near(out.f, 0.05),
      "exposure clamps to the form floor");
@@ -221,7 +229,7 @@ int main() {
      "the canonical spelling is stored");
   ok(form.read("display", &v) && v.s == "ACES",
      "the canonical spelling reads back");
-  ok(form.write_string("display", "filmic") == KnobEdit::kOutOfRange,
+  ok(form.write_string("display", "bogus") == KnobEdit::kOutOfRange,
      "unknown enum spellings are refused");
   ok(stored(scene, "display").s == "ACES",
      "a refused enum write leaves the document untouched");
@@ -246,7 +254,7 @@ int main() {
      "writes to a linked channel are refused");
   ok(linked_form.reset("exposure") == KnobEdit::kLinked,
      "reset refuses a linked channel");
-  ok(linked_form.reset_all() == 18,
+  ok(linked_form.reset_all() == 22,
      "reset_all skips mode and the linked channel");
 
   // 7 — reset restores the documented defaults.
@@ -261,13 +269,14 @@ int main() {
   reset_form.write_number("adaptiveStrength", 0.8);
   reset_form.write_number("adaptiveMinSamples", 40);
   reset_form.write_number("giClampValue", 3.0);
+  reset_form.write_number("clampFirefly", 2.5);
   reset_form.write_number("exposure", 2.5);
   reset_form.write_string("display", "ACES");
   reset_form.write_bool("dither", true);
   reset_form.write_number("ditherStrength", 0.5);
   ok(reset_form.reset("spp") == KnobEdit::kOk, "single reset succeeds");
   ok(reset_form.read("spp", &v) && v.i == 0, "single reset restores 0");
-  ok(reset_form.reset_all() == 19, "reset_all writes every writable knob");
+  ok(reset_form.reset_all() == 23, "reset_all writes every writable knob");
   ok(reset_form.read("maxDepth", &v) && v.i == 2, "reset restores maxDepth");
   ok(reset_form.read("maxDiffuseDepth", &v) && v.i == -1,
      "reset restores maxDiffuseDepth");
@@ -285,6 +294,8 @@ int main() {
   ok(reset_form.read("giClamp", &v) && !v.b, "reset restores giClamp off");
   ok(reset_form.read("giClampValue", &v) && near(v.f, 1.0),
      "reset restores giClampValue");
+  ok(reset_form.read("clampFirefly", &v) && near(v.f, 0.0),
+     "reset restores clampFirefly off");
   ok(reset_form.read("exposure", &v) && near(v.f, 1.0),
      "reset restores exposure");
   ok(reset_form.read("display", &v) && v.s == "sRGB", "reset restores display");

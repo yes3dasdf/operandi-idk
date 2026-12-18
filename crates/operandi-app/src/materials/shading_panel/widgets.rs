@@ -498,7 +498,7 @@ pub(crate) const NODE_COMMANDS: [(&str, &str); 3] = [
     ),
     (
         "operandi.nodeMaterial.showGraph",
-        "Help: operandi.nodeMaterial.showGraph [layer:<id> | graph:<id>] shows the graph read-only in the Node View panel (docked under the views if it isn't open); bare, the selected Node Material layer's. A Material Group's layer id (or a selected group) shows that material's own MaterialX graph, the one renders use (Show as Nodes). Needs the window; changes nothing, so there is nothing to undo.",
+        "Help: operandi.nodeMaterial.showGraph [layer:<id> | graph:<id>] [popover] shows the graph read-only in the Node View panel (docked under the views if it isn't open); bare, the selected Node Material layer's. With the word popover it opens the Node View as a popover by the pointer instead (a tetopath Node Material layer's Properties Nodes button does the same), and running it again for the same graph closes it. A Material Group's layer id (or a selected group) shows that material's own MaterialX graph, the one renders use (Show as Nodes). Needs the window; changes nothing, so there is nothing to undo.",
     ),
     (
         "operandi.nodeMaterial.setDefault",

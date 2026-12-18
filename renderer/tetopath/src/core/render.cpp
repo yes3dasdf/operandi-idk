@@ -19,6 +19,7 @@
 #include "tetopath/mesh.h"
 #include "tetopath/meshio.h"
 #include "tetopath/light_table.h"
+#include "tetopath/light_votes.h"
 #include "tetopath/nrc.h"
 #include "tetopath/osl_closure.h"
 #include "tetopath/osl_program.h"
@@ -364,35 +365,45 @@ bool compile_plan_osl_programs(const Scene& scene, const std::string& base_dir,
   return true;
 }
 
+// Load one texture's image into the plan table, deduped by authored path
+// against everything already there (including an image loaded early for the
+// displacement bake, whose `PlanImage.path` records where it came from).
+// Sets `tex->image`; a non-image texture is a no-op success.
+bool load_plan_texture_image(EnginePlan* plan, const std::string& base_dir,
+                             PlanTexture* tex, std::string* err) {
+  if (tex->kind != kTextureImage) return true;
+  if (!tex->image_path.empty()) {
+    for (size_t i = 0; i < plan->images.size(); ++i) {
+      if (plan->images[i].path == tex->image_path) {
+        tex->image = int(i);
+        return true;
+      }
+    }
+  }
+  std::string path = tex->image_path;
+  if (!file_readable(path)) {
+    const std::string alt = base_dir + path;
+    if (file_readable(alt)) path = alt;
+  }
+  PlanImage image;
+  std::string image_err;
+  if (!load_image(path, &image, &image_err)) {
+    if (err) *err = "image load: " + image_err;
+    return false;
+  }
+  image.path = tex->image_path;
+  plan->images.push_back(std::move(image));
+  tex->image = int(plan->images.size()) - 1;
+  return true;
+}
+
 // Load every image referenced by a resolved material exactly once. Authored
 // paths are the dedupe key; the plan's image table is what both backends
 // flatten/sample.
 bool load_plan_images(EnginePlan* plan, const std::string& base_dir,
                       std::string* err) {
-  std::vector<std::string> paths;
   auto load_one = [&](PlanTexture* tex) -> bool {
-    if (tex->kind != kTextureImage) return true;
-    for (size_t i = 0; i < paths.size(); ++i) {
-      if (paths[i] == tex->image_path) {
-        tex->image = int(i);
-        return true;
-      }
-    }
-    std::string path = tex->image_path;
-    if (!file_readable(path)) {
-      const std::string alt = base_dir + path;
-      if (file_readable(alt)) path = alt;
-    }
-    PlanImage image;
-    std::string image_err;
-    if (!load_image(path, &image, &image_err)) {
-      if (err) *err = "image load: " + image_err;
-      return false;
-    }
-    plan->images.push_back(std::move(image));
-    paths.push_back(tex->image_path);
-    tex->image = int(plan->images.size()) - 1;
-    return true;
+    return load_plan_texture_image(plan, base_dir, tex, err);
   };
   for (auto& material : plan->materials) {
     if (!load_one(&material.texture)) return false;
@@ -402,6 +413,7 @@ bool load_plan_images(EnginePlan* plan, const std::string& base_dir,
     if (!load_one(&material.normal_texture)) return false;
     if (!load_one(&material.coat_bump_texture)) return false;
     if (!load_one(&material.coat_normal_texture)) return false;
+    if (!load_one(&material.displacement_texture)) return false;
     if (material.shader) {
       material.shader_image_slots.assign(material.shader->images.size(), -1);
       for (size_t i = 0; i < material.shader->images.size(); ++i) {
@@ -1065,6 +1077,14 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
     d.field_curvature = 0.0;
     d.aperture_edge = 0.0;
     d.central_obstruction = 0.0;
+    d.realistic_lens = false;
+    d.lens = LensPrescription{};
+    d.lens_name = "Off";
+    d.lens_film_mm = 0.0;
+    d.lens_k_chief = 0.0;
+    d.lens_k_pupil = 0.0;
+    d.lens_stop_radius_m = 1e-7;
+    d.lens_pinhole = true;
   };
   auto resolve_slot = [&](const Item& item, const Vec3& fallback_color, int* slot) {
     PlanMaterial mat;
@@ -1181,6 +1201,21 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
     d.aperture_roundedness = s.eval_float(cam, "apertureRoundedness", 0.0);
     d.aperture_edge = s.eval_float(cam, "apertureEdge", 0.0);
     d.central_obstruction = s.eval_float(cam, "centralObstruction", 0.0);
+    // Realistic lens (design 25 §6g). The preset is resolved even when the
+    // master switch is off so an unknown name is a loud error, not a silent
+    // ignore. `realisticLens` stays false by default, keeping the thin-lens
+    // path bit-identical.
+    d.realistic_lens = s.eval_bool(cam, "realisticLens", false);
+    {
+      const std::string preset =
+          s.eval_string(cam, "lensPreset", "Petzval 100mm");
+      std::string lens_error;
+      if (!lens_preset(preset, &d.lens, &lens_error)) {
+        fail("Camera '" + cam.name + "'.lensPreset: " + lens_error);
+        return;
+      }
+      d.lens_name = d.lens.name;
+    }
 
     // Focal length is authoritative only when the camera declares it. Scenes
     // that predate the lens contract keep the vertical `fov` channel.
@@ -1356,6 +1391,56 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       fail("Camera '" + cam.name +
            "': Seidel aberrations require depth of field (set fStop > 0)");
       return;
+    }
+    // Realistic lens (design 25 §6g). The glass trace owns distortion,
+    // aberrations, and mechanical vignetting, so the synthetic models are
+    // mutually exclusive rather than silently composed.
+    if (d.realistic_lens) {
+      if (d.lens.surfaces.empty()) {
+        fail("Camera '" + cam.name +
+             "'.lensPreset: realisticLens requires a lens preset other than "
+             "Off");
+        return;
+      }
+      if (d.ortho) {
+        fail("Camera '" + cam.name +
+             "': orthographic projection does not support a realistic lens");
+        return;
+      }
+      if (d.lens_distortion != 0.0) {
+        fail("Camera '" + cam.name +
+             "'.lensDistortion: must be 0 with a realistic lens (the glass "
+             "supplies distortion)");
+        return;
+      }
+      if (vignette_active) {
+        fail("Camera '" + cam.name +
+             "': optical vignette must be disabled with a realistic lens (the "
+             "glass supplies mechanical vignetting)");
+        return;
+      }
+      if (seidel_active) {
+        fail("Camera '" + cam.name +
+             "': Seidel aberrations must be disabled with a realistic lens "
+             "(the glass supplies aberrations)");
+        return;
+      }
+      if (!(d.focus_dist > 0.0)) {
+        fail("Camera '" + cam.name +
+             "'.focusDistance: expected > 0 with a realistic lens");
+        return;
+      }
+      LensSetup setup;
+      std::string lens_error;
+      if (!lens_setup(d.lens, d.fstop, d.focus_dist, &setup, &lens_error)) {
+        fail("Camera '" + cam.name + "'.focusDistance: " + lens_error);
+        return;
+      }
+      d.lens_film_mm = setup.film_from_front_mm;
+      d.lens_k_chief = setup.k_chief;
+      d.lens_k_pupil = setup.k_pupil;
+      d.lens_stop_radius_m = setup.stop_radius_m;
+      d.lens_pinhole = setup.pinhole;
     }
     Vec3 bf, br, bu;
     std::string basis_error;
@@ -1652,6 +1737,19 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         return;
       }
 
+      // Transport-side firefly clamp (design/14 §5, design/22). An absolute
+      // Rec.709 luminance ceiling for each completed path sample, applied after
+      // the volume composite; the sample is scaled so its hue is preserved.
+      // This is deliberately distinct from giClamp, which bounds each indirect
+      // per-channel contribution instead. 0 disables it and keeps every image
+      // bit-identical; the knob is opt-in until the doc-22 measurement lands.
+      d.clamp_firefly = s.eval_float(it, "clampFirefly", 0.0);
+      if (!std::isfinite(d.clamp_firefly) || d.clamp_firefly < 0.0) {
+        fail("KernelSettings.clampFirefly: expected 0 (off) or a positive "
+             "luminance ceiling");
+        return;
+      }
+
       // Ray-cone mip filtering (apple-silicon CSV item 8). Opt-in so every
       // existing image and parity gate keeps level-0 sampling; the GPU filter
       // delta is bounded and gate-covered in tests/gpu_parity.cpp.
@@ -1676,6 +1774,30 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       d.nrc_online_training = s.eval_bool(it, "nrc.online_training", false);
       if (d.nrc_online_training && !d.nrc_enabled) {
         fail("KernelSettings.nrc.online_training: requires nrc.enabled");
+        return;
+      }
+
+      // Light importance sampling (docs/design/43 §4, S1). `uniform` is the
+      // historical power CDF and stays the default, so every existing image is
+      // bit-identical. `ai` is the CPU oracle in S1a; the Metal backend names
+      // it as unsupported rather than silently rendering uniform.
+      const std::string sampling =
+          s.eval_string(it, "light.sampling", "uniform");
+      if (sampling == "uniform") {
+        d.light_sampling = kPlanLightSamplingUniform;
+      } else if (sampling == "ai") {
+        d.light_sampling = kPlanLightSamplingAi;
+      } else {
+        fail("KernelSettings.light.sampling: expected uniform or ai");
+        return;
+      }
+      d.light_ai_update = s.eval_bool(it, "light.ai_update", true);
+      d.light_ai_update_strength =
+          s.eval_float(it, "light.ai_update_strength", 0.25);
+      if (!(d.light_ai_update_strength > 0.0) ||
+          d.light_ai_update_strength > 1.0) {
+        fail("KernelSettings.light.ai_update_strength: expected a value in "
+             "(0, 1]");
         return;
       }
 
@@ -1722,8 +1844,35 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
              "17 Periodic Surface, 18 Planar Relief)");
         return;
       }
+      // Every OslSdf field the parser accepts must be finite: NaN/inf can
+      // reach the CPU and Metal march maths through a hand-built packet, and
+      // the host-side `RenderSdf::validate` refuses them too.
+      auto finite = [&](const char* channel, double value) {
+        if (!std::isfinite(value)) {
+          fail("OslSdf '" + it.name + "'." + channel +
+               ": expected a finite number");
+          return false;
+        }
+        return true;
+      };
+      auto positive_finite = [&](const char* channel, double value) {
+        if (!std::isfinite(value) || !(value > 0.0)) {
+          fail("OslSdf '" + it.name + "'." + channel +
+               ": expected a finite value > 0");
+          return false;
+        }
+        return true;
+      };
+      auto finite_vec = [&](const char* channel, const Vec3& v) {
+        return finite(channel, v.x) && finite(channel, v.y) &&
+               finite(channel, v.z);
+      };
       sdf.bounds_min = s.eval_vec3(it, "boundsMin", sdf.bounds_min);
       sdf.bounds_max = s.eval_vec3(it, "boundsMax", sdf.bounds_max);
+      if (!finite_vec("boundsMin", sdf.bounds_min) ||
+          !finite_vec("boundsMax", sdf.bounds_max)) {
+        return;
+      }
       if (!(sdf.bounds_min.x < sdf.bounds_max.x &&
             sdf.bounds_min.y < sdf.bounds_max.y &&
             sdf.bounds_min.z < sdf.bounds_max.z)) {
@@ -1732,10 +1881,7 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         return;
       }
       sdf.epsilon = s.eval_float(it, "epsilon", sdf.epsilon);
-      if (!(sdf.epsilon > 0.0)) {
-        fail("OslSdf '" + it.name + "'.epsilon: expected > 0");
-        return;
-      }
+      if (!positive_finite("epsilon", sdf.epsilon)) return;
       const long long max_steps = s.eval_int(it, "maxSteps", sdf.max_steps);
       if (max_steps < 1 || max_steps > kSdfMaxSteps) {
         fail("OslSdf '" + it.name + "'.maxSteps: expected 1.." +
@@ -1744,15 +1890,9 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       }
       sdf.max_steps = int(max_steps);
       sdf.max_distance = s.eval_float(it, "maxDistance", sdf.max_distance);
-      if (!(sdf.max_distance > 0.0)) {
-        fail("OslSdf '" + it.name + "'.maxDistance: expected > 0");
-        return;
-      }
+      if (!positive_finite("maxDistance", sdf.max_distance)) return;
       sdf.power = s.eval_float(it, "power", sdf.power);
-      if (!(sdf.power > 0.0)) {
-        fail("OslSdf '" + it.name + "'.power: expected > 0");
-        return;
-      }
+      if (!positive_finite("power", sdf.power)) return;
       const long long iterations = s.eval_int(it, "iterations", sdf.iterations);
       if (iterations < 1 || iterations > kSdfMaxIterations) {
         fail("OslSdf '" + it.name + "'.iterations: expected 1.." +
@@ -1761,16 +1901,11 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       }
       sdf.iterations = int(iterations);
       sdf.center = s.eval_vec3(it, "center", sdf.center);
+      if (!finite_vec("center", sdf.center)) return;
       sdf.scale = s.eval_float(it, "scale", sdf.scale);
-      if (!(sdf.scale > 0.0)) {
-        fail("OslSdf '" + it.name + "'.scale: expected > 0");
-        return;
-      }
+      if (!positive_finite("scale", sdf.scale)) return;
       sdf.bailout = s.eval_float(it, "bailout", sdf.bailout);
-      if (!(sdf.bailout > 0.0)) {
-        fail("OslSdf '" + it.name + "'.bailout: expected > 0");
-        return;
-      }
+      if (!positive_finite("bailout", sdf.bailout)) return;
       const Vec3 julia =
           s.eval_vec3(it, "juliaC",
                       Vec3{sdf.julia_c[0], sdf.julia_c[1], sdf.julia_c[2]});
@@ -1793,6 +1928,9 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       } else if (sdf.program == kSdfMengerProgram) {
         sdf.julia_c[0] = s.eval_float(it, "foldOffset", 2.0);
       }
+      for (double value : sdf.julia_c) {
+        if (!finite("juliaC", value)) return;
+      }
       sdf.fold_scale = s.eval_float(it, "foldScale", sdf.fold_scale);
       sdf.min_radius = s.eval_float(it, "minRadius", sdf.min_radius);
       sdf.fixed_radius = s.eval_float(it, "fixedRadius", sdf.fixed_radius);
@@ -1802,6 +1940,15 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
       sdf.similarity_scale =
           s.eval_float(it, "similarityScale", sdf.similarity_scale);
       sdf.box_limit = s.eval_float(it, "boxLimit", sdf.box_limit);
+      if (!finite("foldScale", sdf.fold_scale) ||
+          !finite("minRadius", sdf.min_radius) ||
+          !finite("fixedRadius", sdf.fixed_radius) ||
+          !finite("stepScale", sdf.step_scale) ||
+          !finite("inversionRadius", sdf.inversion_radius) ||
+          !finite("similarityScale", sdf.similarity_scale) ||
+          !finite("boxLimit", sdf.box_limit)) {
+        return;
+      }
       const long long variant = s.eval_int(it, "variant", sdf.variant);
       if (variant < 0 || variant >= kSdfQuatVariantCount) {
         fail("OslSdf '" + it.name + "'.variant: expected 0.." +
@@ -1855,6 +2002,10 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
         const Vec3 box_axis = s.eval_vec3(it, "boxRotation", {0, 0, 1});
         const double box_angle =
             s.eval_float(it, "boxRotationAngle", 0.0) * (M_PI / 180.0);
+        if (!finite_vec("boxRotation", box_axis) ||
+            !finite("boxRotationAngle", box_angle)) {
+          return;
+        }
         sdf.julia_c[0] = box_axis.x;
         sdf.julia_c[1] = box_axis.y;
         sdf.julia_c[2] = box_axis.z;
@@ -2029,12 +2180,25 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
     } else if (it.type == "MeshRef") {
       int slot = -1;
       if (!resolve_slot(it, {0.7, 0.7, 0.72}, &slot)) return;
-      const PlanMaterial displacement_mat = d.materials[size_t(slot)];
+      PlanMaterial displacement_mat = d.materials[size_t(slot)];
       // "Displaced" means the bake will actually move vertices: an amount with
       // no texture is a no-op and must not unlock the adaptive ceiling.
       const bool displaced =
           displacement_mat.displacement_amount != 0.0 &&
           displacement_mat.displacement_texture.kind != kTextureNone;
+      // The bake samples the height texture now, before the full image load
+      // at the end of the plan walk, so an image height loads here (deduped
+      // by path when the full load reaches it).
+      if (displaced &&
+          displacement_mat.displacement_texture.kind == kTextureImage) {
+        std::string image_err;
+        if (!load_plan_texture_image(
+                &d, base_dir, &displacement_mat.displacement_texture,
+                &image_err)) {
+          fail(image_err);
+          return;
+        }
+      }
       Mat3x4 xform;
       if (!read_mesh_transform(s, it, &xform, &d.error)) {
         if (err) *err = d.error;
@@ -4030,7 +4194,14 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
   // Pixel aspect stretches the horizontal film coverage only; the vertical
   // half-tangent (and therefore the vertical FOV) is unchanged.
   const double film_aspect = aspect * d.pixel_aspect;
-  const double half_h = camera_half_height_tangent(d, aspect);
+  // The realistic lens's EFL replaces the thin-lens focal length for the
+  // vertical half-tangent. Only the perspective-correction shift consumes it
+  // (the glass trace forms its own rays); a mismatch would misplace a leveled
+  // camera's shift.
+  const double half_h =
+      (d.realistic_lens && d.lens.efl_mm > 0.0)
+          ? (d.film_w_mm / (2.0 * d.lens.efl_mm)) / aspect
+          : camera_half_height_tangent(d, aspect);
   const Vec3 right_tan = right * (half_h * film_aspect);
   const Vec3 up_tan = up * half_h;
   const double shift_x = d.lens_shift_x * 2.0;
@@ -4057,6 +4228,7 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
   const bool want_temperature = (aov_mask & kAovBitTemperature) != 0;
   const bool want_flame = (aov_mask & kAovBitFlame) != 0;
   const bool want_motion = (aov_mask & kAovBitMotion) != 0;
+  const bool want_position = (aov_mask & kAovBitPosition) != 0;
   // The transport accumulates AOVs at the internal film extent; the caller's
   // buffers stay at the output extent and receive a box downsample. Scale 1
   // writes the caller's buffers directly, preserving the historical path.
@@ -4069,11 +4241,12 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
       aov_target = &internal_aov;
     }
   }
-  // P4 motion guide: the transport only accumulates the primary-ray depth
-  // plane; the host resolves pixel motion after the per-sample average.
-  std::vector<float> motion_depth;
-  if (aov_target && want_motion)
-    motion_depth.assign(size_t(IW) * size_t(IH), 0.0f);
+  // P4/PC7 motion and position guides: the transport only accumulates the
+  // primary-ray depth plane; the host resolves both planes after the
+  // per-sample average.
+  std::vector<float> guide_depth;
+  if (aov_target && (want_motion || want_position))
+    guide_depth.assign(size_t(IW) * size_t(IH), 0.0f);
   const int bounces = d.bounces;
   // Fold the intensity knobs into the radiance once instead of on every hit.
   const Vec3 sun_radiance = (d.sun_present && d.sun_active)
@@ -4094,11 +4267,33 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
     return Vec3{std::min(c.x, d.gi_clamp_value), std::min(c.y, d.gi_clamp_value),
                 std::min(c.z, d.gi_clamp_value)};
   };
+  // Firefly clamp: bound one completed sample's Rec.709 luminance and scale RGB
+  // by the same factor, so the hue is untouched and only the tail moves.
+  auto clamp_firefly_sample = [&](const Vec3& c) {
+    if (!(d.clamp_firefly > 0.0)) return c;
+    const double lum = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+    if (!(lum > d.clamp_firefly)) return c;
+    return c * (d.clamp_firefly / lum);
+  };
   // OV3 light table (docs/design/34 §4 OV3). One host-built table feeds both
   // backends: analytic lights first, then emissive triangles in geometry
   // order. Linking/blockers keep the legacy per-light NEE below because the
   // table's selection probability is global.
-  const std::vector<LightTableEntry> light_table = build_light_table(d);
+  //
+  // S1 AI light sampling owns the table when `light.sampling = ai` and the
+  // scene is above the vote threshold. Samples before `vote_collect_end`
+  // always feed the vote ring, so the first CDF rebuild lands at the warm-up
+  // boundary; `light.ai_update` then decides whether later batches keep
+  // rebuilding (on) or the CDF freezes (off). `uniform` leaves the table
+  // const-in-use and byte-identical to OV3.
+  std::vector<LightTableEntry> light_table = build_light_table(d);
+  const bool ai_lights = d.light_sampling == kPlanLightSamplingAi &&
+                         !opt.debug_sample &&
+                         light_votes_enabled(int(light_table.size()));
+  LightVoteState light_votes;
+  if (ai_lights) light_votes_reset(&light_votes, light_table.size());
+  long long light_vote_observations = 0;
+  int light_vote_updates = 0;
   const bool volume_lights = light_table_has_power(light_table);
   const std::vector<std::vector<int>> tri_light_local =
       build_tri_light_local(d, light_table);
@@ -4189,13 +4384,32 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
   std::vector<double> pixel_sum_lum(adaptive ? size_t(IW) * IH : 0, 0.0);
   std::vector<double> pixel_sumsq_lum(adaptive ? size_t(IW) * IH : 0, 0.0);
   const int warmup_end = nrc_on ? std::min(spp, d.nrc_warmup_spp) : 0;
+  // First vote-CDF rebuild boundary (S1): warm-up samples feed the ring on
+  // the power CDF, then the CDF is rebuilt. Declared before `trace_pixel`
+  // because the sampling loop reads it to gate later observations.
+  const int vote_collect_end =
+      ai_lights ? std::min(spp, std::max(warmup_end, kLightVoteWarmupSpp)) : 0;
   auto trace_pixel = [&](const int x, const int y, const int si_begin,
-                         const int si_end, const bool allow_adaptive_stop) {
+                         const int si_end, const bool allow_adaptive_stop,
+                         const bool skip_if_converged = false) {
     const size_t pidx = size_t(y) * IW + x;
     Vec3& col = pixel_color[pidx];
     int& count = pixel_count[pidx];
     double sum_lum = adaptive ? pixel_sum_lum[pidx] : 0.0;
     double sumsq_lum = adaptive ? pixel_sumsq_lum[pidx] : 0.0;
+    // Batched vote updates re-enter a pixel per batch; a pixel that already
+    // converged must not resume. (One-shot phases never re-enter, so the
+    // historical first-query-sample behavior is unchanged there.)
+    if (skip_if_converged && adaptive && count >= adaptive_min) {
+      const double mean = sum_lum / double(count);
+      const double var =
+          std::max(0.0, sumsq_lum / double(count) - mean * mean);
+      const bool converged =
+          mean > 0.0
+              ? std::sqrt(var / double(count)) <= adaptive_strength * mean
+              : var == 0.0;
+      if (converged) return;
+    }
     for (int si = si_begin; si < si_end; ++si) {
       const uint64_t stream = opt.sample_offset + uint64_t(si);
       Rng rng(uint64_t(y) * 73856093ull ^ uint64_t(x) * 19349663ull ^ (stream * 83492791ull + 1));
@@ -4219,7 +4433,64 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
       // `ap_y` retain the normalized aperture sample for the optical-vignette
       // clip below without disturbing either sampler's draw order.
       double ap_x = 0.0, ap_y = 0.0;
-      if (d.fstop > 0 && !d.ortho) {
+      bool vignetted = false;
+      if (d.realistic_lens) {
+        // Realistic lens (design 25 §6g): sample the physical stop (or its
+        // centre for a pinhole), then trace the film point backwards through
+        // the prescription. Reusing the shaped-aperture sampler keeps blades,
+        // aspect, roundedness, edge softness, and the central obstruction in
+        // the bokeh.
+        if (d.fstop > 0) {
+          if (circular_lens) {
+            const double a = rng.unit() * 2 * M_PI;
+            const double u_ap = rng.unit();
+            ap_x = std::cos(a) * u_ap;
+            ap_y = std::sin(a) * u_ap;
+          } else {
+            aperture_sample(rng, d.aperture_aspect, d.aperture_blades,
+                            d.aperture_rotation_deg, d.aperture_roundedness,
+                            d.aperture_edge, d.central_obstruction, &ap_x,
+                            &ap_y);
+          }
+        }
+        const double qx = ap_x * d.lens_stop_radius_m;
+        const double qy = ap_y * d.lens_stop_radius_m;
+        // Pixel → film point. The optics invert the image, so the reverse
+        // trace starts from the negated film coordinate; pixel +x then leaves
+        // the front element toward world +right.
+        const double film_x =
+            u * 0.5 * d.film_w_mm * d.pixel_aspect / 1000.0;
+        const double film_y = v * 0.5 * d.film_w_mm / aspect / 1000.0;
+        const Vec3 film_point{-film_x, -film_y, 0.0};
+        double ux = d.lens_k_pupil * qx + d.lens_k_chief * film_point.x;
+        double uy = d.lens_k_pupil * qy + d.lens_k_chief * film_point.y;
+        // Fixed-Jacobian pupil solve. The rear-group paraxial map starts the
+        // launch slope; three exact stop-plane traces land the ray on the
+        // requested iris sample well inside a micrometre.
+        for (int it = 0; it < 3; ++it) {
+          double sx = 0.0, sy = 0.0;
+          if (!lens_stop_point(d.lens, d.lens_film_mm, film_point, ux, uy,
+                               &sx, &sy))
+            break;
+          ux -= (sx - qx) * d.lens_k_pupil;
+          uy -= (sy - qy) * d.lens_k_pupil;
+        }
+        const LensTrace trace =
+            lens_trace(d.lens, d.lens_film_mm, film_point, ux, uy,
+                       d.lens_stop_radius_m, d.lens_pinhole);
+        if (!trace.valid) {
+          // Blocked by the iris or an element clear aperture. The blocked
+          // sample contributes black, which is the mechanical vignette of a
+          // real prescription (and the source of its cat's-eye pupil).
+          vignetted = true;
+        } else {
+          r.o = d.cam_pos + right * trace.origin.x +
+                up * trace.origin.y + fwd * trace.origin.z;
+          r.d = (right * trace.dir.x + up * trace.dir.y +
+                 fwd * trace.dir.z)
+                    .normalize();
+        }
+      } else if (d.fstop > 0 && !d.ortho) {
         // C3e field curvature (design 25 §6e): shift the per-sample focus
         // distance by the normalized field radius. `0` leaves the historical
         // axial focus plane untouched.
@@ -4266,10 +4537,11 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
       // sample contributes black, so it skips the bounce loop entirely.
       const double vignette_radius =
           d.fstop > 0 ? d.focal_len_mm / (2 * d.fstop) / 1000.0 : 0.0;
-      const bool vignetted = camera_barrel_clip(
-          ap_x, ap_y, r.d.dot(right), r.d.dot(up), r.d.dot(fwd),
-          d.optical_vignette_distance, vignette_radius,
-          d.optical_vignette_scale);
+      vignetted =
+          vignetted || camera_barrel_clip(
+                           ap_x, ap_y, r.d.dot(right), r.d.dot(up),
+                           r.d.dot(fwd), d.optical_vignette_distance,
+                           vignette_radius, d.optical_vignette_scale);
       // C3c near/far clip (design 25 §6c). The planes are perpendicular to the
       // view axis, so the ray parameter is `depth / dot(dir, fwd)`. The near
       // plane offsets the origin; the far plane caps the primary hit search.
@@ -4632,6 +4904,7 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
               const int kind = light.kind;
               const int taps = light_taps(light);
               Vec3 sum{0, 0, 0};
+              double vote_lum = 0.0;
               for (int tap = 0; tap < taps; ++tap) {
                 CpuLightSample ls = cpu_sample_light_at(
                     light_table, li, p_select, best.p, rng);
@@ -4705,6 +4978,13 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
                     kind == 1 ? diff_part + spec_part
                               : diff_part * light.diffuse_weight +
                                     spec_part * light.specular_weight;
+                // S1a vote: the geometry/visibility-weighted contribution
+                // before any Monte Carlo pdf division. Voting with `sum`
+                // instead would reward lights only because we sampled them
+                // rarely (the 1/p feedback loop); this quantity is the light's
+                // actual delivered radiance at this hit.
+                if (ai_lights)
+                  vote_lum += light_luminance(brdf * ls.le * (attenuation * vis));
                 if (ls.delta) {
                   sum = sum + brdf * ls.le * (attenuation * vis / p_select);
                 } else {
@@ -4721,6 +5001,14 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
                 }
               }
               if (taps > 1) sum = sum * (1.0 / double(taps));
+              // Vote collection stops at the first rebuild when updates are
+              // frozen (`light.ai_update` off); with updates on every sample
+              // past the warm-up keeps feeding the next batch's EMA.
+              if (ai_lights && taps > 0 &&
+                  (d.light_ai_update || si < vote_collect_end) &&
+                  light_vote_observe(&light_votes, li,
+                                     vote_lum / double(taps)))
+                ++light_vote_observations;
               const Vec3 lit = through * sum;
               path = path + (b > 0 ? clamp_gi(lit) : lit);
             }
@@ -5015,7 +5303,8 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
           aov_target->normal[pidx * 3 + 2] += float(aov_normal.z);
         }
         if (want_depth) aov_target->depth[pidx] += float(aov_depth);
-        if (want_motion) motion_depth[pidx] += float(aov_depth);
+        if (want_motion || want_position)
+          guide_depth[pidx] += float(aov_depth);
         if (want_albedo) {
           aov_target->albedo[pidx * 3 + 0] += float(aov_albedo.x);
           aov_target->albedo[pidx * 3 + 1] += float(aov_albedo.y);
@@ -5024,6 +5313,10 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
         // Material is categorical: only the first sample may set it.
         if (want_material && si == 0) aov_target->material[pidx] = aov_material;
       }
+      // The firefly clamp is the last transport operation: it bounds the
+      // sample the film actually sees, after every surface, NEE, caustic and
+      // volume contribution has been summed.
+      path = clamp_firefly_sample(path);
       // A non-finite sample is dropped rather than accumulated, matching the
       // Metal kernel. `col` is summed in place, so one NaN would poison the
       // pixel for every later pass.
@@ -5064,10 +5357,40 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
       pixel_sumsq_lum[pidx] = sumsq_lum;
     }
   };
-  for (int phase = 0; phase < 2; ++phase) {
-    const int si_begin = phase == 0 ? 0 : warmup_end;
-    const int si_end = phase == 0 ? warmup_end : spp;
-    if (si_begin >= si_end) continue;
+  // S1 vote warm-up: the first `kLightVoteWarmupSpp` samples per pixel
+  // (and, if NRC is on, its whole warm-up) are traced with the power CDF
+  // while feeding the vote ring. The CDF is then rebuilt and the remaining
+  // samples use it. With `ai` off or fewer than kLightVoteMinLights lights,
+  // `phase0_end` is the historical `warmup_end`, so the loop and its RNG
+  // stream are unchanged. With `light.ai_update` on, the query samples are
+  // traced in `kLightVoteBatchSpp`-wide batches and the CDF is rebuilt at
+  // every batch boundary that still has samples behind it; with it off the
+  // CDF freezes after the first rebuild.
+  const int vote_end = vote_collect_end;
+  const int phase0_end = vote_end > 0 ? vote_end : warmup_end;
+  const bool vote_batches = ai_lights && d.light_ai_update && spp > phase0_end;
+  struct TraceSegment {
+    int begin;
+    int end;
+    bool allow_stop;
+    bool skip_converged;
+  };
+  std::vector<TraceSegment> trace_segments;
+  trace_segments.push_back({0, phase0_end, false, false});
+  if (vote_batches) {
+    for (int begin = phase0_end; begin < spp;) {
+      const int end = std::min(spp, begin + kLightVoteBatchSpp);
+      // The first query batch keeps the historical "at least one query
+      // sample" behavior; later batches skip converged pixels outright.
+      trace_segments.push_back({begin, end, true, trace_segments.size() > 1});
+      begin = end;
+    }
+  } else {
+    trace_segments.push_back({phase0_end, spp, true, false});
+  }
+  bool first_segment = true;
+  for (const TraceSegment& segment : trace_segments) {
+    if (segment.begin >= segment.end) continue;
     for (int y = 0; y < IH; ++y) {
       if (control && !control->checkpoint()) {
         if (err) *err = "render cancelled";
@@ -5085,12 +5408,25 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
         // Warm-up samples must be fully traced even when adaptive sampling
         // would already have stopped the pixel, because they are the cache's
         // training targets.
-        trace_pixel(x, y, si_begin, si_end, phase != 0);
+        trace_pixel(x, y, segment.begin, segment.end, segment.allow_stop,
+                    segment.skip_converged);
       }
     }
     // Train the observations that did not fill a whole batch, so the query
     // phase starts from every warm-up sample instead of dropping the tail.
-    if (phase == 0) nrc.flush();
+    // A failed update (no votes, or every vote dark) keeps the power CDF,
+    // which is the same table `uniform` would have used.
+    const bool rebuild_here =
+        (first_segment && vote_end > 0) ||
+        (vote_batches && segment.end < spp);
+    if (first_segment) nrc.flush();
+    if (rebuild_here &&
+        light_votes_update(&light_votes,
+                           float(d.light_ai_update_strength))) {
+      light_votes_apply(light_votes, &light_table);
+      ++light_vote_updates;
+    }
+    first_segment = false;
   }
   // Resolve the internal film to the output extent. Scale 1 keeps the
   // historical pixel-major loop (and its exact float rounding); scale 2/4
@@ -5175,7 +5511,7 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
   if (aov_target) {
     resolve_aovs(aov_target, spp,
                  sample_counts.empty() ? nullptr : sample_counts.data());
-    if (want_motion) {
+    if (want_motion || want_position) {
       AovCamera cam;
       cam.position = d.cam_pos;
       cam.forward = fwd;
@@ -5190,16 +5526,21 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
       cam.ortho_half_h = ortho_half_h;
       // Average the depth plane with the actual per-pixel sample count, so
       // adaptive stops and the internal film scale both stay correct.
-      std::vector<float> resolved_depth(motion_depth.size(), 0.0f);
+      std::vector<float> resolved_depth(guide_depth.size(), 0.0f);
       for (size_t i = 0; i < resolved_depth.size(); ++i) {
         const double n = double(pixel_count[i]);
         resolved_depth[i] =
-            n > 0.0 ? float(double(motion_depth[i]) / n) : 0.0f;
+            n > 0.0 ? float(double(guide_depth[i]) / n) : 0.0f;
       }
-      const Vec3 previous =
-          opt.has_previous_camera ? opt.previous_camera : d.cam_pos;
-      resolve_motion_aov(IW, IH, resolved_depth, cam, previous,
-                         &aov_target->motion);
+      if (want_motion) {
+        const Vec3 previous =
+            opt.has_previous_camera ? opt.previous_camera : d.cam_pos;
+        resolve_motion_aov(IW, IH, resolved_depth, cam, previous,
+                           &aov_target->motion);
+      }
+      if (want_position)
+        resolve_position_aov(IW, IH, resolved_depth, cam,
+                             &aov_target->position);
     }
     if (aov_target != aov_out) downsample_aovs(*aov_target, aov_out);
   }
@@ -5239,6 +5580,10 @@ bool render_core(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_
     stats->nrc_queries = nrc_queries;
     stats->nrc_training_samples = nrc.samples_seen();
     stats->nrc_training_steps = nrc.training_steps();
+    stats->light_sampling = ai_lights ? "ai" : "uniform";
+    stats->light_vote_updates = light_vote_updates;
+    stats->light_vote_observations = light_vote_observations;
+    stats->light_vote_dropped = static_cast<long long>(light_votes.dropped);
   }
   return true;
 }
@@ -5253,19 +5598,41 @@ void linear_to_srgb8(const float* linear, size_t count, unsigned char* out) {
 
 bool render_cpu(const Scene& scene, const std::string& out_path, int spp,
                 const std::string& resolution_over, RenderStats* stats, std::string* err) {
-  RenderOptions opt;
-  opt.spp = spp;
-  opt.resolution_over = resolution_over;
-  std::vector<float> img;
-  if (!render_core(scene, opt, &img, stats, err)) return false;
   PostSettings post;
   std::string post_err;
   if (!build_post_settings(scene, &post, &post_err)) {
     if (err) *err = post_err;
     return false;
   }
+  RenderOptions opt;
+  opt.spp = spp;
+  opt.resolution_over = resolution_over;
+  // PC4/PC7: the simple CPU path resolves the depth plane (and the world
+  // position guide when height falloff needs it), so the layer is never a
+  // silent no-op here.
+  const bool fog_depth = post_requires_depth(post);
+  const bool fog_position = post_requires_position(post);
+  if (fog_depth) opt.aov_mask |= kAovBitDepth;
+  if (fog_position) opt.aov_mask |= kAovBitPosition;
+  std::vector<float> img;
+  AovBuffers aovs;
+  if (!render_core(scene, opt, &img, stats, err,
+                   (fog_depth || fog_position) ? &aovs : nullptr))
+    return false;
+  AtrousGuides guides;
+  const AtrousGuides* guide_view = nullptr;
+  if (fog_depth && (aovs.mask & kAovBitDepth) && aovs.width == stats->width &&
+      aovs.height == stats->height) {
+    guides.depth = aovs.depth.data();
+    guides.width = aovs.width;
+    guides.height = aovs.height;
+    if (fog_position && (aovs.mask & kAovBitPosition))
+      guides.position = aovs.position.data();
+    guide_view = &guides;
+  }
   std::vector<unsigned char> bytes(size_t(stats->width) * stats->height * 3);
-  apply_post(img.data(), stats->width, stats->height, post, bytes.data());
+  apply_post(img.data(), stats->width, stats->height, post, guide_view,
+             bytes.data());
   return write_tga(out_path, stats->width, stats->height, bytes.data(), err);
 }
 

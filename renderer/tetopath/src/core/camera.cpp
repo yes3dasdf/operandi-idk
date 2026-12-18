@@ -334,6 +334,25 @@ const std::vector<CameraKnobDef>& build_catalog() {
         "Catadioptric central mirror as a fraction of the aperture radius "
         "(donut bokeh). Only available on a circular aperture.";
 
+    CameraKnobDef& realistic =
+        add("realisticLens", "Realistic lens", "Realistic lens",
+            CameraKnobKind::kBool);
+    realistic.default_value = cbool(false);
+    realistic.help =
+        "Trace the primary rays through a real glass prescription. The lens "
+        "supplies distortion, aberrations, and mechanical vignetting; the "
+        "synthetic lensDistortion, Seidel set, and optical vignette must be "
+        "off. Focal length comes from the prescription, not focalLength.";
+
+    CameraKnobDef& preset =
+        add("lensPreset", "Lens preset", "Realistic lens", CameraKnobKind::kEnum);
+    preset.options = {"Off", "Petzval 100mm", "Petzval 85mm"};
+    preset.default_value = cstring("Petzval 100mm");
+    preset.help =
+        "Glass prescription used when Realistic lens is on. The Petzval "
+        "presets are 100 mm f/2.4 and its 85 mm scale; Off is a loud error "
+        "while Realistic lens is on.";
+
     return v;
   }();
   return catalog;

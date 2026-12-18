@@ -6,6 +6,7 @@
 //   volumeDepth | density                       (TV1, docs/design/69 §8)
 //   temperature | flame                         (TV3)
 //   motion                                      (P4, TetoRender merge)
+//   position                                    (PC7, host-resolved guide)
 //
 // `beauty` is always produced. The others are opt-in linear data passes.
 // `noise` is a diagnostic derived from the adaptive estimator's luminance
@@ -49,7 +50,13 @@ enum AovChannel {
   // only reprojection, the TetoRender contract). With no previous camera the
   // plane is exactly zero, so the default image is untouched.
   kAovMotion = 10,
-  kAovCount = 11,
+  // PC7 world-position guide: the camera-ray primary hit in world space,
+  // resolved on the host from the primary-hit depth plane and the camera basis
+  // (the same reconstruction `motion` uses). A background pixel (depth 0) is
+  // exactly (0,0,0). It is a post guide and an output pass, but not a transport
+  // film slot, so `kAovBitAll` keeps its historical meaning.
+  kAovPosition = 11,
+  kAovCount = 12,
 };
 
 // Bits 0..4 select normal/depth/material/albedo/noise; bits 5..6 select the
@@ -67,16 +74,17 @@ enum AovMaskBit {
   kAovBitTemperature = 1u << 7,
   kAovBitFlame = 1u << 8,
   kAovBitMotion = 1u << 9,
+  kAovBitPosition = 1u << 10,
   // The historical transport bit set. `kAovBitAll` deliberately stays at the
   // nine transport-written passes so the design/60 film-slot table and the
-  // existing `kAovBitAll` gates keep their meaning; `motion` is host-resolved
-  // from the depth plane and is not a transport film slot.
+  // existing `kAovBitAll` gates keep their meaning; `motion` and `position` are
+  // host-resolved from the depth plane and are not transport film slots.
   kAovBitAll = kAovBitNormal | kAovBitDepth | kAovBitMaterial |
                kAovBitAlbedo | kAovBitNoise | kAovBitVolumeDepth |
                kAovBitDensity | kAovBitTemperature | kAovBitFlame,
   // Every known bit, including host-resolved passes. Use this for mask
   // validation and buffer allocation, not for film-slot budgeting.
-  kAovBitAllKnown = kAovBitAll | kAovBitMotion,
+  kAovBitAllKnown = kAovBitAll | kAovBitMotion | kAovBitPosition,
 };
 
 // Canonical lower-case name, or nullptr for an unknown channel.
@@ -100,6 +108,7 @@ struct AovBuffers {
   std::vector<float> temperature;   // w*h, TV3: density-weighted mean t
   std::vector<float> flame;         // w*h, TV3: density-weighted mean gate
   std::vector<float> motion;        // w*h*2, screen-space pixels (x, y)
+  std::vector<float> position;      // w*h*3, primary hit in world space (0 bg)
 
   bool wants(int channel) const {
     if (channel == kAovBeauty) return true;
@@ -118,6 +127,7 @@ struct AovBuffers {
     temperature.clear();
     flame.clear();
     motion.clear();
+    position.clear();
   }
 };
 
@@ -185,6 +195,17 @@ bool build_aov_plan(const Scene& scene, const std::string& beauty_out,
 // pixel (adaptive sampling). A null pointer means the uniform `samples` count.
 void resolve_aovs(AovBuffers* buffers, int samples,
                   const int* per_pixel_counts = nullptr);
+
+// Resolve the `position` plane (w*h*3, world space) from a per-pixel
+// primary-ray depth plane (`depth`, w*h, already averaged). The un-jittered
+// pixel-centre ray is reconstructed from the camera basis (including the
+// film-plane lens/perspective shift), exactly like `resolve_motion_aov`, and
+// the hit is `origin + direction * depth`. A non-positive or non-finite depth
+// (background) leaves (0,0,0). Radial lens warp and depth of field are not
+// folded in, so a camera with neither is exact. Consumes no RNG.
+void resolve_position_aov(int width, int height, const std::vector<float>& depth,
+                          const AovCamera& camera,
+                          std::vector<float>* position);
 
 // Resolve the `motion` plane (w*h*2, screen-space pixels) from a per-pixel
 // primary-ray depth plane (`depth`, w*h, already averaged). The host

@@ -468,15 +468,13 @@ impl Operandi {
             .unwrap_or_default()
     }
 
-    /// What the window shows: with Bloom and Glare for Final Color when
-    /// they are on (post_effects_ui.rs).
+    /// What the window shows, as rendered (Bloom/Glare and the other
+    /// post layers already applied by tetopath).
     pub(crate) fn shown_pixels(&self) -> Option<(u32, u32, &[f32])> {
-        let (w, h, raw) = self.shown_raw_pixels()?;
-        let post = self.post_pixels().filter(|p| p.len() == raw.len());
-        Some((w, h, post.unwrap_or(raw)))
+        self.shown_raw_pixels()
     }
 
-    /// The shown output as rendered, without Bloom and Glare.
+    /// The shown output as rendered.
     pub(crate) fn shown_raw_pixels(&self) -> Option<(u32, u32, &[f32])> {
         let k = self.render.shown;
         if self.shows_picture() {
@@ -645,15 +643,10 @@ impl Operandi {
                 None => Err("Nothing to save".into()),
             },
         };
-        let post = &self.editor.scene.render.post;
-        let result = pixels.and_then(|(w, h, mut px)| {
-            // Final Color in a picture format (PNG, JPEG, TIFF...) saves as
-            // the window shows it, Bloom and Glare included. Float files
-            // (EXR, HDR) and the other outputs keep the rendered numbers
-            // (Jason, BG-Q4).
-            if d.output.is_none() && !d.format.is_float() {
-                operandi_core::post_effects::apply(post, &mut px, w, h);
-            }
+        let result = pixels.and_then(|(w, h, px)| {
+            // The picture as rendered, Bloom/Glare and the other post
+            // layers included (they render inside tetopath now): every
+            // format saves what the window shows.
             image_viewer::save_output(
                 &path,
                 &px,
@@ -912,7 +905,6 @@ impl Operandi {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
             self.ensure_loaded();
-            self.refresh_post();
             let focused = ctx.input(|i| i.viewport().focused == Some(true));
             if focused && !ctx.wants_keyboard_input() && self.render.viewer.save_dialog.is_none() {
                 let keys = ctx.input(|i| viewer_keys(&i.events, &self.bindings));
@@ -959,7 +951,6 @@ impl Operandi {
             self.render.viewer.transform = Some(self.render.prefs.default_view);
         }
         self.ensure_loaded();
-        self.refresh_post();
         let rect = ui.max_rect();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt("render-zone"));
         self.render_window_panels(&mut child);

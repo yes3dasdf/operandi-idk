@@ -5,7 +5,10 @@
 //! settings). Unpinned, it closes when the pointer rolls off it (UIC-62,
 //! the Popover Dismissal preference as Viewport Properties has it), on
 //! Esc, or when it is opened again; the circle in its title strip pins it
-//! where it is, and a pinned one drags by the strip (UIC-185).
+//! where it is, and a pinned one drags by the strip (UIC-185). One
+//! exception to UIC-187 (the maintainer, 2026-12-10): the Node View
+//! popover tears off into its floating window when its strip is dragged
+//! past the main window's edge (`tear_off_node_view`).
 //!
 //! `operandi.panel.popover panel:<id>` opens it, so any pie slot, button
 //! or key can (the Form Editor's Panel popover slots write this line).
@@ -110,6 +113,8 @@ impl PopPanel {
             PopPanel::Timeline => vec2(900., 200.),
             PopPanel::GraphEditor => vec2(900., 340.),
             PopPanel::Kind(PanelKind::Properties) => vec2(340., 560.),
+            // A graph canvas with its values side panel needs room.
+            PopPanel::Kind(PanelKind::NodeView) => vec2(920., 560.),
             PopPanel::Kind(_) => vec2(320., 460.),
         }
     }
@@ -231,6 +236,31 @@ impl Operandi {
             .is_some_and(|p| p.panel == panel)
     }
 
+    /// Tear the Node View popover off into its floating window at `at`
+    /// (screen points): dock the panel first (reveal), then float it, so
+    /// it can live outside the main window (UIC-183; the UIC-187 exception
+    /// above). The graph it shows is unchanged (the one `graph_window`).
+    pub(crate) fn tear_off_node_view(&mut self, at: Pos2) {
+        self.panel_popover = None;
+        if let Err(e) = self.reveal_registry_panel(PanelKind::NodeView) {
+            self.status = e.to_string();
+            return;
+        }
+        let Some(operandi_layout::Pane::DockTab(key)) =
+            self.registry_dock_pane(PanelKind::NodeView)
+        else {
+            return;
+        };
+        let size = PopPanel::Kind(PanelKind::NodeView).size();
+        if let Err(e) = self.float_dock_grip(
+            crate::panel_dot::Dot::Tab(key),
+            [size.x, size.y],
+            Some([at.x, at.y]),
+        ) {
+            self.status = e.to_string();
+        }
+    }
+
     /// Each frame: draw the open popover and close it when the pointer
     /// rolls off. Returns where it is, so the views leave its clicks alone.
     pub(crate) fn panel_popover_frame(&mut self, ctx: &Context) -> Option<Rect> {
@@ -290,7 +320,30 @@ impl Operandi {
             // UIC-185: a drag pins it, so it stays where it is dropped.
             crate::popup_title::TitleAction::Drag(delta) => {
                 p.pinned = true;
-                p.at = Some(rect.min + delta);
+                let desired = rect.min + delta;
+                // The Node View popover tears off (the maintainer,
+                // 2026-12-10; an exception to UIC-187 for this one
+                // popover): dragged past the main window's edge it
+                // becomes the floating Node View window, free to move
+                // anywhere (UIC-183).
+                let outside = desired.x < screen.left()
+                    || desired.y < screen.top()
+                    || desired.x > screen.right()
+                    || desired.y > screen.bottom();
+                if open.panel == PopPanel::Kind(PanelKind::NodeView) && outside {
+                    let outer = ctx
+                        .input(|i| i.viewport().outer_rect)
+                        .map(|r| r.min)
+                        .unwrap_or_default();
+                    let drop = outer.to_vec2() + desired.to_vec2();
+                    // Defer to node_view_frame: the dock tree is out of
+                    // `views` while panels draw, so reveal/float here
+                    // would find nothing.
+                    self.graph_window.tear_off = Some(pos2(drop.x, drop.y));
+                    self.panel_popover = None;
+                    return Some(rect);
+                }
+                p.at = Some(desired);
             }
             crate::popup_title::TitleAction::None => {}
         }

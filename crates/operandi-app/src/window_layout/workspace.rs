@@ -619,6 +619,28 @@ impl Operandi {
             .collect()
     }
 
+    /// The link mode a transform group shows and uses: an explicit button
+    /// choice wins; otherwise an SDF-only selection defaults Scale Factor to
+    /// linked same-value (Route C2, SDF-SC-3) so a one-axis edit cannot make
+    /// the isotropic field unrenderable. Mesh selections and every other
+    /// group stay Independent (UIC-56/57).
+    fn transform_link_mode(
+        &self,
+        prefix: &str,
+        targets: &[operandi_core::Item],
+    ) -> crate::link_mode::LinkMode {
+        self.link_modes.get(prefix).copied().unwrap_or_else(|| {
+            if prefix == "scale"
+                && !targets.is_empty()
+                && targets.iter().all(|item| item.sdf.is_some())
+            {
+                crate::link_mode::LinkMode::Copy
+            } else {
+                crate::link_mode::LinkMode::Independent
+            }
+        })
+    }
+
     /// Writes `value` (shown units) to one transform channel of every
     /// selected, unlocked item as one undo step under `gesture`. `starts`
     /// adds it to each item's own start values instead (an arrow drag).
@@ -777,7 +799,7 @@ impl Operandi {
         // the first row's mini-slider; the other rows keep
         // the same field width.
         let (link_rect, text_rect) = crate::link_mode::LinkMode::split(text_rect);
-        let mode = self.link_modes.get(prefix).copied().unwrap_or_default();
+        let mode = self.transform_link_mode(prefix, selected);
         if axis == 0 {
             let link = crate::link_mode::button(ui, link_rect, mode);
             self.field_rects
@@ -999,7 +1021,8 @@ impl Operandi {
         };
         self.fold_serial = self.fold_serial.wrapping_add(1);
         let gesture = 0x17E5_0000_0000_0000 ^ self.fold_serial;
-        let mode = self.link_modes.get(prefix).copied().unwrap_or_default();
+        let targets = self.transform_targets();
+        let mode = self.transform_link_mode(prefix, &targets);
         match self.set_transform_channel(prefix, axis, value, None, mode, gesture) {
             Ok(()) => {
                 self.field_errors.remove(&format!("item-{key}"));

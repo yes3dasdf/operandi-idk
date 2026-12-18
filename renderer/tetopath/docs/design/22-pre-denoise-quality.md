@@ -272,7 +272,7 @@ equal time.
 | Stratified/low-discrepancy pixel samples (scrambled Sobol/Halton over `spp`) | faster error slope, less clumping | implementation + parity cost | slope and `4N` rule must improve |
 | Pixel reconstruction filter (tent/Gaussian) | softer, lower-variance edges | changes the image definition; needs its own scope | A/B against unfiltered reference |
 | Russian roulette / depth termination | more paths per second | variance if the survival rule is bad | error at equal time, bias |
-| Firefly clamp (kernel knob, default off) | fewer extreme outliers | biases energy; can hide transport bugs | tail + bias; never default-on without measurement |
+| Firefly clamp (kernel knob, default off; landed PC6) | fewer extreme outliers | biases energy; can hide transport bugs | tail + bias; never default-on without measurement |
 | NEE/MIS (with the light phase) | large variance reduction | new transport contract | separate architecture page + parity |
 
 “High quality” therefore means **actual convergence**, not a post filter. A

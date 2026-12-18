@@ -39,6 +39,7 @@
 #include "tetopath/json.h"
 #include "tetopath/layer.h"
 #include "tetopath/light_table.h"
+#include "tetopath/light_votes.h"
 #include "tetopath/osl_print.h"
 #include "tetopath/osl_program.h"
 #include "tetopath/plan.h"
@@ -72,6 +73,10 @@ struct alignas(8) F2 {
 struct alignas(16) I4 {
   int x = 0, y = 0, z = 0, w = 0;
 };
+
+// Mirrors TETOPATH_MAX_LENS_SURFACES in kernels.metal (via the contract
+// header); a longer prescription is a loud host error, never a truncation.
+constexpr int kMaxLensSurfaces = int(shader::kMaxLensSurfaces);
 
 struct GSphere {
   F4 center;  // xyz center, w radius
@@ -235,6 +240,15 @@ struct GLight {
 };
 static_assert(sizeof(GLight) == 144, "Light layout drifted from kernels.metal");
 
+// S1b per-light vote observation. Mirrors `LightVoteObs` in kernels.metal and
+// `LightVoteObservation` in light_votes.h (8 B: light id + quantized lum).
+struct GLightVoteObs {
+  uint32_t light;
+  uint32_t qlum;
+};
+static_assert(sizeof(GLightVoteObs) == 8,
+              "LightVoteObs layout drifted from light_votes.h");
+
 // OV3.5 caustic photon map (docs/design/36). Mirrors kernels.metal `Photon`
 // and `CausticParams`. The gather reads position and flux; direction is not
 // stored.
@@ -329,9 +343,15 @@ struct GFrame {
   F4 env4;      // reserved (was ground)
   F4 env5;      // reserved (was background color)
   I4 budgets;     // LT1: x diffuse, y glossy, z specular, w reserved
-  F4 transport;   // LT1: x Russian-roulette power, yzw reserved
+  F4 transport;   // LT1: x Russian-roulette power, y/z gates, w firefly clamp
   I4 sdf;         // M0: x procedural SDF count, yzw reserved
   F4 lens2;       // C3f: x aperture edge, y central obstruction, zw reserved
+  // Realistic lens (design 25 §6g). Mirrors `Frame.lens_surf/lens_meta*`:
+  // surfaces in film→object order, prepared focus/pupil scalars, film extent.
+  F4 lens_surf[kMaxLensSurfaces];
+  I4 lens_meta;
+  F4 lens_meta2;
+  F4 lens_meta3;
 };
 
 static_assert(sizeof(GSphere) == 32, "Sphere layout drifted from kernels.metal");
@@ -343,7 +363,7 @@ static_assert(sizeof(GImage) == 16, "ImageDesc layout drifted from kernels.metal
 static_assert(sizeof(GMaterial) == 224, "Material layout drifted from kernels.metal");
 static_assert(sizeof(GNode) == 32, "Node layout drifted from kernels.metal");
 static_assert(sizeof(GMeshRef) == 64, "MeshRef layout drifted from kernels.metal");
-static_assert(sizeof(GFrame) == 496, "Frame layout drifted from kernels.metal");
+static_assert(sizeof(GFrame) == 704, "Frame layout drifted from kernels.metal");
 
 // Film resolve frame (native MSL entry `resolve_film` in kernels.metal). This
 // is a separate, smaller contract from the transport Frame; it is not a
@@ -801,6 +821,14 @@ EnginePlan camera_view_plan(const EnginePlan& plan,
   view.aperture_roundedness = plan.aperture_roundedness;
   view.aperture_edge = plan.aperture_edge;
   view.central_obstruction = plan.central_obstruction;
+  view.realistic_lens = plan.realistic_lens;
+  view.lens_name = plan.lens_name;
+  view.lens = plan.lens;
+  view.lens_film_mm = plan.lens_film_mm;
+  view.lens_k_chief = plan.lens_k_chief;
+  view.lens_k_pupil = plan.lens_k_pupil;
+  view.lens_stop_radius_m = plan.lens_stop_radius_m;
+  view.lens_pinhole = plan.lens_pinhole;
   if (!override.enabled) return view;
   // Mirrors build_engine_plan's viewport override: position/target/up/fov and
   // orthographic shape replace the document camera, while DOF, lens shift, lens
@@ -832,6 +860,14 @@ EnginePlan camera_view_plan(const EnginePlan& plan,
   view.field_curvature = 0.0;
   view.aperture_edge = 0.0;
   view.central_obstruction = 0.0;
+  view.realistic_lens = false;
+  view.lens = LensPrescription{};
+  view.lens_name = "Off";
+  view.lens_film_mm = 0.0;
+  view.lens_k_chief = 0.0;
+  view.lens_k_pupil = 0.0;
+  view.lens_stop_radius_m = 1e-7;
+  view.lens_pinhole = true;
   return view;
 }
 
@@ -1838,8 +1874,19 @@ static id<MTLArgumentEncoder> osl_argument_encoder(id<MTLDevice> dev) {
   print_ring.index = 70;
   print_ring.dataType = MTLDataTypePointer;
   print_ring.access = MTLBindingAccessReadWrite;
+  // S1b vote ring (docs/design/43 §4): the transport appends observations and
+  // an atomic cursor; the host reads both between batches.
+  MTLArgumentDescriptor* vote_obs = [MTLArgumentDescriptor argumentDescriptor];
+  vote_obs.index = 71;
+  vote_obs.dataType = MTLDataTypePointer;
+  vote_obs.access = MTLBindingAccessReadWrite;
+  MTLArgumentDescriptor* vote_cursor = [MTLArgumentDescriptor argumentDescriptor];
+  vote_cursor.index = 72;
+  vote_cursor.dataType = MTLDataTypePointer;
+  vote_cursor.access = MTLBindingAccessReadWrite;
   g_osl_arg_encoder = [dev newArgumentEncoderWithArguments:@[
-    layer_ops, params, programs, textures, closures, packets, status, print_ring
+    layer_ops, params, programs, textures, closures, packets, status, print_ring,
+    vote_obs, vote_cursor
   ]];
   return g_osl_arg_encoder;
 }
@@ -1850,7 +1897,8 @@ static id<MTLBuffer> encode_osl_resources(
     id<MTLVisibleFunctionTable> programs,
     const std::vector<id<MTLBuffer>>& texture_tables,
     id<MTLVisibleFunctionTable> closures, id<MTLBuffer> closure_packets,
-    id<MTLBuffer> closure_status, id<MTLBuffer> print_ring) {
+    id<MTLBuffer> closure_status, id<MTLBuffer> print_ring,
+    id<MTLBuffer> vote_obs, id<MTLBuffer> vote_cursor) {
   if (!dev || !encoder || !layer_ops || !params) return nil;
   if (texture_tables.size() > size_t(shader::kMaxOslPrograms)) return nil;
   id<MTLBuffer> buffer =
@@ -1870,6 +1918,8 @@ static id<MTLBuffer> encode_osl_resources(
   [encoder setBuffer:closure_packets offset:0 atIndex:68];
   [encoder setBuffer:closure_status offset:0 atIndex:69];
   [encoder setBuffer:print_ring offset:0 atIndex:70];
+  [encoder setBuffer:vote_obs offset:0 atIndex:71];
+  [encoder setBuffer:vote_cursor offset:0 atIndex:72];
   return buffer;
 }
 
@@ -2246,9 +2296,11 @@ uint64_t image_stream_key(const std::vector<PlanImage>& images) {
 shader::ShaderKey transport_key(const RenderOptions& opt, bool adaptive,
                                 size_t image_count, size_t mesh_count) {
   shader::ShaderKey key = shader::default_key(shader::Entry::Transport);
-  // Motion reuses the geometry plane's depth slot; request the geometry
-  // feature so the kernel writes the depth the host resolves motion from.
-  if (opt.aov_mask & (kAovBitNormal | kAovBitDepth | kAovBitMotion))
+  // Motion and position reuse the geometry plane's depth slot; request the
+  // geometry feature so the kernel writes the depth the host resolves them
+  // from.
+  if (opt.aov_mask &
+      (kAovBitNormal | kAovBitDepth | kAovBitMotion | kAovBitPosition))
     key.features |= shader::kFeatureAovGeometry;
   if (opt.aov_mask & (kAovBitMaterial | kAovBitAlbedo))
     key.features |= shader::kFeatureAovSurface;
@@ -3662,6 +3714,43 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
              "backend; render with the CPU oracle (docs/design/43 §5.2)";
     return false;
   }
+  // Per-light importance votes (docs/design/43 §4, S1b). The vote ring rides
+  // the consolidated OSL argument buffer (ids 71/72) because the direct table
+  // is full. `vote_table` is rebuilt from the plan so the host can restore the
+  // power CDF and fold each batch's observations without another GPU pass.
+  std::vector<LightTableEntry> vote_table = build_light_table(plan);
+  const bool ai_lights = plan.light_sampling == kPlanLightSamplingAi &&
+                         !opt.debug_sample &&
+                         light_votes_enabled(int(vote_table.size()));
+  LightVoteState gpu_votes;
+  bool light_votes_applied = false;
+  long long light_vote_observations = 0;
+  int light_vote_updates = 0;
+  long long light_vote_dropped = 0;
+  id<MTLBuffer> light_vote_obs_buf = nil;
+  id<MTLBuffer> light_vote_cursor_buf = nil;
+  if (ai_lights) {
+    light_vote_obs_buf =
+        [p.device newBufferWithLength:NSUInteger(kLightVoteRingCapacity) *
+                                      sizeof(GLightVoteObs)
+                              options:MTLResourceStorageModeShared];
+    light_vote_cursor_buf =
+        [p.device newBufferWithLength:sizeof(uint32_t)
+                              options:MTLResourceStorageModeShared];
+    if (!light_vote_obs_buf || !light_vote_cursor_buf) {
+      if (err) *err = "metal: could not allocate the light vote ring";
+      return false;
+    }
+    std::memset([light_vote_obs_buf contents], 0,
+                NSUInteger(kLightVoteRingCapacity) * sizeof(GLightVoteObs));
+    std::memset([light_vote_cursor_buf contents], 0, sizeof(uint32_t));
+    light_votes_reset(&gpu_votes, vote_table.size());
+  } else {
+    // The kernel gates every vote access on `Frame.sdf.y`, but Metal still
+    // wants a resident resource for each argument-buffer pointer.
+    light_vote_obs_buf = make_buffer(p.device, nullptr, 0);
+    light_vote_cursor_buf = make_buffer(p.device, nullptr, 0);
+  }
 
   int spp = opt.spp <= 0 ? (plan.spp > 0 ? plan.spp : 4) : opt.spp;
   // LM4 retained-film continuation. `spp` is the total target; when the
@@ -4084,7 +4173,12 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     return false;
   }
   const double image_aspect = double(W) / double(H);
-  const double half_h = camera_half_height_tangent(view, image_aspect);
+  // Mirrors render_cpu: the realistic lens's EFL replaces the thin-lens focal
+  // length for the perspective-correction shift; the ray branch is separate.
+  const double half_h =
+      (view.realistic_lens && view.lens.efl_mm > 0.0)
+          ? (view.film_w_mm / (2.0 * view.lens.efl_mm)) / image_aspect
+          : camera_half_height_tangent(view, image_aspect);
   // Motion resolve needs the same film/aspect basis the transport uses.
   const double film_aspect = image_aspect * view.pixel_aspect;
   const double ortho_half_w = view.ortho_width * 0.5 * view.pixel_aspect;
@@ -4197,6 +4291,34 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
                  float(view.astigmatism), float(view.field_curvature)};
   f.lens2 = F4{float(view.aperture_edge), float(view.central_obstruction),
                0.0f, 0.0f};
+  // Realistic lens (design 25 §6g). Inactive plans leave the whole block
+  // zeroed, so the kernel's `lens_meta.z` gate keeps the thin lens
+  // bit-identical. The prescription is flattened here because the kernel
+  // cannot see the C++ vectors.
+  if (view.realistic_lens && !view.lens.surfaces.empty()) {
+    if (view.lens.surfaces.size() > size_t(kMaxLensSurfaces) ||
+        view.lens.vertex_mm.size() != view.lens.surfaces.size()) {
+      if (err)
+        *err = "metal: realistic lens has " +
+               std::to_string(view.lens.surfaces.size()) +
+               " surfaces; the contract cap is " +
+               std::to_string(kMaxLensSurfaces);
+      return false;
+    }
+    f.lens_meta = I4{int(view.lens.surfaces.size()), view.lens.stop_index, 1,
+                     view.lens_pinhole ? 1 : 0};
+    f.lens_meta2 = F4{float(view.lens_film_mm), float(view.lens_k_chief),
+                      float(view.lens_k_pupil),
+                      float(view.lens_stop_radius_m)};
+    f.lens_meta3 = F4{
+        float(0.5 * view.film_w_mm * view.pixel_aspect / 1000.0),
+        float(0.5 * view.film_w_mm / image_aspect / 1000.0), 0.0f, 0.0f};
+    for (size_t i = 0; i < view.lens.surfaces.size(); ++i) {
+      const LensSurface& s = view.lens.surfaces[i];
+      f.lens_surf[i] = F4{float(s.radius_mm), float(view.lens.vertex_mm[i]),
+                          float(s.ior_after), float(s.clear_radius_mm)};
+    }
+  }
   // Lighting lab. The Metal transport supports the analytic emitters and the
   // environment exactly; object-linking and blocker helpers are CPU-only in
   // this slice, so asking for them on this backend is a loud fallback rather
@@ -4325,10 +4447,13 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
   std::uint64_t light_stream_key = hash_stream(gpu_lights);
   light_stream_key ^= hash_stream(tri_light);
   if (light_stream_key == 0) light_stream_key = 1;
-  // Motion is host-resolved from the depth plane, so force the depth write bit
-  // into the kernel mask even when the user did not request the depth pass.
-  f.aov_mask = aov_mask |
-               ((aov_mask & kAovBitMotion) ? unsigned(kAovBitDepth) : 0u);
+  // Motion and position are host-resolved from the depth plane, so force the
+  // depth write bit into the kernel mask even when the user did not request
+  // the depth pass.
+  f.aov_mask =
+      aov_mask | ((aov_mask & (kAovBitMotion | kAovBitPosition))
+                      ? unsigned(kAovBitDepth)
+                      : 0u);
   f.width = IW;
   f.height = IH;
   f.inv_res = F2{1.0f / float(IW), 1.0f / float(IH)};
@@ -4338,14 +4463,17 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
                  plan.bounce_specular, 0};
   // x is Russian-roulette power; y gates volume light NEE (a table of only
   // dark entries would otherwise pay for a shadow ray); z carries
-  // SunLight.shadows for the volume path. w stays reserved.
+  // SunLight.shadows for the volume path; w is the firefly clamp (0 = off,
+  // design/14 §5), so the reserved lane widens instead of the Frame.
   f.transport = F4{float(plan.path_termination_power),
                    light_table_has_power(light_table) ? 1.0f : 0.0f,
-                   plan.sun_shadows ? 1.0f : 0.0f, 0.0f};
+                   plan.sun_shadows ? 1.0f : 0.0f,
+                   float(plan.clamp_firefly)};
   f.has_sphere = plan.has_sphere ? 1 : 0;
   f.sphere_count = int(spheres.size());
   f.plane_count = int(planes.size());
-  f.sdf = I4{int(sdfs.size()), 0, 0, 0};
+  f.sdf = I4{int(sdfs.size()),
+             ai_lights ? int(kLightVoteRingCapacity) : 0, 0, 0};
   f.tri_count = int(tri_geom.size());
   f.node_count = int(nodes.size());
   f.order_count = 0;  // OV1: leaf-contiguous buffers replaced order[]
@@ -4400,8 +4528,10 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     // always bound; the kernel gates every write on Frame.aov_mask, so the
     // dummy buffers are never dereferenced.
     const bool want_motion = (aov_mask & kAovBitMotion) != 0;
+    const bool want_position = (aov_mask & kAovBitPosition) != 0;
     const bool want_geometry =
-        (aov_mask & (kAovBitNormal | kAovBitDepth)) != 0 || want_motion;
+        (aov_mask & (kAovBitNormal | kAovBitDepth)) != 0 || want_motion ||
+        want_position;
     const bool want_surface =
         (aov_mask & (kAovBitMaterial | kAovBitAlbedo)) != 0;
     const bool want_noise = (aov_mask & kAovBitNoise) != 0;
@@ -5368,6 +5498,52 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
       return true;
     };
 
+    // A retained light buffer may have been left with voted weights by a
+    // previous ai generation. Restore the host power CDF before this render so
+    // uniform sampling is bit-identical even after a plan-reusing ai run.
+    if (light_buf && !vote_table.empty()) {
+      GLight* lights_host = static_cast<GLight*>([light_buf contents]);
+      if (lights_host)
+        for (size_t i = 0; i < vote_table.size(); ++i)
+          lights_host[i].sample.x = vote_table[i].cdf;
+    }
+
+    // S1b: fold the votes collected by the batch that just completed. The ring
+    // is host-visible because every ai batch resolves and waits. `apply`
+    // rebuilds the CDF in place: the first apply is the shared warm-up
+    // boundary, and with `light.ai_update` on each later batch applies too;
+    // with it off the kernel gate (`f.sdf.y`) is cleared after the first
+    // apply so the CDF freezes and later batches skip the ring traffic.
+    // (No GPU update kernel or double buffer: the serialized batches are
+    // the synchronization point, so the host fold cannot race a dispatch.
+    // design/43 §4.2's `light_update_votes` kernel is future work only if
+    // ai batches ever pipeline.)
+    auto fold_light_votes = [&](bool apply) {
+      if (!light_vote_obs_buf || !light_vote_cursor_buf) return;
+      const uint32_t cursor =
+          *static_cast<const uint32_t*>([light_vote_cursor_buf contents]);
+      const uint32_t count =
+          std::min<uint32_t>(cursor, kLightVoteRingCapacity);
+      const GLightVoteObs* obs =
+          static_cast<const GLightVoteObs*>([light_vote_obs_buf contents]);
+      for (uint32_t i = 0; i < count; ++i)
+        if (light_vote_observe(&gpu_votes, int(obs[i].light),
+                               double(obs[i].qlum) / kLightVoteQuantScale))
+          ++light_vote_observations;
+      if (cursor > kLightVoteRingCapacity)
+        light_vote_dropped +=
+            static_cast<long long>(cursor - kLightVoteRingCapacity);
+      std::memset([light_vote_cursor_buf contents], 0, sizeof(uint32_t));
+      if (!apply) return;
+      if (!light_votes_update(&gpu_votes, plan.light_ai_update_strength))
+        return;  // no votes or every vote dark: keep the power CDF
+      ++light_vote_updates;
+      GLight* lights_host = static_cast<GLight*>([light_buf contents]);
+      if (!lights_host) return;
+      for (size_t i = 0; i < vote_table.size(); ++i)
+        lights_host[i].sample.x = gpu_votes.cdf[i];
+    };
+
     // Encode one transport batch. `resolve` adds the film resolve to the same
     // command buffer and commits a publish boundary: commit, wait, and check
     // every queued buffer. Without `resolve` the batch is committed and left
@@ -5434,7 +5610,8 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
                   p.device, arg_encoder, layer_op_buf, built.osl_param_buf,
                   osl_table, built.osl_texture_tables, osl_closure_table,
                   built.osl_closure_packets, built.osl_closure_status,
-                  built.osl_print_ring))) {
+                  built.osl_print_ring, light_vote_obs_buf,
+                  light_vote_cursor_buf))) {
           dispatch_err = "metal: could not encode the OSL resource argument buffer";
           return false;
         }
@@ -5450,6 +5627,10 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
         [enc useResource:built.osl_closure_status
                    usage:MTLResourceUsageRead | MTLResourceUsageWrite];
         [enc useResource:built.osl_print_ring
+                   usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        [enc useResource:light_vote_obs_buf
+                   usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        [enc useResource:light_vote_cursor_buf
                    usage:MTLResourceUsageRead | MTLResourceUsageWrite];
         for (id<MTLBuffer> table : built.osl_texture_tables) {
           if (table) [enc useResource:table usage:MTLResourceUsageRead];
@@ -5608,6 +5789,23 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
           caustic_map_gpu_ms = (end - start) * 1000.0;
       }
       caustic_map_in_flight.clear();
+      if (ai_lights) {
+        // Apply only at boundaries with samples still behind them, mirroring
+        // the CPU segment rule: a rebuild after the final batch would serve
+        // no samples (the short-render fold below covers spp <= warm-up).
+        const bool apply_now =
+            resolved_samples >= kLightVoteWarmupSpp &&
+            resolved_samples < spp &&
+            (!light_votes_applied || plan.light_ai_update);
+        fold_light_votes(apply_now);
+        if (apply_now) {
+          light_votes_applied = true;
+          if (!plan.light_ai_update) {
+            // Frozen CDF: stop collecting so later batches skip the ring.
+            f.sdf.y = 0;
+          }
+        }
+      }
       return true;
     };
 
@@ -5617,10 +5815,16 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     // no atomics are needed. OV2 lets the benchmark harness override the batch
     // size; the global sample index is `pass * per_pass + si`, so the stream is
     // unchanged.
-    const int per_pass = spp_per_pass_override > 0
-                             ? std::min(spp_per_pass_override, pending_samples)
-                             : (progressive ? std::min(4, pending_samples)
-                                            : pending_samples);
+    const int per_pass =
+        ai_lights
+            ? std::max(1, std::min(kLightVoteBatchSpp,
+                                   spp_per_pass_override > 0
+                                       ? spp_per_pass_override
+                                       : pending_samples))
+            : (spp_per_pass_override > 0
+                   ? std::min(spp_per_pass_override, pending_samples)
+                   : (progressive ? std::min(4, pending_samples)
+                                  : pending_samples));
     const int passes = (pending_samples + per_pass - 1) / per_pass;
     std::vector<float> view;
     if (progressive) view.resize(output_pixel_count * 3);
@@ -5718,10 +5922,11 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
         }
       }
       resolve_aovs(aov_dst, samples_count, per_pixel_counts);
-      if ((aov_mask & kAovBitMotion) && geometry) {
-        // P4 motion guide: resolve the host-side plane from the accumulated
-        // primary-ray depth (geometry.w). The un-jittered pixel-centre ray is
-        // reconstructed in `resolve_motion_aov`, so no RNG is consumed.
+      if ((aov_mask & (kAovBitMotion | kAovBitPosition)) && geometry) {
+        // P4/PC7 motion and position guides: resolve the host-side planes from
+        // the accumulated primary-ray depth (geometry.w). The un-jittered
+        // pixel-centre ray is reconstructed in the resolve helpers, so no RNG
+        // is consumed.
         AovCamera cam;
         cam.position = motion_view.cam_pos;
         cam.forward = fwd;
@@ -5741,10 +5946,16 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
           resolved_depth[i] =
               n > 0.0 ? float(double(geometry[i * 4 + 3]) / n) : 0.0f;
         }
-        const Vec3 previous =
-            opt.has_previous_camera ? opt.previous_camera : motion_view.cam_pos;
-        resolve_motion_aov(IW, IH, resolved_depth, cam, previous,
-                           &aov_dst->motion);
+        if (aov_mask & kAovBitMotion) {
+          const Vec3 previous = opt.has_previous_camera
+                                    ? opt.previous_camera
+                                    : motion_view.cam_pos;
+          resolve_motion_aov(IW, IH, resolved_depth, cam, previous,
+                             &aov_dst->motion);
+        }
+        if (aov_mask & kAovBitPosition)
+          resolve_position_aov(IW, IH, resolved_depth, cam,
+                               &aov_dst->position);
       }
       if (aov_dst != aov_out) downsample_aovs(*aov_dst, aov_out);
       aov_resolve_seconds += ms_since(t_aov) / 1000.0;
@@ -5787,6 +5998,10 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
                     now - last_publish >=
                         std::chrono::milliseconds(interval_ms)));
       }
+      // S1b needs the vote ring visible on the host between batches, so an ai
+      // render commits and waits after every pass. Uniform keeps the historical
+      // publish cadence and bit-identical schedule.
+      if (ai_lights) resolve = true;
 
       // OV6/R1: a publish that will be handed to the shell resolves into a
       // dedicated buffer. The buffer is retained by the snapshot owner until
@@ -5852,6 +6067,13 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
         if (control && control->stop_requested()) break;
         if (adaptive && all_converged()) break;
       }
+    }
+    // A render shorter than the warm-up (e.g. spp < 4) has collected votes but
+    // never crossed the boundary. Fold them now so stats and the EMA agree with
+    // the CPU oracle; no samples remain, so the image is unaffected.
+    if (ai_lights && !light_votes_applied) {
+      fold_light_votes(true);
+      light_votes_applied = true;
     }
     read_counts();
 
@@ -5975,6 +6197,10 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
           "film continuation needs a retained plan with a lower sample offset";
     }
     stats->backend = "metal";
+    stats->light_sampling = ai_lights ? "ai" : "uniform";
+    stats->light_vote_updates = light_vote_updates;
+    stats->light_vote_observations = light_vote_observations;
+    stats->light_vote_dropped = light_vote_dropped;
     stats->traversal = want_hw ? "hw" : "sw";
     stats->as_build_ms = as_build_ms;
     stats->as_primitives = as_primitives;

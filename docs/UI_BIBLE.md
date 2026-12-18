@@ -996,6 +996,10 @@ Added 2026-11-14, the maintainer's OK.
   popovers). Only floating panels tear off or move outside the main window.
   For a panel on another monitor, open it as a floating window from the
   Window menu (UIC-184). (the maintainer, 2026-11-14.) [OP]
+  Exception (the maintainer, 2026-12-10): the **Node View** popover tears
+  off into its floating window when its title strip is dragged past the
+  main window's edge, so it can live on another screen; every other
+  popover stays inside (UIC-185).
 - **UIC-186** **Dialogs** (section 8) are neither: they block the app until
   you press OK or Cancel. [OP]
 - **UIC-188** **In-view panel** (the maintainer, 2026-11-24): a third kind

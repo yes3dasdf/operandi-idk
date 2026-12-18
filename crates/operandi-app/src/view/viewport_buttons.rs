@@ -1,6 +1,7 @@
 //! The 3D view header's corner buttons (BEHAVIOR-VIEWPORT-BUTTONS v1), left
-//! to right at the header's right end: Pan, Rotate, Zoom, Maximise/Restore
-//! and the Viewport Properties gear. At the left, after the Display menu:
+//! to right at the header's right end: Shader Nodes, Preview, Pan, Rotate,
+//! Zoom, Maximise/Restore, the Render popover and the Viewport Properties
+//! gear. At the left, after the Display menu:
 //! one Transparency pop-up button (HT-1, replacing XR-1's three), a small
 //! separator (HT-2) and three view toggles (HT-3): Show Locators, Make
 //! Inactive Invisible, Make Inactive Same As Active.
@@ -15,6 +16,22 @@ use crate::*;
 
 /// Size of one corner button (points; it was 18 in the header strip).
 const BUTTON: f32 = 16.;
+/// The Shader Nodes and Preview buttons' widths: glyph plus label, so the
+/// pair the maintainer asked for by the header's right end can be found at
+/// a glance — at 16 pt the bare glyphs read as neighbours (the eye like
+/// Rotate's ball) (2026-12-10).
+const NODES_BUTTON_W: f32 = 58.;
+const PREVIEW_BUTTON_W: f32 = 58.;
+
+/// One corner button's width (Shader Nodes and Preview carry labels; the
+/// rest are glyphs alone).
+fn corner_width(button: Corner) -> f32 {
+    match button {
+        Corner::ShaderNodes => NODES_BUTTON_W,
+        Corner::Preview => PREVIEW_BUTTON_W,
+        _ => BUTTON,
+    }
+}
 /// The floating header's height (points; the strip it replaced was 22)
 /// and its gap from the view's top edge.
 pub const HEADER_HEIGHT: f32 = 19.;
@@ -94,6 +111,12 @@ pub enum Corner {
     /// exposure/LUT and the tetopath kernel without opening the Preview
     /// window.
     Render,
+    /// Shader Nodes: the selected material's nodes as a popover
+    /// (`toggle_shader_nodes_popover`, node_material_ui.rs).
+    ShaderNodes,
+    /// Preview: opens the Preview window (moved here from the bottom bar,
+    /// next to Shader Nodes, at the maintainer's request 2026-12-10).
+    Preview,
     Properties,
     /// The Transparency pop-up button (HT-1): a click toggles the active
     /// meshes between Normal and the last mode, hold or right-click opens
@@ -213,6 +236,8 @@ impl Corner {
             Corner::Zoom => Some(input::NavigationKind::Zoom),
             Corner::Maximize
             | Corner::Render
+            | Corner::ShaderNodes
+            | Corner::Preview
             | Corner::Properties
             | Corner::Transparency
             | Corner::Toggle(_) => None,
@@ -307,7 +332,9 @@ impl Operandi {
         }
         // The Transparency button and the view toggles sit at the left,
         // after the Display menu (N17, Jason 2026-11-16; HT-1..3).
-        let mut buttons: Vec<Corner> = vec![Corner::Pan];
+        // Shader Nodes and Preview lead the right cluster (the maintainer,
+        // 2026-12-10: the pair he circled at the header's right end).
+        let mut buttons: Vec<Corner> = vec![Corner::ShaderNodes, Corner::Preview, Corner::Pan];
         // Rotate only where the view can orbit: not the six axis views.
         if self.camera.through || matches!(self.camera.view, View::Perspective | View::Orthographic)
         {
@@ -351,17 +378,15 @@ impl Operandi {
         );
         hits.push(arrow);
         self.content_arrow(ui, view, arrow);
-        let width = buttons.len() as f32 * (BUTTON + GAP) + ARROW + GAP;
+        let width = buttons.iter().map(|b| corner_width(*b) + GAP).sum::<f32>() + ARROW + GAP;
         let mut x = header.right() - width;
         for button in buttons {
-            let rect = Rect::from_center_size(
-                pos2(x + (BUTTON + GAP) / 2., header.center().y),
-                Vec2::splat(BUTTON),
-            );
+            let w = corner_width(button);
+            let rect = Rect::from_center_size(pos2(x + w / 2., header.center().y), vec2(w, BUTTON));
             self.corner.rects.insert((view, button), rect);
             hits.push(rect);
             self.corner_button(ui, view, button, rect);
-            x += BUTTON + GAP;
+            x += w + GAP;
         }
         let left = Rect::from_min_max(
             header.min + vec2(panel_dot::VIEW_DOT_SLOT, 0.),
@@ -568,6 +593,10 @@ impl Operandi {
                 .is_none_or(|&(in_group, maximized)| maximized || !in_group),
             Corner::Properties => self.corner.properties.view == Some(view),
             Corner::Render => self.corner.render_popover.is_some(),
+            Corner::ShaderNodes => self.panel_popover_open(crate::panel_popover::PopPanel::Kind(
+                crate::panel_registry::PanelKind::NodeView,
+            )),
+            Corner::Preview => self.preview.open,
             _ => self
                 .corner
                 .drag
@@ -589,6 +618,16 @@ impl Operandi {
                     self.shortcut("Preview")
                 ),
             ),
+            Corner::ShaderNodes => (
+                Glyph::Nodes,
+                "Shader Nodes: show the selected material's nodes in a popover; \
+                 click again, Esc or roll off closes it"
+                    .into(),
+            ),
+            Corner::Preview => (
+                Glyph::Preview,
+                format!("Preview{}", self.shortcut("Preview")),
+            ),
             Corner::Properties => (
                 Glyph::Gear,
                 format!(
@@ -604,12 +643,24 @@ impl Operandi {
                 unreachable!("drawn by transparency_button and toggle_button")
             }
         };
-        paint_button(ui, rect, glyph, &response, lit, true);
+        match button {
+            Corner::ShaderNodes => {
+                paint_header_button(ui, rect, glyph, Some("Nodes"), &response, lit, true)
+            }
+            // Labelled Pview, the maintainer's short header spelling
+            // (2026-12-10); the tooltip still says Preview in full.
+            Corner::Preview => {
+                paint_header_button(ui, rect, glyph, Some("Pview"), &response, lit, true)
+            }
+            _ => paint_button(ui, rect, glyph, &response, lit, true),
+        }
         let response = response.on_hover_text(tip);
         if response.clicked() {
             match button {
                 Corner::Maximize => self.request_toggle_maximized(view),
                 Corner::Render => self.toggle_render_popover(view),
+                Corner::ShaderNodes => self.toggle_shader_nodes_popover(),
+                Corner::Preview => self.show_preview(),
                 Corner::Properties => self.toggle_view_properties(view, None),
                 // VB-Q2: a plain click on a drag button does nothing.
                 Corner::Pan

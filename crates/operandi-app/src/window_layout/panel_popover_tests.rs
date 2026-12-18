@@ -165,3 +165,73 @@ fn the_docked_copy_stays_live_beside_the_popover() {
         a.panel_popover = None;
     }
 }
+
+/// Drag a popover's title strip from `title` to `to` (press, move, release).
+fn drag_title(a: &mut Operandi, ctx: &Context, title: Pos2, to: Pos2) {
+    use crate::tests::pointer;
+    frame(a, ctx, vec![Event::PointerMoved(title)]);
+    frame(a, ctx, vec![pointer(title, true, Modifiers::NONE)]);
+    frame(a, ctx, vec![Event::PointerMoved(to)]);
+    frame(a, ctx, vec![pointer(to, false, Modifiers::NONE)]);
+}
+
+/// The Node View popover tears off into its floating window when its title
+/// strip is dragged past the main window's edge (the UIC-187 exception,
+/// the maintainer 2026-12-10); other popovers stay inside.
+#[test]
+fn the_node_view_popover_tears_off_past_the_window_edge() {
+    // A launched app (a materialized dock tree), like the Node View panel
+    // tests: reveal docks the Node View in it; box_app's tree has no view
+    // area to dock under.
+    use crate::layouts_tests::{data_root, frames, launch};
+    let root = data_root();
+    let ctx = Context::default();
+    let mut a = launch(&root, &ctx);
+    frames(&mut a, &ctx, 2);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(pos2(600., 400.))]);
+    a.execute("operandi.panel.popover panel:nodeView");
+    frame(&mut a, &ctx, vec![]);
+    // A second frame settles the constrained place (the first frame's
+    // rect is the unclamped one).
+    frame(&mut a, &ctx, vec![]);
+    let panel = PopPanel::Kind(PanelKind::NodeView);
+    assert!(a.panel_popover_open(panel), "{}", a.status);
+    let rect = a.panel_popover.as_ref().unwrap().rect.unwrap();
+    let title = pos2(rect.left() + 40., rect.top() + 10.);
+    drag_title(&mut a, &ctx, title, pos2(SIZE.x + 300., title.y));
+    // The tear-off lands after the frame's panels drew (node_view_frame).
+    frame(&mut a, &ctx, vec![]);
+    assert!(!a.panel_popover_open(panel), "torn off: {}", a.status);
+    // The Node View now lives in a floating window of its own.
+    let key = a
+        .views
+        .dock_tabs
+        .iter()
+        .find(|(_, s)| s.kind == "Node View")
+        .map(|(k, _)| *k)
+        .unwrap_or_else(|| panic!("the Node View tab exists: {}", a.status));
+    assert!(
+        a.views
+            .window_of(operandi_layout::Pane::DockTab(key))
+            .is_some(),
+        "floating: {}",
+        a.status
+    );
+    frame(&mut a, &ctx, vec![]);
+}
+
+#[test]
+fn other_popovers_stay_inside_the_window_when_dragged_out() {
+    let mut a = box_app();
+    let ctx = Context::default();
+    frame(&mut a, &ctx, vec![Event::PointerMoved(pos2(600., 400.))]);
+    a.execute("operandi.panel.popover panel:items");
+    frame(&mut a, &ctx, vec![]);
+    let panel = PopPanel::Kind(PanelKind::Items);
+    assert!(a.panel_popover_open(panel), "{}", a.status);
+    let rect = a.panel_popover.as_ref().unwrap().rect.unwrap();
+    let title = pos2(rect.left() + 40., rect.top() + 10.);
+    drag_title(&mut a, &ctx, title, pos2(SIZE.x + 300., title.y));
+    assert!(a.panel_popover_open(panel), "{}", a.status);
+    assert!(a.views.windows.is_empty(), "nothing floated: {}", a.status);
+}

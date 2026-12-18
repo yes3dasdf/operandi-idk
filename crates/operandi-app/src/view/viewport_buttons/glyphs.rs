@@ -11,6 +11,10 @@ pub(super) enum Glyph {
     Gear,
     /// The Render popover: an aperture, drawn like the other glyphs.
     Render,
+    /// Shader Nodes: three node boxes and the wires feeding two of them.
+    Nodes,
+    /// Preview: an eye round a pupil.
+    Preview,
     Transparency(TransparencyMode),
     Weights,
     Distortion,
@@ -34,6 +38,21 @@ pub(super) fn paint_button(
     ui: &Ui,
     rect: Rect,
     glyph: Glyph,
+    response: &Response,
+    lit: bool,
+    enabled: bool,
+) {
+    paint_header_button(ui, rect, glyph, None, response, lit, enabled);
+}
+
+/// As [`paint_button`], with a text label right of the glyph (the header's
+/// Shader Nodes button: at 16 pt a bare glyph was hard to pick out, so it
+/// carries its name).
+pub(super) fn paint_header_button(
+    ui: &Ui,
+    rect: Rect,
+    glyph: Glyph,
+    label: Option<&str>,
     response: &Response,
     lit: bool,
     enabled: bool,
@@ -63,7 +82,21 @@ pub(super) fn paint_button(
     } else {
         theme::viewport::header_text()
     };
-    paint_glyph(painter, rect.center(), glyph, color);
+    let glyph_c = match label {
+        // Glyph at the left, label after it (the wide Shader Nodes slot).
+        Some(_) => pos2(rect.left() + 10., rect.center().y),
+        None => rect.center(),
+    };
+    paint_glyph(painter, glyph_c, glyph, color);
+    if let Some(label) = label {
+        painter.text(
+            pos2(rect.left() + 19., rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(11.),
+            color,
+        );
+    }
 }
 
 /// A header glyph centred on `c` in `color` (also the Transparency list's
@@ -127,6 +160,20 @@ pub(super) fn paint_glyph(painter: &Painter, c: Pos2, glyph: Glyph, color: Color
                 let tangent = vec2(-dir.y, dir.x);
                 painter.line_segment([c + dir * 1.4, c + dir * 5.2 + tangent * 2.4], stroke);
             }
+        }
+        Glyph::Nodes => {
+            let left = Rect::from_center_size(c + vec2(-4., 0.), vec2(5., 8.));
+            let top = Rect::from_center_size(c + vec2(4.5, -3.5), vec2(5., 7.));
+            let bottom = Rect::from_center_size(c + vec2(4.5, 3.5), vec2(5., 7.));
+            painter.line_segment([left.right_center(), top.left_center()], stroke);
+            painter.line_segment([left.right_center(), bottom.left_center()], stroke);
+            for r in [left, top, bottom] {
+                painter.rect_stroke(r, 0.8, stroke, StrokeKind::Middle);
+            }
+        }
+        Glyph::Preview => {
+            painter.circle_stroke(c, 5.5, stroke);
+            painter.circle_filled(c, 2., color);
         }
         Glyph::Maximize => {
             painter.rect_stroke(

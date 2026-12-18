@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "contract_version": 22,
+  "contract_version": 23,
   "entries": [
     {
       "name": "render_sample",
@@ -13,7 +13,7 @@
         1
       ],
       "structs": {
-        "Frame": 496,
+        "Frame": 704,
         "Sphere": 32,
         "Plane": 16,
         "OslSdf": 400,

@@ -9,6 +9,7 @@ use operandi_core::Result;
 use operandi_core::sdf::{MENGER_FOLD_OFFSET_MAX, MENGER_FOLD_OFFSET_MIN, SdfProgram, SdfWarp};
 
 mod outputs;
+mod scene_post;
 mod surface_export;
 use operandi_core::camera_light::{
     AreaShape, LightFalloff, LightKind, LightSettings, LinkMode, Projection, ShadowType,
@@ -25,6 +26,7 @@ pub use outputs::{
     output_passes, output_pictures, output_pictures_in, output_values, prepare_outputs,
     unshadowed_settings,
 };
+pub use scene_post::apply_scene_post;
 
 /// One mesh ready for Cycles: points and triangles in the mesh's own
 /// space (placed by `transform`), all with one surface.
@@ -203,6 +205,78 @@ impl RenderSdf {
                 Err(format!("{row} must be finite"))
             }
         };
+        self.validate_program()?;
+        // Common packet channels: every program emits these, and tetopath's
+        // parser refuses non-finite or non-positive values for all of them.
+        positive(self.power, "power")?;
+        positive(self.bailout, "bailout")?;
+        finite(self.fold_scale, "foldScale")?;
+        finite(self.min_radius, "minRadius")?;
+        finite(self.fixed_radius, "fixedRadius")?;
+        finite(self.box_limit, "boxLimit")?;
+        for (axis, value) in ["x", "y", "z"].iter().zip(self.rotation_axis) {
+            finite(value, &format!("rotationAxis {axis}"))?;
+        }
+        finite(self.rotation_angle, "rotationAngle")?;
+        finite(self.inversion_radius, "inversionRadius")?;
+        finite(self.similarity_scale, "similarityScale")?;
+        for (axis, value) in ["x", "y", "z", "w"].iter().zip(self.julia_c) {
+            finite(value, &format!("juliaC {axis}"))?;
+        }
+        if !(1..=64).contains(&self.iterations) {
+            return Err("iterations must be 1..64".into());
+        }
+        positive(self.epsilon, "epsilon")?;
+        if !(1..=4096).contains(&self.max_steps) {
+            return Err("maxSteps must be 1..4096".into());
+        }
+        positive(self.max_distance, "maxDistance")?;
+        if !(0.1..=1.0).contains(&self.step_scale) {
+            return Err("stepScale must be 0.1..1".into());
+        }
+        positive(self.scale, "scale")?;
+        for (axis, (lo, hi)) in self.bounds_min.iter().zip(&self.bounds_max).enumerate() {
+            if !lo.is_finite() || !hi.is_finite() {
+                return Err(format!("bounds must be finite on axis {axis}"));
+            }
+            if lo >= hi {
+                return Err("boundsMin must be less than boundsMax on every axis".into());
+            }
+        }
+        if self.center.iter().any(|v| !v.is_finite()) {
+            return Err("center must be finite".into());
+        }
+        if self.warps.len() > operandi_core::sdf::MAX_SDF_WARPS {
+            return Err(format!(
+                "at most {} warps are allowed (got {})",
+                operandi_core::sdf::MAX_SDF_WARPS,
+                self.warps.len()
+            ));
+        }
+        for (index, warp) in self.warps.iter().enumerate() {
+            warp.validate()
+                .map_err(|e| format!("warp {} ({}): {e}", index + 1, warp.kind.label()))?;
+        }
+        Ok(())
+    }
+
+    /// Program-specific row ranges (SDF-SC-0): every program's rows are
+    /// checked as a set, with the same messages the UI and tests name.
+    fn validate_program(&self) -> std::result::Result<(), String> {
+        let positive = |value: f64, row: &str| -> std::result::Result<(), String> {
+            if value.is_finite() && value > 0.0 {
+                Ok(())
+            } else {
+                Err(format!("{row} must be greater than 0"))
+            }
+        };
+        let finite = |value: f64, row: &str| -> std::result::Result<(), String> {
+            if value.is_finite() {
+                Ok(())
+            } else {
+                Err(format!("{row} must be finite"))
+            }
+        };
         match self.program {
             0 => {
                 positive(self.power, "power")?;
@@ -334,40 +408,6 @@ impl RenderSdf {
                 }
             }
             _ => {}
-        }
-        if !(1..=64).contains(&self.iterations) {
-            return Err("iterations must be 1..64".into());
-        }
-        positive(self.epsilon, "epsilon")?;
-        if !(1..=4096).contains(&self.max_steps) {
-            return Err("maxSteps must be 1..4096".into());
-        }
-        positive(self.max_distance, "maxDistance")?;
-        if !(0.1..=1.0).contains(&self.step_scale) {
-            return Err("stepScale must be 0.1..1".into());
-        }
-        positive(self.scale, "scale")?;
-        for (axis, (lo, hi)) in self.bounds_min.iter().zip(&self.bounds_max).enumerate() {
-            if !lo.is_finite() || !hi.is_finite() {
-                return Err(format!("bounds must be finite on axis {axis}"));
-            }
-            if lo >= hi {
-                return Err("boundsMin must be less than boundsMax on every axis".into());
-            }
-        }
-        if self.center.iter().any(|v| !v.is_finite()) {
-            return Err("center must be finite".into());
-        }
-        if self.warps.len() > operandi_core::sdf::MAX_SDF_WARPS {
-            return Err(format!(
-                "at most {} warps are allowed (got {})",
-                operandi_core::sdf::MAX_SDF_WARPS,
-                self.warps.len()
-            ));
-        }
-        for (index, warp) in self.warps.iter().enumerate() {
-            warp.validate()
-                .map_err(|e| format!("warp {} ({}): {e}", index + 1, warp.kind.label()))?;
         }
         Ok(())
     }
@@ -809,13 +849,23 @@ impl RenderShader {
         }
         if let Some(n) = &p.node {
             // A tetopath-native graph is not Cycles-shaped: carry it as it
-            // is, with the layer's coverage when that isn't full.
-            if let Some(t) = scene
+            // is (with this layer's exposed-input values written into its
+            // root Material's channels), with the layer's coverage when
+            // that isn't full.
+            if let Some(mut t) = scene
                 .shader_tree
                 .node_graphs
                 .get(n.graph)
                 .and_then(|g| g.tetograph.clone())
             {
+                // This layer's own values (the fold's resolved values only
+                // cover stored exposed inputs; a tetopath graph's are
+                // derived from its channels, so read the layer directly).
+                if let Some(operandi_core::shader_tree::NodeKind::NodeMaterial(m)) =
+                    scene.shader_tree.get(n.layer).map(|node| &node.kind)
+                {
+                    t.apply_overrides(&m.overrides);
+                }
                 let mix = if n.coverage == Expr::scalar(1.) {
                     -1
                 } else {
@@ -2398,6 +2448,11 @@ pub struct LensShape {
     pub coma: f64,
     pub astigmatism: f64,
     pub field_curvature: f64,
+    /// Realistic lens: tetopath traces the primary rays through the
+    /// `lens_preset` glass instead of the thin lens (the synthetic
+    /// distortion, Seidel set and optical vignette above must be off).
+    pub realistic_lens: bool,
+    pub lens_preset: operandi_core::camera_light::LensPreset,
 }
 
 impl Default for LensShape {
@@ -2416,6 +2471,8 @@ impl Default for LensShape {
             coma: 0.0,
             astigmatism: 0.0,
             field_curvature: 0.0,
+            realistic_lens: false,
+            lens_preset: operandi_core::camera_light::LensPreset::default(),
         }
     }
 }
@@ -2437,6 +2494,8 @@ impl LensShape {
             coma: camera.coma,
             astigmatism: camera.astigmatism,
             field_curvature: camera.field_curvature,
+            realistic_lens: camera.realistic_lens,
+            lens_preset: camera.lens_preset,
         }
     }
 }
@@ -2455,6 +2514,96 @@ pub struct Settings {
     pub lens_distortion: f64,
     /// The camera item's render-only lens shape (tetopath).
     pub lens: LensShape,
+    /// Tetopath post: chromatic aberration amount (0..1, 0 off) and
+    /// vignette strength (0..1, 0 off), from the Render item's post.
+    pub chroma_amount: f64,
+    pub vignette_strength: f64,
+    /// Tetopath Bloom/Glare post (PF2/PF3), translated from the Render
+    /// item's Bloom/Glare rows by the packet (power/threshold/spread);
+    /// the host-side Bloom/Glare apply is gone. Tints have no tetopath
+    /// channel and are not sent.
+    pub bloom_enabled: bool,
+    pub bloom_threshold: f64,
+    pub bloom_intensity: f64,
+    pub bloom_radius: f64,
+    /// PFX-6 Bloom completion: optional spread pair override (0 keeps the
+    /// Radius mapping), spectral glow, film-size scaling and linear tint.
+    pub bloom_spread_start: f64,
+    pub bloom_spread_end: f64,
+    pub bloom_spectral_intensity: f64,
+    pub bloom_spectral_shift: f64,
+    pub bloom_scale_with_film_size: bool,
+    pub bloom_tint: [f64; 3],
+    pub glare_enabled: bool,
+    pub glare_threshold: f64,
+    pub glare_intensity: f64,
+    pub glare_streaks: u32,
+    pub glare_angle: f64,
+    pub glare_length: f64,
+    /// PFX-6 Glare completion: spread override, spectral glow, film-size
+    /// scaling, angle fan blur and linear tint.
+    pub glare_spread_start: f64,
+    pub glare_spread_end: f64,
+    pub glare_spectral_intensity: f64,
+    pub glare_spectral_shift: f64,
+    pub glare_scale_with_film_size: bool,
+    pub glare_angle_blur: f64,
+    pub glare_tint: [f64; 3],
+    /// PFX-6: HotPixels and Clamp post layers.
+    pub hot_pixels: bool,
+    pub hot_pixel_threshold: f64,
+    pub clamp: bool,
+    pub clamp_max: f64,
+    /// PFX-3: provisional Warp RGB post layer.
+    pub warp_rgb: bool,
+    pub warp_amount: f64,
+    pub warp_weights: [f64; 3],
+    pub warp_direction: f64,
+    pub warp_smoothing: f64,
+    pub warp_wrap: String,
+    /// PFX-5: `.cube` LUT post layer.
+    pub lut: bool,
+    pub lut_amount: f64,
+    pub lut_file: String,
+    /// Tetopath Lens Flare post (PF4), from the Render item's Lens Flare
+    /// rows: `flare_enabled` with `flare_strength` 0..1 (the PF4 energy
+    /// bound), a post-exposure `flare_threshold` and the single
+    /// `flare_extent` scalar (0.25..4).
+    pub flare_enabled: bool,
+    pub flare_strength: f64,
+    pub flare_threshold: f64,
+    pub flare_extent: f64,
+    /// Tetopath depth-aware fog post (PC4/PC7), from the Render item's
+    /// post: density 0 is off (tetopath's exact identity); `fog_color` is
+    /// the linear in-scatter colour, `fog_start` a distance gate, and
+    /// `fog_height`/`fog_height_falloff` the exponential height term.
+    pub fog_density: f64,
+    pub fog_start: f64,
+    pub fog_color: [f64; 3],
+    pub fog_height: f64,
+    pub fog_height_falloff: f64,
+    /// Tetopath grading post (PC1/PC2/PC8), from the Render item's post:
+    /// blur sigma 0 is off; sharpen amount 0 is off; white balance is
+    /// manual (white point) or auto (grey-world at `white_balance_strength`,
+    /// 0 is the identity); curve defaults are the exact identity.
+    pub blur_sigma: f64,
+    pub blur_max_radius: u32,
+    pub sharpen_amount: f64,
+    pub sharpen_sigma: f64,
+    pub sharpen_threshold: f64,
+    pub white_balance_auto: bool,
+    pub white_balance_color: [f64; 3],
+    pub white_balance_strength: f64,
+    pub curve_exposure: f64,
+    pub curve_contrast: f64,
+    pub curve_saturation: f64,
+    pub curve_rgb: [f64; 3],
+    /// PFX-4: Curve control-point lists (empty is the identity).
+    pub curve_points: operandi_core::post_effects::CurvePoints,
+    pub curve_red: operandi_core::post_effects::CurvePoints,
+    pub curve_green: operandi_core::post_effects::CurvePoints,
+    pub curve_blue: operandi_core::post_effects::CurvePoints,
+    pub curve_hue: operandi_core::post_effects::CurvePoints,
     /// Direction sunlight travels, from the sun toward the scene.
     pub sun_direction: DVec3,
     pub sun_strength: f32,
@@ -2474,6 +2623,12 @@ pub struct Settings {
     /// temporal denoiser, opt-in; macOS 26+ and M3 or newer). Cycles ignores
     /// it and always uses OpenImageDenoise when `denoise` is on.
     pub denoise_method: String,
+    /// PFX-2 denoise knobs: blend strength 0..1, OIDN quality/device and
+    /// the albedo/normal guide policy, as tetopath's channel names.
+    pub denoise_strength: f64,
+    pub denoise_quality: String,
+    pub denoise_device: String,
+    pub denoise_guides: String,
     /// The scene's lights. When set they replace the studio sun.
     pub lights: Option<Vec<SceneLight>>,
     /// Procedural SDF surfaces (`scene_sdfs`). tetopath raymarches them;
@@ -2522,6 +2677,18 @@ pub struct Settings {
     /// tetopath's internal film scale (1, 2 or 4), box-resolved to the
     /// picture size. Cycles renders at 1.
     pub film_scale: u32,
+    /// How tetopath picks lights (design/43 §4 S1): Uniform keeps the
+    /// power CDF; Ai folds observed per-light luminance into it. Below
+    /// 16 lights the two produce the same picture.
+    pub light_sampling: operandi_core::render_settings::LightSampling,
+    /// Whether the AI vote CDF keeps rebuilding per batch. Inert under
+    /// Uniform.
+    pub light_ai_update: bool,
+    /// EMA weight of one batch's light observations (0.01..=1).
+    pub light_ai_update_strength: f64,
+    /// Absolute linear luminance ceiling per path sample (0 off). Unlike
+    /// `max_radiance` it clamps direct light too.
+    pub clamp_firefly: f64,
 }
 
 /// Kinds of light a render traces. Off means: no light casts shadows, or
@@ -2839,6 +3006,70 @@ impl Settings {
             film_width_m: 0.036,
             lens_distortion: 0.0,
             lens: LensShape::default(),
+            chroma_amount: 0.0,
+            vignette_strength: 0.0,
+            bloom_enabled: false,
+            bloom_threshold: 1.0,
+            bloom_intensity: 0.5,
+            bloom_radius: 0.05,
+            bloom_spread_start: 0.0,
+            bloom_spread_end: 0.0,
+            bloom_spectral_intensity: 0.0,
+            bloom_spectral_shift: 0.0,
+            bloom_scale_with_film_size: true,
+            bloom_tint: [1.0; 3],
+            glare_enabled: false,
+            glare_threshold: 2.0,
+            glare_intensity: 0.3,
+            glare_streaks: 4,
+            glare_angle: 45.0,
+            glare_length: 0.2,
+            glare_spread_start: 0.0,
+            glare_spread_end: 0.0,
+            glare_spectral_intensity: 0.0,
+            glare_spectral_shift: 0.0,
+            glare_scale_with_film_size: true,
+            glare_angle_blur: 4.0,
+            glare_tint: [1.0; 3],
+            hot_pixels: false,
+            hot_pixel_threshold: 4.0,
+            clamp: false,
+            clamp_max: 8.0,
+            warp_rgb: false,
+            warp_amount: 0.0,
+            warp_weights: [1.0; 3],
+            warp_direction: 0.0,
+            warp_smoothing: 1.0,
+            warp_wrap: "clamp".into(),
+            lut: false,
+            lut_amount: 1.0,
+            lut_file: String::new(),
+            flare_enabled: false,
+            flare_strength: 0.2,
+            flare_threshold: 1.0,
+            flare_extent: 1.0,
+            fog_density: 0.0,
+            fog_start: 0.0,
+            fog_color: [0.5, 0.5, 0.5],
+            fog_height: 0.0,
+            fog_height_falloff: 0.0,
+            blur_sigma: 0.0,
+            blur_max_radius: 0,
+            sharpen_amount: 0.0,
+            sharpen_sigma: 1.0,
+            sharpen_threshold: 0.0,
+            white_balance_auto: false,
+            white_balance_color: [1.0; 3],
+            white_balance_strength: 1.0,
+            curve_exposure: 0.0,
+            curve_contrast: 0.0,
+            curve_saturation: 1.0,
+            curve_rgb: [1.0; 3],
+            curve_points: Default::default(),
+            curve_red: Default::default(),
+            curve_green: Default::default(),
+            curve_blue: Default::default(),
+            curve_hue: Default::default(),
             sun_direction: if sun == DVec3::ZERO { -DVec3::Y } else { sun },
             sun_strength: 3.0,
             world: vec![EnvironmentLayer::flat(
@@ -2850,6 +3081,10 @@ impl Settings {
             gpu: true,
             denoise: true,
             denoise_method: "auto".into(),
+            denoise_strength: 0.5,
+            denoise_quality: "fast".into(),
+            denoise_device: "auto".into(),
+            denoise_guides: "auto".into(),
             lights: None,
             sdfs: Vec::new(),
             dome: [0.0; 3],
@@ -2869,6 +3104,10 @@ impl Settings {
             world_lightgroup: None,
             lamps_only: false,
             film_scale: 1,
+            light_sampling: operandi_core::render_settings::LightSampling::Uniform,
+            light_ai_update: true,
+            light_ai_update_strength: 0.25,
+            clamp_firefly: 0.0,
         }
     }
 
@@ -2934,15 +3173,22 @@ pub fn final_settings(
     let mut settings = Settings::studio(width, height, view)
         .with_only_scene_lights(scene)
         .with_scene_world(scene);
+    // The Preview carries the scene's SDF surfaces the same way
+    // (`Request::settings`); without this a final render drops every
+    // procedural field and shows only the environment.
+    settings.sdfs = scene_sdfs(scene);
     settings.passes = output_passes(outputs);
     settings.values = output_values(outputs);
     settings.ao_distance = ao_distance(outputs);
     let r = &scene.render;
     settings.samples = r.samples;
-    // RI-Q05: the Final Color output's Denoising row.
+    // RI-Q05 / PFX-1: the Final Color output's Denoising row, denoise
+    // knobs and every post layer travel through the same mapping as the
+    // Preview (apply_scene_post).
     settings.denoise = scene.render_denoise();
     settings.adaptive_threshold = r.adaptive_threshold as f32;
     settings.rays = Rays::from_render(r);
+    apply_scene_post(scene, &mut settings);
     settings
 }
 
@@ -3644,11 +3890,11 @@ fn tagged_surface(
 
 /// The scene's procedural SDF surfaces (sdf.rs), placed in world space.
 ///
-/// The item transform moves and uniformly scales the field: `center` is the
-/// world translation, `scale` the field size times that uniform scale, and
-/// the bounds are scaled around the centre. Rotation and non-uniform scale
-/// are carried as `placement_problem` so a renderer reports them instead of
-/// drawing a different shape.
+/// The shared `SdfItem::world_placement` gives the effective field scale
+/// (`Field Scale ×` item uniform scale), world bounds, world-unit epsilon
+/// and max distance, and the single placement refusal reason. A refused
+/// placement keeps finite fallback values and carries `placement_problem`
+/// so the packet reports it instead of drawing a different shape.
 pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
     let mut out = Vec::new();
     let tree = scene.shading_tree();
@@ -3675,35 +3921,11 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
         let Ok(world) = scene.world_matrix(item.id) else {
             continue;
         };
-        let center = world.transform_point3(DVec3::ZERO);
-        let x = world.x_axis.truncate();
-        let y = world.y_axis.truncate();
-        let z = world.z_axis.truncate();
-        let (sx, sy, sz) = (x.length(), y.length(), z.length());
-        const EPS: f64 = 1e-9;
-        let mut problems = Vec::new();
-        if sx <= EPS || sy <= EPS || sz <= EPS {
-            problems.push("zero scale");
-        } else {
-            let axes = [(x / sx, DVec3::X), (y / sy, DVec3::Y), (z / sz, DVec3::Z)];
-            if axes
-                .iter()
-                .any(|(unit, axis)| (*unit - *axis).length() > 1e-6)
-            {
-                problems.push("rotation");
-            }
-            if (sx - sy).abs() > EPS || (sy - sz).abs() > EPS || (sx - sz).abs() > EPS {
-                problems.push("non-uniform scale");
-            }
-        }
-        let uniform = if sx > EPS { sx } else { 1.0 };
-        let bounds = |v: [f64; 3]| -> [f64; 3] {
-            [
-                center.x + v[0] * uniform,
-                center.y + v[1] * uniform,
-                center.z + v[2] * uniform,
-            ]
-        };
+        // One shared placement definition (sdf.rs) drives the Properties
+        // note, the viewport box, picking and this renderer record.
+        let placement = sdf.world_placement(world);
+        let center = placement.center;
+        let field_scale = placement.field_scale;
         // A fractal has no UVs and no polygon part or selection-set tags.
         let ancestors = scene.item_ancestors(item.id);
         let locators = scene.locator_frames(item.id);
@@ -3726,12 +3948,12 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
             power: sdf.power,
             iterations: sdf.iterations,
             center: center.to_array(),
-            scale: sdf.scale * uniform,
-            bounds_min: bounds(sdf.bounds_min),
-            bounds_max: bounds(sdf.bounds_max),
-            epsilon: sdf.epsilon,
+            scale: field_scale,
+            bounds_min: placement.bounds_min.to_array(),
+            bounds_max: placement.bounds_max.to_array(),
+            epsilon: placement.epsilon,
             max_steps: sdf.max_steps,
-            max_distance: sdf.max_distance,
+            max_distance: placement.max_distance,
             step_scale: sdf.step_scale,
             bailout: sdf.bailout,
             julia_c: {
@@ -3770,12 +3992,7 @@ pub fn scene_sdfs(scene: &Scene) -> Vec<RenderSdf> {
             material: sdf.material.clone(),
             shader: surface.shader,
             warps: sdf.warps.clone(),
-            placement_problem: (!problems.is_empty()).then(|| {
-                format!(
-                    "{} cannot be represented by the SDF field",
-                    problems.join(" and ")
-                )
-            }),
+            placement_problem: placement.problem,
         });
     }
     out
@@ -5899,6 +6116,145 @@ mod tests {
         assert_eq!(sdf.bounds_max, [6.0, 3.0, 3.0]);
         assert_eq!(sdf.placement_problem, None);
         sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_scales_bounds_epsilon_and_reach_by_the_field_scale() {
+        // `sdf.scale` inside the item: the march box, stop distance and
+        // longest march are world values, so they take the same factor
+        // as `scale` itself (field scale 2 times item scale 3).
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        let item = scene.item_mut(id).unwrap();
+        item.transform.scale = DVec3::splat(3.0);
+        item.sdf.as_mut().unwrap().scale = 2.0;
+        let sdf = &scene_sdfs(&scene)[0];
+        assert_eq!(sdf.scale, 6.0);
+        assert_eq!(sdf.bounds_min, [-9.0; 3]);
+        assert_eq!(sdf.bounds_max, [9.0; 3]);
+        assert_eq!(sdf.epsilon, 0.001 * 6.0);
+        assert_eq!(sdf.max_distance, 100.0 * 6.0);
+        sdf.validate().unwrap();
+    }
+
+    #[test]
+    fn scene_sdfs_scale_contract_matrix() {
+        // SDF-SC-0: Field Scale only (grow and shrink), uniform Item Scale
+        // only, both multiplied, and refused placements. Every case uses one
+        // shared placement definition, so center, world bounds, epsilon and
+        // max distance all agree with the effective field scale.
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        scene.item_mut(id).unwrap().transform.translation = DVec3::new(3.0, 0.0, 0.0);
+        let mut check = |sdf_scale: f64, item_scale: f64| {
+            let item = scene.item_mut(id).unwrap();
+            item.transform.scale = DVec3::splat(item_scale);
+            item.sdf.as_mut().unwrap().scale = sdf_scale;
+            let sdf = scene_sdfs(&scene).remove(0);
+            sdf.validate().unwrap();
+            let f = sdf_scale * item_scale;
+            assert_eq!(sdf.center, [3.0, 0.0, 0.0]);
+            assert_eq!(sdf.scale, f);
+            assert_eq!(sdf.bounds_min, [3.0 - 1.5 * f, -1.5 * f, -1.5 * f]);
+            assert_eq!(sdf.bounds_max, [3.0 + 1.5 * f, 1.5 * f, 1.5 * f]);
+            assert_eq!(sdf.epsilon, 0.001 * f);
+            assert_eq!(sdf.max_distance, 100.0 * f);
+            assert_eq!(sdf.placement_problem, None);
+        };
+        check(1.0, 1.0);
+        check(2.0, 1.0); // Field Scale grow
+        check(0.5, 1.0); // Field Scale shrink
+        check(1.0, 3.0); // Item Transform uniform scale
+        check(2.0, 3.0); // both: 2 x 3 = 6
+
+        let cases: [(&str, DVec3, DVec3); 4] = [
+            ("rotation", DVec3::new(0.0, 0.5, 0.0), DVec3::ONE),
+            ("non-uniform", DVec3::ZERO, DVec3::new(1.0, 2.0, 1.0)),
+            ("zero or negative", DVec3::ZERO, DVec3::ZERO),
+            ("zero or negative", DVec3::ZERO, DVec3::splat(-1.0)),
+        ];
+        for (want, rotation, scale) in cases {
+            let item = scene.item_mut(id).unwrap();
+            item.transform.scale = scale;
+            item.transform.rotation = rotation;
+            item.sdf.as_mut().unwrap().scale = 1.0;
+            let sdf = scene_sdfs(&scene).remove(0);
+            sdf.validate().unwrap();
+            let why = sdf.placement_problem.as_deref().expect("refused");
+            assert!(why.contains(want), "{why} should contain {want}");
+        }
+    }
+
+    #[test]
+    fn scene_sdfs_refuses_a_non_finite_field_scale_product_cleanly() {
+        let mut scene = Scene::default();
+        let id = scene.add_mandelbulb(None).unwrap();
+        let item = scene.item_mut(id).unwrap();
+        item.transform.scale = DVec3::splat(1e200);
+        item.sdf.as_mut().unwrap().scale = 1e200;
+        let sdf = scene_sdfs(&scene).remove(0);
+        sdf.validate().unwrap();
+        assert!(sdf.scale.is_finite() && sdf.scale > 0.0);
+        assert!(sdf.bounds_min.iter().all(|v| v.is_finite()));
+        assert!(sdf.bounds_max.iter().all(|v| v.is_finite()));
+        assert!(sdf.epsilon.is_finite() && sdf.max_distance.is_finite());
+        assert!(
+            sdf.placement_problem
+                .as_deref()
+                .is_some_and(|why| why.contains("not a finite positive")),
+            "{:?}",
+            sdf.placement_problem
+        );
+    }
+
+    #[test]
+    fn render_sdf_validation_refuses_non_finite_common_fields() {
+        let mut scene = Scene::default();
+        scene.add_mandelbulb(None).unwrap();
+        let sdf = scene_sdfs(&scene).remove(0);
+        let mut bad = sdf.clone();
+        bad.scale = f64::INFINITY;
+        assert!(bad.validate().is_err());
+        let mut bad = sdf.clone();
+        bad.bounds_max = [1.5, f64::INFINITY, 1.5];
+        assert!(bad.validate().is_err());
+        let mut bad = sdf.clone();
+        bad.center = [f64::NAN, 0.0, 0.0];
+        assert!(bad.validate().is_err());
+        let mut bad = sdf.clone();
+        bad.epsilon = f64::INFINITY;
+        assert!(bad.validate().is_err());
+        let mut bad = sdf.clone();
+        bad.max_distance = f64::INFINITY;
+        assert!(bad.validate().is_err());
+        let mut bad = sdf.clone();
+        bad.power = f64::INFINITY;
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn final_settings_carries_the_scene_sdfs() {
+        // A final render dropped every SDF surface: `final_settings`
+        // never filled `sdfs`, so only the Preview (which sets it in
+        // `Request::settings`) could draw a field.
+        let mut scene = Scene::default();
+        scene.add_mandelbulb(None).unwrap();
+        let outputs = scene.shading_tree().render_outputs();
+        let settings = final_settings(
+            &scene,
+            8,
+            8,
+            View::perspective(
+                DVec3::new(0.0, 0.0, 5.0),
+                DVec3::X,
+                DVec3::Y,
+                -DVec3::Z,
+                0.5,
+            ),
+            &outputs,
+        );
+        assert_eq!(settings.sdfs.len(), 1);
+        assert_eq!(settings.sdfs[0].program, 0);
     }
 
     #[test]

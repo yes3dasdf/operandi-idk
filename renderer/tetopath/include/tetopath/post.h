@@ -4,9 +4,9 @@
 // user-arrangeable post layers in the fixed order recorded in
 // docs/design/05-kernel-post.md:
 //
-//   Denoise -> HotPixels -> Clamp -> Blur -> Bloom -> LensFlare -> Glare
-//   -> ChromaAberration -> Vignette -> Sharpen -> WhiteBalance -> Curve -> Lut
-//   -> exposure + tonemap(display) -> Dither -> quantize
+//   Denoise -> HotPixels -> Clamp -> WarpRgb -> Blur -> Bloom -> LensFlare
+//   -> Glare -> ChromaAberration -> Vignette -> Sharpen -> WhiteBalance
+//   -> Curve -> Lut -> Fog -> exposure + tonemap(display) -> Dither -> quantize
 //
 // PF0 (docs/design/64) moved ChromaAberration after the energy family; PF2
 // and PF3 fill the Bloom and Glare slots; PF7 adds Vignette after CA. PF8 puts
@@ -14,11 +14,15 @@
 // hot pixels and clamp stay host-only. PC1 (docs/design/14 §5) adds the
 // imager's spatial filters: Blur before the energy family and Sharpen after
 // Vignette, both host-only in this slice. PC2 adds the grading layers
-// WhiteBalance and Curve; PC3 adds the `.cube` LUT after Curve.
+// WhiteBalance and Curve; PC3 adds the `.cube` LUT after Curve; PC4 adds the
+// depth-aware Fog layer after Lut (host-only, consuming the depth guide).
+// PC8 adds the imager authoring surface on those two grading layers:
+// WhiteBalance auto (grey-world) mode and Curve control-point/hue curves.
 //
 // Kernel knobs (sampling/depth/GI clamp/exposure/display) live on
 // `KernelSettings`; the effects themselves are items, never kernel knobs.
 #pragma once
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -75,6 +79,17 @@ inline constexpr double kCurveMaxExposureStops = 8.0;
 inline constexpr double kCurveMinGamma = 0.1;
 inline constexpr double kCurveMaxGamma = 10.0;
 
+// PC8 imager authoring surface (docs/design/14 §5). WhiteBalance `mode=auto`
+// is a grey-world estimate over the linear film (ours: the imager list names
+// only "auto/manual"); `strength` raises the auto gains toward 1. Curve
+// control points are authored as `"x,y x,y ..."` string channels and read
+// back piecewise-linearly with flat extrapolation past the end points, so an
+// absent/empty list is the exact identity. The hue curve maps hue degrees
+// (x, 0..360) to a hue shift in degrees (y, -360..360). The point cap keeps
+// a hostile scene string from forcing unbounded work.
+inline constexpr int kCurveMaxPoints = 32;
+inline constexpr double kCurveMaxCoordinate = 1.0e6;
+
 // PC3 `.cube` LUT. The reader accepts the Resolve/Iridas text form: optional
 // TITLE/DOMAIN_MIN/DOMAIN_MAX, then either `LUT_1D_SIZE n` with n RGB triples
 // (one per-channel curve per triple) or `LUT_3D_SIZE n` with n³ red-fastest
@@ -84,6 +99,36 @@ inline constexpr double kCurveMaxGamma = 10.0;
 inline constexpr int kLutMax1dSize = 65536;
 inline constexpr int kLutMax3dSize = 128;
 
+// PC4 depth-aware fog (docs/design/14 §5). v1 is linear-light distance fog:
+// `T = exp(-density · max(0, depth - start))` with the depth taken from the
+// display stage's guide plane. `density` is per world unit and 0 is the exact
+// identity; `start` delays extinction. A background pixel (depth 0) stays
+// unfogged. PC7 adds optional exponential height falloff from the world-
+// position guide: the distance travelled is scaled by
+// `exp(-(hitY - height) / heightFalloff)`, so density decreases with height.
+// `heightFalloff = 0` is the exact PC4 identity; a missing position plane with
+// falloff enabled is a named identity, never a screen-space guess.
+inline constexpr double kFogMaxDensity = 1000.0;
+inline constexpr double kFogMaxStart = 1.0e6;
+inline constexpr double kFogMaxHeight = 1.0e6;
+inline constexpr double kFogMaxHeightFalloff = 1.0e6;
+
+// PFX-3 provisional Warp RGB layer. It displaces each channel along the
+// smoothed luminance gradient of the current linear film (the provisional
+// contract is in docs/design/05-kernel-post.md §10). Off, amount 0 or all
+// channel weights 0 are exact identities. Ranges mirror the host model and
+// reader: amount 0..1, per-channel weight 0..4, direction -360..360 degrees,
+// smoothing 0..64 pixels (0 = raw gradient), and wrap clamp/repeat/reflect.
+inline constexpr double kWarpMaxAmount = 1.0;
+inline constexpr double kWarpMaxChannelWeight = 4.0;
+inline constexpr double kWarpMaxSmoothingPx = 64.0;
+inline constexpr double kWarpMaxDirectionDegrees = 360.0;
+// Gradient (luminance per pixel) to displacement-pixel scale, capped so a
+// hostile HDR edge cannot smear across the frame.
+inline constexpr double kWarpGradientScalePx = 32.0;
+inline constexpr double kWarpMaxDisplacementPx = 64.0;
+enum class WarpWrap { Clamp, Repeat, Reflect };
+
 struct LutTable {
   bool is_3d = false;
   int size = 0;                    // 1D entries or 3D edge length
@@ -92,10 +137,22 @@ struct LutTable {
   std::vector<Vec3> entries;       // 3D: size³, red fastest
 };
 
+// PC8 control point. `x` is the curve input (linear-light value, or hue
+// degrees for the hue curve); `y` is the output (mapped value, or hue shift
+// in degrees). Points are sorted by strictly increasing `x` by construction
+// in `parse_curve_points`.
+struct CurvePoint {
+  double x = 0.0;
+  double y = 0.0;
+};
+
 struct PostSettings {
   // Kernel-settings block.
   double exposure = 1.0;
-  std::string display = "sRGB";  // "Linear", "sRGB", or "ACES"
+  // Display transform. The first three map to device `display_film` indices
+  // 0/1/2; sRGB709, Filmic and AgX are host-only until the device tail mirrors
+  // them (design/14 §5, PC5).
+  std::string display = "sRGB";  // Linear, sRGB, ACES, sRGB709, Filmic, AgX
   bool dither = false;
   double dither_strength = 1.0;
 
@@ -127,6 +184,17 @@ struct PostSettings {
   bool clamp = false;
   double clamp_max = 8.0;
 
+  // PFX-3 provisional Warp RGB after Clamp and before Blur (see the
+  // contract in docs/design/05-kernel-post.md §10).
+  bool warp_rgb = false;
+  double warp_amount = 0.0;
+  double warp_red = 1.0;
+  double warp_green = 1.0;
+  double warp_blue = 1.0;
+  double warp_direction = 0.0;  // degrees
+  double warp_smoothing = 1.0;  // pixels
+  WarpWrap warp_wrap = WarpWrap::Clamp;
+
   // PC1 spatial filters. Blur sits after Clamp and before the energy family;
   // `sigma = 0` is the identity. `maxRadius = 0` selects `ceil(3·sigma)`.
   bool blur = false;
@@ -157,6 +225,8 @@ struct PostSettings {
   // per level is ours (design/64 PF2/PF7).
   double bloom_spectral_intensity = 0.0;
   double bloom_spectral_shift = 0.0;
+  // Glow colour multiplier, linear RGB (white is the identity).
+  Vec3 bloom_tint{1.0, 1.0, 1.0};
   // Post-exposure luminance floor, same convention as LensFlare.
   double bloom_min_brightness = 1.0;
   // On: spreads scale with `max(width, height)`. Off: spreads are measured
@@ -175,6 +245,8 @@ struct PostSettings {
   double glare_spread_end = kBloomDefaultSpreadEnd;
   double glare_spectral_intensity = 0.0;
   double glare_spectral_shift = 0.0;
+  // Streak colour multiplier, linear RGB (white is the identity).
+  Vec3 glare_tint{1.0, 1.0, 1.0};
   double glare_min_brightness = 1.0;
   bool glare_scale_with_film_size = true;
 
@@ -199,19 +271,33 @@ struct PostSettings {
 
   // PC2 white balance after Sharpen and before Curve. `white_balance_color` is
   // the linear-light color that will become white; (1,1,1) is the identity.
-  // Manual only in this slice: auto white point and the viewport picker are
-  // recorded follow-ups.
+  // PC8: `mode` is "manual" (default, the PC2 behaviour) or "auto" (grey-
+  // world over the film at this slot, luminance preserving). `strength`
+  // (0..1, auto only) raises the auto gains to that power, so 0 is the
+  // identity and 1 the full estimate. In auto mode `color` is still range
+  // checked when authored but does not affect output.
   bool white_balance = false;
   Vec3 white_balance_color{1.0, 1.0, 1.0};
+  std::string white_balance_mode = "manual";  // manual, auto
+  double white_balance_strength = 1.0;
 
   // PC2 grading curve after WhiteBalance. Exposure is in stops, contrast is a
   // linear-light slope around kCurvePivot, saturation is a luma lerp, and
   // `curve_rgb` is a per-channel power curve. Defaults are the identity.
+  // PC8 adds control-point curves after saturation and before the power
+  // curve: `curve_points` is the master curve (each channel value through
+  // it), `curve_red/green/blue` the per-channel curves, and `curve_hue` the
+  // hue->shift curve in degrees. Empty lists are the exact identity.
   bool curve = false;
   double curve_exposure = 0.0;
   double curve_contrast = 0.0;
   double curve_saturation = 1.0;
   Vec3 curve_rgb{1.0, 1.0, 1.0};
+  std::vector<CurvePoint> curve_points;
+  std::vector<CurvePoint> curve_red;
+  std::vector<CurvePoint> curve_green;
+  std::vector<CurvePoint> curve_blue;
+  std::vector<CurvePoint> curve_hue;
 
   // PC3 LUT after Curve and before exposure/tonemap. `amount = 0` is the exact
   // identity. The table is parsed once by build_post_settings and shared across
@@ -220,6 +306,20 @@ struct PostSettings {
   bool lut = false;
   double lut_amount = 1.0;
   std::shared_ptr<const LutTable> lut_table;
+
+  // PC4 depth-aware fog after Lut and before exposure/tonemap. `fog_color` is
+  // the linear in-scatter radiance; `fog_density = 0` is the exact identity;
+  // `fog_start` is a distance gate. The layer reads the depth guide and never
+  // touches a depth-0 background pixel.
+  bool fog = false;
+  Vec3 fog_color{0.5, 0.5, 0.5};
+  double fog_density = 0.0;
+  double fog_start = 0.0;
+  // PC7 height falloff. `fog_height` is the world-Y base where the density
+  // multiplier is 1; `fog_height_falloff` is the exponential scale H. H <= 0
+  // leaves the layer at the exact PC4 distance form.
+  double fog_height = 0.0;
+  double fog_height_falloff = 0.0;
 
   bool lens_flare = false;
   // PF1 normalized strength: 0..1. PF4 turns the "100% = as strong as the
@@ -244,9 +344,53 @@ struct PostSettings {
 // errors — the same honesty contract as the material plan.
 bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err);
 
+// PC4 fog transmittance. `depth <= 0` is background (full transmittance);
+// non-positive density is the identity. PC7 adds optional height falloff:
+// when `height_falloff > 0`, density is scaled by
+// `exp(-(height - height_base) / height_falloff)` using the primary hit's
+// world Y. Shared with tests so the CPU layer and any future device mirror use
+// one formula.
+inline double fog_transmittance(double depth, double density, double start,
+                                double height = 0.0,
+                                double height_base = 0.0,
+                                double height_falloff = 0.0) {
+  if (!(density > 0.0) || !(depth > 0.0)) return 1.0;
+  const double travelled = depth > start ? depth - start : 0.0;
+  double local = density;
+  if (height_falloff > 0.0) {
+    const double scale = std::exp(-(height - height_base) / height_falloff);
+    local *= scale;
+  }
+  return std::exp(-local * travelled);
+}
+
+// True when the layer needs a depth plane to change output. Consumers that
+// cannot supply one must report a named refusal instead of shipping a no-op.
+inline bool post_requires_depth(const PostSettings& settings) {
+  return settings.fog && settings.fog_density > 0.0;
+}
+
+// True when Fog needs the host-resolved world-position guide for height
+// falloff. The supervisor requests it alongside depth; a frame without it is
+// an identity, not a screen-space approximation.
+inline bool post_requires_position(const PostSettings& settings) {
+  return post_requires_depth(settings) && settings.fog_height_falloff > 0.0;
+}
+
 // ACES-family display transform. tetopath's own implementation of the public
 // Narkowicz fit; exposed for anchor tests and documentation.
 double aces_tonemap(double x);
+
+// PC5 display transforms (docs/design/14 §5, docs/design/05 §4).
+// `srgb709_encode` is the piecewise IEC 61966-2-1 transfer curve; legacy
+// `sRGB` deliberately keeps its 1/2.2 power so existing images do not move.
+// `filmic_encode` is the published Hable fit normalized to W = 11.2.
+// `agx_encode_rgb` is our implementation of the published AgX transform
+// (Rec.2020 inset, log range, default contrast polynomial, outset, 2.2
+// gamma). It is RGB-coupled, so it takes the whole pixel rather than a scalar.
+double srgb709_encode(double x);
+double filmic_encode(double x);
+Vec3 agx_encode_rgb(Vec3 linear_rgb);
 
 // PF1 chromatic-aberration mapping: normalized amount (0..1) to the radial
 // red/blue tap shift in pixels. 1.0 reaches the frame corner. Exposed so the
@@ -297,6 +441,52 @@ Vec3 white_balance_gain(Vec3 white);
 // are exposed so the knob contract is testable apart from pixels.
 double curve_grade(double value, double exposure, double contrast);
 double curve_gamma(double value, double gamma);
+
+// PC8 auto white balance: grey-world gains over `pixel_count` packed linear
+// RGB pixels (non-finite samples are skipped per channel, negatives clamp
+// to 0). The gain maps each channel mean to the Rec.709 luma of the means,
+// so overall brightness is preserved; `strength` (clamped to 0..1) raises
+// the gains to that power. A frame with no positive mean on any channel, or
+// strength 0, returns the identity gain.
+Vec3 auto_white_balance_gain(const float* rgb, size_t pixel_count,
+                             double strength);
+
+// PC8 picker core: the average linear colour of the `(2*radius+1)^2`
+// neighbourhood around pixel (`x`, `y`), clipped to the frame — the white
+// point a viewport picker writes into the manual `color` channel. Returns
+// (1,1,1) when no finite positive sample falls in the neighbourhood.
+Vec3 pick_white_point(const float* rgb, int w, int h, int x, int y,
+                      int radius);
+
+// PC8 control-point curves. `parse_curve_points` reads `"x,y x,y ..."`
+// (whitespace separated, comma inside a pair); empty text yields an empty
+// list. Malformed tokens, non-finite values, non-increasing `x`, and more
+// than `kCurveMaxPoints` points are errors. `eval_curve_points` is
+// piecewise-linear between points and flat past both ends; an empty list
+// is the identity. `hue_shift_rgb` rotates one pixel's HSL hue by
+// `shift_degrees` (achromatic pixels are unchanged). Exposed so the
+// authoring contract is testable apart from pixels.
+bool parse_curve_points(const std::string& text,
+                        std::vector<CurvePoint>* out, std::string* err);
+double eval_curve_points(const std::vector<CurvePoint>& points, double x);
+Vec3 hue_shift_rgb(Vec3 rgb, double shift_degrees);
+
+// PFX-3 Warp RGB helpers. `parse_warp_wrap` parses "clamp", "repeat" or
+// "reflect"; `warp_wrap_coordinate` maps a continuous source coordinate into
+// the frame under the chosen wrap; `warp_rgb_offset` turns the luminance
+// gradient into a per-channel displacement in pixels (direction is degrees
+// counter-clockwise from +x, amount and channel_weight scale it, and the
+// result magnitude is capped at `kWarpMaxDisplacementPx`);
+// `warp_sample_channel` bilinearly samples one channel of a linear RGB image
+// at a continuous source coordinate using the wrap rule. These are exposed so
+// the PFX-3 contract is testable apart from the full frame loop.
+bool parse_warp_wrap(const std::string& text, WarpWrap* out);
+double warp_wrap_coordinate(double v, int limit, WarpWrap wrap);
+void warp_rgb_offset(double grad_x, double grad_y, double amount,
+                     double channel_weight, double direction_deg, double* dx,
+                     double* dy);
+double warp_sample_channel(const float* src, int w, int h, double x, double y,
+                           int channel, WarpWrap wrap);
 
 // PC3 LUT helpers. `parse_cube_lut` reads the text form and reports the line
 // and reason on malformed input; `load_cube_lut` reads a file with the same
@@ -365,6 +555,8 @@ struct PostWorkspace {
   // (x, y, r, g, b) in quarter-res coordinates, capped at eight sources — far
   // below the 1/16-mip0 footprint bound in design/64 PF4.
   std::vector<float> flare_sources;
+  // PFX-3 Warp RGB smoothed luminance plane (w*h floats).
+  std::vector<float> warp_luma;
 
   // Scratch for the atrous denoise method. Guides are supplied per publish by
   // the supervisor (and retained for LM2 republish); a null or mismatched set
@@ -376,6 +568,17 @@ struct PostWorkspace {
   // the layer has not run yet. Examples: "oidn metal fast 73.4 ms", "off",
   // "bilateral fallback: OIDN support was not compiled in".
   std::string denoise_status;
+
+  // Last fog result for the status line (PC4). "off" when absent, "identity
+  // (density 0)", "identity (depth guide unavailable)", or "depth" when the
+  // layer ran with a depth plane. Named so a missing guide is never a silent
+  // no-op.
+  std::string fog_status;
+
+  // Last white-balance result for the status line (PC8). "off" when absent,
+  // "manual"/"auto" when a gain was applied, or a named identity such as
+  // "identity (strength 0)"/"identity (neutral or zero frame)".
+  std::string white_balance_status;
 
   // Post-processed linear film: a copy of the stack's output after the
   // linear-light layers and before exposure and the display encode. Filled

@@ -2,13 +2,13 @@
 //
 // The stack order is a recorded decision (docs/design/05-kernel-post.md):
 // Denoise → HotPixels → Clamp → Blur → Bloom → LensFlare → Glare
-// → ChromaAberration → Vignette → Sharpen → WhiteBalance → Curve → Lut
+// → ChromaAberration → Vignette → Sharpen → WhiteBalance → Curve → Lut → Fog
 // → tonemap → Dither. PF0 (design/64) moved CA after the energy family to
 // match the decomp-verified device chain; PF7 puts Vignette in the CA-adjacent
 // slot. PC1 (design/14 §5) adds the imager's spatial filters; PC2 adds the
-// grading layers and PC3 the `.cube` LUT. Each layer is identity when its item
-// is absent or disabled, so the default pipeline is exactly exposure + display
-// + quantize.
+// grading layers, PC3 the `.cube` LUT, and PC4 the depth-aware fog. Each layer
+// is identity when its item is absent or disabled, so the default pipeline is
+// exactly exposure + display + quantize.
 #include "tetopath/post.h"
 
 #include <algorithm>
@@ -58,10 +58,72 @@ std::string canonical_display(const std::string& name) {
   if (lower == "linear") return "Linear";
   if (lower == "srgb") return "sRGB";
   if (lower == "aces") return "ACES";
+  if (lower == "srgb709") return "sRGB709";
+  if (lower == "filmic") return "Filmic";
+  if (lower == "agx") return "AgX";
   return {};
 }
 
 double luminance(double r, double g, double b) { return 0.2126 * r + 0.7152 * g + 0.0722 * b; }
+
+// PC8 HSL walk for the hue curve (textbook formulas, ours). The layer
+// works on linear HDR, so the pixel is normalised by its channel maximum
+// first: hue and saturation are scale-free, the shift preserves both and
+// the maximum, and the result scales back. Achromatic pixels (chroma 0)
+// report hue 0 and round-trip unchanged at any shift.
+struct Hsl {
+  double h = 0.0;  // degrees [0, 360)
+  double s = 0.0;  // [0, 1]
+  double l = 0.0;  // [0, 1] of the normalised pixel
+};
+
+Hsl rgb_to_hsl(double r, double g, double b) {
+  const double mx = std::max(r, std::max(g, b));
+  const double mn = std::min(r, std::min(g, b));
+  Hsl out;
+  if (!(mx > 0.0)) return out;
+  const double rn = r / mx, gn = g / mx, bn = b / mx;
+  const double mxn = 1.0, mnn = mn / mx;
+  out.l = (mxn + mnn) * 0.5;
+  const double chroma = mxn - mnn;
+  if (!(chroma > 0.0)) return out;
+  const double denom = 1.0 - std::fabs(2.0 * out.l - 1.0);
+  out.s = denom > 0.0 ? chroma / denom : 0.0;
+  if (mxn == rn) {
+    out.h = 60.0 * std::fmod((gn - bn) / chroma, 6.0);
+  } else if (mxn == gn) {
+    out.h = 60.0 * ((bn - rn) / chroma + 2.0);
+  } else {
+    out.h = 60.0 * ((rn - gn) / chroma + 4.0);
+  }
+  if (out.h < 0.0) out.h += 360.0;
+  return out;
+}
+
+Vec3 hsl_to_rgb(const Hsl& hsl) {
+  const double chroma = (1.0 - std::fabs(2.0 * hsl.l - 1.0)) * hsl.s;
+  const double x = chroma * (1.0 - std::fabs(std::fmod(hsl.h / 60.0, 2.0) - 1.0));
+  const double m = hsl.l - chroma * 0.5;
+  double r = 0.0, g = 0.0, b = 0.0;
+  if (hsl.h < 60.0) {
+    r = chroma; g = x;
+  } else if (hsl.h < 120.0) {
+    r = x; g = chroma;
+  } else if (hsl.h < 180.0) {
+    g = chroma; b = x;
+  } else if (hsl.h < 240.0) {
+    g = x; b = chroma;
+  } else if (hsl.h < 300.0) {
+    r = x; b = chroma;
+  } else {
+    r = chroma; b = x;
+  }
+  return {r + m, g + m, b + m};
+}
+
+double hue_degrees(double r, double g, double b) {
+  return rgb_to_hsl(r, g, b).h;
+}
 
 // PF2 hue step: one sixth of the hue wheel per mip level (ours; design/63 §7
 // leaves the per-mip step to teto).
@@ -276,6 +338,102 @@ void clamp_layer(std::vector<float>* img, double max_value) {
   for (float& v : *img) v = float(std::max(0.0, std::min(max_value, double(v))));
 }
 
+// PFX-3 provisional Warp RGB. The displacement field is derived from the
+// luminance gradient of the current linear film; `warp_luma` holds the
+// (optionally box-smoothed) luminance plane. `scratch` becomes the unmodified
+// RGB source, `spatial_tmp` supplies the two temporary luma planes, and the
+// workspace reserves every buffer before this runs, so a steady-state publish
+// allocates nothing here.
+void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
+                    const PostSettings& s) {
+  if (!s.warp_rgb || !(s.warp_amount > 0.0) || w < 2 || h < 2) return;
+  const double weights[3] = {s.warp_red, s.warp_green, s.warp_blue};
+  if (!(weights[0] > 0.0 || weights[1] > 0.0 || weights[2] > 0.0)) return;
+  const size_t count = size_t(w) * size_t(h) * 3;
+  const size_t pixels = size_t(w) * size_t(h);
+  ws->scratch.resize(count);
+  std::copy(img->begin(), img->begin() + std::ptrdiff_t(count), ws->scratch.begin());
+  const std::vector<float>& src = ws->scratch;
+  if (ws->warp_luma.size() != pixels) ws->warp_luma.resize(pixels);
+  std::vector<float>& luma = ws->warp_luma;
+  const int radius = s.warp_smoothing > 0.0
+                         ? std::max(1, std::min(int(kWarpMaxSmoothingPx),
+                                                int(std::lround(s.warp_smoothing))))
+                         : 0;
+  if (radius <= 0) {
+    for (size_t p = 0; p < pixels; ++p) {
+      luma[p] = float(luminance(double(src[p * 3]), double(src[p * 3 + 1]),
+                                double(src[p * 3 + 2])));
+    }
+  } else {
+    // raw luminance -> spatial_tmp[0..pixels), horizontal box ->
+    // spatial_tmp[pixels..2*pixels), vertical box -> warp_luma.
+    ws->spatial_tmp.resize(count);
+    float* raw = ws->spatial_tmp.data();
+    float* horiz = ws->spatial_tmp.data() + pixels;
+    for (size_t p = 0; p < pixels; ++p) {
+      raw[p] = float(luminance(double(src[p * 3]), double(src[p * 3 + 1]),
+                               double(src[p * 3 + 2])));
+    }
+    const double taps = double(2 * radius + 1);
+    for (int y = 0; y < h; ++y) {
+      double sum = 0.0;
+      for (int d = -radius; d <= radius; ++d) {
+        const int xx = std::max(0, std::min(w - 1, d));
+        sum += double(raw[size_t(y) * w + xx]);
+      }
+      for (int x = 0; x < w; ++x) {
+        horiz[size_t(y) * w + x] = float(sum / taps);
+        const int drop = std::max(0, std::min(w - 1, x - radius));
+        const int add = std::max(0, std::min(w - 1, x + radius + 1));
+        sum -= double(raw[size_t(y) * w + drop]);
+        sum += double(raw[size_t(y) * w + add]);
+      }
+    }
+    for (int x = 0; x < w; ++x) {
+      double sum = 0.0;
+      for (int d = -radius; d <= radius; ++d) {
+        const int yy = std::max(0, std::min(h - 1, d));
+        sum += double(horiz[size_t(yy) * w + x]);
+      }
+      for (int y = 0; y < h; ++y) {
+        luma[size_t(y) * w + x] = float(sum / taps);
+        const int drop = std::max(0, std::min(h - 1, y - radius));
+        const int add = std::max(0, std::min(h - 1, y + radius + 1));
+        sum -= double(horiz[size_t(drop) * w + x]);
+        sum += double(horiz[size_t(add) * w + x]);
+      }
+    }
+  }
+  const WarpWrap wrap = s.warp_wrap;
+  for (int y = 0; y < h; ++y) {
+    const int ym = std::max(0, y - 1);
+    const int yp = std::min(h - 1, y + 1);
+    for (int x = 0; x < w; ++x) {
+      const int xm = std::max(0, x - 1);
+      const int xp = std::min(w - 1, x + 1);
+      const double gx =
+          0.5 * (double(luma[size_t(y) * w + xp]) -
+                 double(luma[size_t(y) * w + xm]));
+      const double gy =
+          0.5 * (double(luma[size_t(yp) * w + x]) -
+                 double(luma[size_t(ym) * w + x]));
+      const size_t i = (size_t(y) * w + x) * 3;
+      for (int c = 0; c < 3; ++c) {
+        double dx = 0.0, dy = 0.0;
+        warp_rgb_offset(gx, gy, s.warp_amount, weights[c], s.warp_direction,
+                        &dx, &dy);
+        if (dx == 0.0 && dy == 0.0) {
+          (*img)[i + c] = src[i + c];
+        } else {
+          (*img)[i + c] = float(warp_sample_channel(
+              src.data(), w, h, double(x) + dx, double(y) + dy, c, wrap));
+        }
+      }
+    }
+  }
+}
+
 // PC1 spatial filters (docs/design/14 §5). The Gaussian kernel is ours: the
 // imager list records only "Gaussian sigma, max radius", so the truncation,
 // edge handling (clamped), and threshold semantics are labelled ours.
@@ -367,10 +525,32 @@ void sharpen_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
 // balance, an exposure/contrast/saturation grading op, and an RGB curve; the
 // exact math is ours. White balance is a manual per-channel reciprocal (the
 // chosen color becomes white), and the curve runs exposure -> contrast ->
-// saturation -> per-channel power in that order.
-void white_balance_layer(std::vector<float>* img, Vec3 white) {
-  if (white.x == 1.0 && white.y == 1.0 && white.z == 1.0) return;
-  const Vec3 gain = white_balance_gain(white);
+// saturation -> per-channel power in that order. PC8 adds the authoring
+// surface: auto (grey-world) white balance, and control-point curves
+// (master, per-channel, hue) between saturation and the power curve.
+void white_balance_layer(std::vector<float>* img, Vec3 white,
+                         const std::string& mode, double strength,
+                         std::string* status) {
+  Vec3 gain{1.0, 1.0, 1.0};
+  if (mode == "auto") {
+    if (!(strength > 0.0)) {
+      if (status) *status = "identity (strength 0)";
+      return;
+    }
+    gain = auto_white_balance_gain(img->data(), img->size() / 3, strength);
+    if (gain.x == 1.0 && gain.y == 1.0 && gain.z == 1.0) {
+      if (status) *status = "identity (neutral or zero frame)";
+      return;
+    }
+    if (status) *status = "auto";
+  } else {
+    if (white.x == 1.0 && white.y == 1.0 && white.z == 1.0) {
+      if (status) *status = "identity (white point)";
+      return;
+    }
+    gain = white_balance_gain(white);
+    if (status) *status = "manual";
+  }
   for (size_t i = 0; i + 2 < img->size(); i += 3) {
     (*img)[i] = float(double((*img)[i]) * gain.x);
     (*img)[i + 1] = float(double((*img)[i + 1]) * gain.y);
@@ -379,11 +559,19 @@ void white_balance_layer(std::vector<float>* img, Vec3 white) {
 }
 
 void curve_layer(std::vector<float>* img, double exposure, double contrast,
-                 double saturation, Vec3 rgb) {
+                 double saturation, Vec3 rgb,
+                 const std::vector<CurvePoint>& master,
+                 const std::vector<CurvePoint>& red,
+                 const std::vector<CurvePoint>& green,
+                 const std::vector<CurvePoint>& blue,
+                 const std::vector<CurvePoint>& hue) {
   const bool grade = exposure != 0.0 || contrast != 0.0;
   const bool saturate = saturation != 1.0;
   const bool gamma = rgb.x != 1.0 || rgb.y != 1.0 || rgb.z != 1.0;
-  if (!grade && !saturate && !gamma) return;
+  const bool points = !master.empty() || !red.empty() || !green.empty() ||
+                      !blue.empty();
+  const bool hue_shift = !hue.empty();
+  if (!grade && !saturate && !gamma && !points && !hue_shift) return;
   for (size_t i = 0; i + 2 < img->size(); i += 3) {
     double r = curve_grade(double((*img)[i]), exposure, contrast);
     double g = curve_grade(double((*img)[i + 1]), exposure, contrast);
@@ -393,6 +581,23 @@ void curve_layer(std::vector<float>* img, double exposure, double contrast,
       r = std::max(0.0, y + (r - y) * saturation);
       g = std::max(0.0, y + (g - y) * saturation);
       b = std::max(0.0, y + (b - y) * saturation);
+    }
+    if (!master.empty()) {
+      r = eval_curve_points(master, r);
+      g = eval_curve_points(master, g);
+      b = eval_curve_points(master, b);
+    }
+    if (!red.empty()) r = eval_curve_points(red, r);
+    if (!green.empty()) g = eval_curve_points(green, g);
+    if (!blue.empty()) b = eval_curve_points(blue, b);
+    if (hue_shift) {
+      const double shift = eval_curve_points(hue, hue_degrees(r, g, b));
+      if (shift != 0.0) {
+        const Vec3 shifted = hue_shift_rgb({r, g, b}, shift);
+        r = shifted.x;
+        g = shifted.y;
+        b = shifted.z;
+      }
     }
     if (gamma) {
       r = curve_gamma(r, rgb.x);
@@ -420,6 +625,53 @@ void lut_layer(std::vector<float>* img, double amount, const LutTable* table) {
     (*img)[i + 1] = float(g);
     (*img)[i + 2] = float(b);
   }
+}
+
+// PC4 depth-aware fog: blend the film toward the linear in-scatter color with
+// transmittance from the depth guide. Background (depth 0), density 0, and a
+// missing/mismatched guide are exact no-ops; the status names which.
+void fog_layer(std::vector<float>* img, int w, int h, const PostSettings& s,
+               const AtrousGuides* guides, PostWorkspace* ws) {
+  if (!s.fog) {
+    ws->fog_status = "off";
+    return;
+  }
+  if (!(s.fog_density > 0.0)) {
+    ws->fog_status = "identity (density 0)";
+    return;
+  }
+  if (!guides || !guides->depth || guides->width != w || guides->height != h) {
+    ws->fog_status = "identity (depth guide unavailable)";
+    return;
+  }
+  const bool use_height = s.fog_height_falloff > 0.0;
+  if (use_height &&
+      (!guides->position || guides->width != w || guides->height != h)) {
+    ws->fog_status = "identity (position guide unavailable)";
+    return;
+  }
+  bool applied = false;
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const size_t p = (size_t(y) * size_t(w) + size_t(x));
+      const double depth = double(guides->depth[p]);
+      if (!(depth > 0.0)) continue;  // background stays unfogged
+      const double height = use_height ? double(guides->position[p * 3 + 1]) : 0.0;
+      const double t =
+          fog_transmittance(depth, s.fog_density, s.fog_start, height,
+                            s.fog_height, s.fog_height_falloff);
+      if (!(t < 1.0)) continue;
+      applied = true;
+      const size_t i = p * 3;
+      const double keep = t;
+      const double add = 1.0 - t;
+      (*img)[i] = float(double((*img)[i]) * keep + s.fog_color.x * add);
+      (*img)[i + 1] = float(double((*img)[i + 1]) * keep + s.fog_color.y * add);
+      (*img)[i + 2] = float(double((*img)[i + 2]) * keep + s.fog_color.z * add);
+    }
+  }
+  ws->fog_status = applied ? (use_height ? "depth+height" : "depth")
+                           : "identity (no covered pixels)";
 }
 
 void chroma_layer(std::vector<float>* img, std::vector<float>* scratch, int w,
@@ -853,9 +1105,12 @@ void bloom_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
   for (int i = 0; i < levels; ++i) {
     double rainbow[3];
     hue_rgb((phase + double(i)) * kBloomHueStep, rainbow);
+    const double base_tint[3] = {s.bloom_tint.x, s.bloom_tint.y,
+                                 s.bloom_tint.z};
     for (int c = 0; c < 3; ++c) {
       tint[size_t(i) * 3 + c] =
-          1.0 + (rainbow[c] - 1.0) * s.bloom_spectral_intensity;
+          (1.0 + (rainbow[c] - 1.0) * s.bloom_spectral_intensity) *
+          base_tint[c];
     }
   }
 
@@ -966,9 +1221,12 @@ void glare_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
   for (int i = 0; i < levels; ++i) {
     double rainbow[3];
     hue_rgb((phase + double(i)) * kBloomHueStep, rainbow);
+    const double base_tint[3] = {s.glare_tint.x, s.glare_tint.y,
+                                 s.glare_tint.z};
     for (int c = 0; c < 3; ++c) {
       tint[size_t(i) * 3 + c] =
-          1.0 + (rainbow[c] - 1.0) * s.glare_spectral_intensity;
+          (1.0 + (rainbow[c] - 1.0) * s.glare_spectral_intensity) *
+          base_tint[c];
     }
   }
 
@@ -1096,7 +1354,19 @@ double display_encode(double x, const std::string& display) {
   x = std::max(0.0, x);
   if (display == "Linear") return x;
   if (display == "ACES") return aces_tonemap(x);
+  if (display == "sRGB709") return srgb709_encode(x);
+  if (display == "Filmic") return filmic_encode(x);
+  // Legacy sRGB and any direct PostSettings assignment keep the historic
+  // 1/2.2 power; there is no silent fallback to a different named transform.
   return std::pow(x, 1.0 / 2.2);
+}
+
+Vec3 display_encode_rgb(Vec3 linear, const std::string& display) {
+  // AgX is channel-coupled (Rec.2020 inset/outset), so it needs all three
+  // channels at once; every other transform stays a per-channel encode.
+  if (display == "AgX") return agx_encode_rgb(linear);
+  return {display_encode(linear.x, display), display_encode(linear.y, display),
+          display_encode(linear.z, display)};
 }
 
 void apply_layers(PostWorkspace* ws, int w, int h, const PostSettings& s,
@@ -1105,6 +1375,8 @@ void apply_layers(PostWorkspace* ws, int w, int h, const PostSettings& s,
   hot_pixel_layer(&ws->work, &ws->scratch, w, h,
                   s.hot_pixels ? s.hot_pixel_threshold : 0.0);
   clamp_layer(&ws->work, s.clamp ? s.clamp_max : 0.0);
+  // PFX-3: provisional Warp RGB after Clamp and before Blur, on linear light.
+  warp_rgb_layer(&ws->work, ws, w, h, s);
   // PC1: Blur precedes the energy family, on linear light (design/14 §5).
   blur_layer(&ws->work, ws, w, h, s.blur ? s.blur_sigma : 0.0,
              s.blur ? s.blur_max_radius : 0);
@@ -1122,17 +1394,41 @@ void apply_layers(PostWorkspace* ws, int w, int h, const PostSettings& s,
   sharpen_layer(&ws->work, ws, w, h, s.sharpen ? s.sharpen_amount : 0.0,
                 s.sharpen_sigma, s.sharpen ? s.sharpen_threshold : 0.0, 0);
   // PC2: WhiteBalance and the grading curve are the last linear-light layers.
-  if (s.white_balance) white_balance_layer(&ws->work, s.white_balance_color);
+  // PC8: auto white balance reads the film at this slot; the curve's
+  // control-point and hue curves run between saturation and the power curve.
+  if (s.white_balance) {
+    white_balance_layer(&ws->work, s.white_balance_color,
+                        s.white_balance_mode, s.white_balance_strength,
+                        &ws->white_balance_status);
+  } else {
+    ws->white_balance_status = "off";
+  }
   if (s.curve) {
     curve_layer(&ws->work, s.curve_exposure, s.curve_contrast,
-                s.curve_saturation, s.curve_rgb);
+                s.curve_saturation, s.curve_rgb, s.curve_points, s.curve_red,
+                s.curve_green, s.curve_blue, s.curve_hue);
   }
   // PC3: the LUT closes the linear imager chain before exposure/tonemap.
   if (s.lut) lut_layer(&ws->work, s.lut_amount, s.lut_table.get());
+  // PC4: depth-aware distance fog is the last linear-light layer.
+  fog_layer(&ws->work, w, h, s, guides, ws);
 }
 
 void apply_display(std::vector<float>* work, const PostSettings& s) {
-  for (float& v : *work) v = float(display_encode(double(v) * s.exposure, s.display));
+  if (s.display == "AgX") {
+    for (size_t i = 0; i + 2 < work->size(); i += 3) {
+      const Vec3 encoded =
+          agx_encode_rgb({double((*work)[i]) * s.exposure,
+                          double((*work)[i + 1]) * s.exposure,
+                          double((*work)[i + 2]) * s.exposure});
+      (*work)[i] = float(encoded.x);
+      (*work)[i + 1] = float(encoded.y);
+      (*work)[i + 2] = float(encoded.z);
+    }
+    return;
+  }
+  for (float& v : *work)
+    v = float(display_encode(double(v) * s.exposure, s.display));
 }
 
 const int kBayer8[64] = {
@@ -1147,6 +1443,91 @@ const int kBayer8[64] = {
 };
 
 }  // namespace
+
+bool parse_warp_wrap(const std::string& text, WarpWrap* out) {
+  if (!out) return false;
+  std::string lower;
+  lower.reserve(text.size());
+  for (char c : text)
+    lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  if (lower == "clamp") {
+    *out = WarpWrap::Clamp;
+    return true;
+  }
+  if (lower == "repeat") {
+    *out = WarpWrap::Repeat;
+    return true;
+  }
+  if (lower == "reflect") {
+    *out = WarpWrap::Reflect;
+    return true;
+  }
+  return false;
+}
+
+double warp_wrap_coordinate(double v, int limit, WarpWrap wrap) {
+  if (limit <= 1) return 0.0;
+  const double span = double(limit - 1);
+  if (!std::isfinite(v)) return 0.0;
+  if (wrap == WarpWrap::Clamp) return std::max(0.0, std::min(span, v));
+  if (wrap == WarpWrap::Repeat) {
+    double r = std::fmod(v, span);
+    if (r < 0.0) r += span;
+    return r;
+  }
+  const double period = 2.0 * span;
+  double p = std::fmod(v, period);
+  if (p < 0.0) p += period;
+  if (p > span) p = period - p;
+  return p;
+}
+
+void warp_rgb_offset(double grad_x, double grad_y, double amount,
+                     double channel_weight, double direction_deg, double* dx,
+                     double* dy) {
+  if (!dx || !dy) return;
+  *dx = 0.0;
+  *dy = 0.0;
+  if (!std::isfinite(grad_x) || !std::isfinite(grad_y) ||
+      !std::isfinite(amount) || !std::isfinite(channel_weight) ||
+      !std::isfinite(direction_deg)) {
+    return;
+  }
+  const double scale =
+      std::max(0.0, std::min(1.0, amount)) *
+      std::max(0.0, std::min(kWarpMaxChannelWeight, channel_weight));
+  if (!(scale > 0.0)) return;
+  const double magnitude = std::sqrt(grad_x * grad_x + grad_y * grad_y);
+  if (!(magnitude > 0.0)) return;
+  const double dist = std::min(kWarpMaxDisplacementPx,
+                               kWarpGradientScalePx * magnitude) *
+                      scale;
+  if (!(dist > 0.0)) return;
+  const double pi = 3.14159265358979323846;
+  const double angle = std::atan2(grad_y, grad_x) + direction_deg * pi / 180.0;
+  *dx = std::cos(angle) * dist;
+  *dy = std::sin(angle) * dist;
+}
+
+double warp_sample_channel(const float* src, int w, int h, double x, double y,
+                           int channel, WarpWrap wrap) {
+  if (!src || w <= 0 || h <= 0 || channel < 0 || channel > 2) return 0.0;
+  const double cx = warp_wrap_coordinate(x, w, wrap);
+  const double cy = warp_wrap_coordinate(y, h, wrap);
+  const int x0 = std::max(0, std::min(w - 1, int(std::floor(cx))));
+  const int y0 = std::max(0, std::min(h - 1, int(std::floor(cy))));
+  const int x1 = std::min(w - 1, x0 + 1);
+  const int y1 = std::min(h - 1, y0 + 1);
+  const double fx = cx - double(x0);
+  const double fy = cy - double(y0);
+  const double a = src[(size_t(y0) * w + x0) * 3 + channel];
+  const double b = src[(size_t(y0) * w + x1) * 3 + channel];
+  const double d = src[(size_t(y1) * w + x0) * 3 + channel];
+  const double e = src[(size_t(y1) * w + x1) * 3 + channel];
+  const double ab = a + (b - a) * fx;
+  const double de = d + (e - d) * fx;
+  return ab + (de - ab) * fy;
+}
 
 void resize_bilinear_rgb(const float* src, int sw, int sh, float* dst, int dw,
                          int dh) {
@@ -1236,6 +1617,139 @@ double curve_grade(double value, double exposure, double contrast) {
 double curve_gamma(double value, double gamma) {
   if (gamma == 1.0) return std::max(0.0, value);
   return std::pow(std::max(0.0, value), gamma);
+}
+
+Vec3 auto_white_balance_gain(const float* rgb, size_t pixel_count,
+                             double strength) {
+  const Vec3 identity{1.0, 1.0, 1.0};
+  if (!rgb || pixel_count == 0 || !(strength > 0.0)) return identity;
+  const double s = std::max(0.0, std::min(1.0, strength));
+  double sum[3] = {0.0, 0.0, 0.0};
+  size_t count[3] = {0, 0, 0};
+  for (size_t p = 0; p < pixel_count; ++p) {
+    for (int c = 0; c < 3; ++c) {
+      const double v = double(rgb[p * 3 + size_t(c)]);
+      if (!std::isfinite(v)) continue;
+      sum[c] += std::max(0.0, v);
+      ++count[c];
+    }
+  }
+  double mean[3];
+  for (int c = 0; c < 3; ++c) {
+    if (count[c] == 0) return identity;
+    mean[c] = sum[c] / double(count[c]);
+    if (!(mean[c] > 0.0)) return identity;
+  }
+  const double luma = luminance(mean[0], mean[1], mean[2]);
+  if (!(luma > 0.0)) return identity;
+  const auto raised = [s](double gain) { return std::pow(gain, s); };
+  return {raised(luma / mean[0]), raised(luma / mean[1]),
+          raised(luma / mean[2])};
+}
+
+Vec3 pick_white_point(const float* rgb, int w, int h, int x, int y,
+                      int radius) {
+  const Vec3 identity{1.0, 1.0, 1.0};
+  if (!rgb || w <= 0 || h <= 0) return identity;
+  const int r = std::max(0, radius);
+  const int x0 = std::max(0, x - r), x1 = std::min(w - 1, x + r);
+  const int y0 = std::max(0, y - r), y1 = std::min(h - 1, y + r);
+  if (x1 < x0 || y1 < y0) return identity;
+  double sum[3] = {0.0, 0.0, 0.0};
+  size_t count[3] = {0, 0, 0};
+  for (int yy = y0; yy <= y1; ++yy) {
+    for (int xx = x0; xx <= x1; ++xx) {
+      const size_t base = (size_t(yy) * size_t(w) + size_t(xx)) * 3;
+      for (int c = 0; c < 3; ++c) {
+        const double v = double(rgb[base + size_t(c)]);
+        if (!std::isfinite(v)) continue;
+        sum[c] += std::max(0.0, v);
+        ++count[c];
+      }
+    }
+  }
+  Vec3 out;
+  double* comps[3] = {&out.x, &out.y, &out.z};
+  for (int c = 0; c < 3; ++c) {
+    if (count[c] == 0) return identity;
+    *comps[c] = sum[c] / double(count[c]);
+    if (!(*comps[c] > 0.0)) return identity;
+  }
+  return out;
+}
+
+bool parse_curve_points(const std::string& text,
+                        std::vector<CurvePoint>* out, std::string* err) {
+  if (!out) return false;
+  out->clear();
+  std::istringstream input(text);
+  std::string token;
+  while (input >> token) {
+    const size_t comma = token.find(',');
+    if (comma == std::string::npos || comma == 0 ||
+        comma + 1 >= token.size() ||
+        token.find(',', comma + 1) != std::string::npos) {
+      if (err) *err = "expected 'x,y' point pairs, got '" + token + "'";
+      return false;
+    }
+    const auto parse_one = [](const std::string& part, double* value) {
+      if (!value) return false;
+      std::istringstream stream(part);
+      double v = 0.0;
+      if (!(stream >> v) || !std::isfinite(v)) return false;
+      stream >> std::ws;
+      if (!stream.eof()) return false;
+      *value = v;
+      return true;
+    };
+    CurvePoint point;
+    if (!parse_one(token.substr(0, comma), &point.x) ||
+        !parse_one(token.substr(comma + 1), &point.y)) {
+      if (err) *err = "expected finite numbers in point '" + token + "'";
+      return false;
+    }
+    if (!out->empty() && !(point.x > out->back().x)) {
+      if (err) *err = "point x values must strictly increase";
+      return false;
+    }
+    out->push_back(point);
+    if (int(out->size()) > kCurveMaxPoints) {
+      if (err) {
+        *err = "too many points (cap " + std::to_string(kCurveMaxPoints) + ")";
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+double eval_curve_points(const std::vector<CurvePoint>& points, double x) {
+  if (points.empty()) return std::max(0.0, x);
+  if (x <= points.front().x) return points.front().y;
+  if (x >= points.back().x) return points.back().y;
+  for (size_t i = 1; i < points.size(); ++i) {
+    if (x <= points[i].x) {
+      const CurvePoint& a = points[i - 1];
+      const CurvePoint& b = points[i];
+      const double t = (x - a.x) / (b.x - a.x);
+      return a.y + (b.y - a.y) * t;
+    }
+  }
+  return points.back().y;
+}
+
+Vec3 hue_shift_rgb(Vec3 rgb, double shift_degrees) {
+  const double r = std::max(0.0, rgb.x), g = std::max(0.0, rgb.y),
+               b = std::max(0.0, rgb.z);
+  if (!(shift_degrees != 0.0)) return {r, g, b};
+  Hsl hsl = rgb_to_hsl(r, g, b);
+  if (!(hsl.s > 0.0)) return {r, g, b};
+  const double mx = std::max(r, std::max(g, b));
+  hsl.h = std::fmod(hsl.h + shift_degrees, 360.0);
+  if (hsl.h < 0.0) hsl.h += 360.0;
+  const Vec3 shifted = hsl_to_rgb(hsl);
+  return {std::max(0.0, shifted.x * mx), std::max(0.0, shifted.y * mx),
+          std::max(0.0, shifted.z * mx)};
 }
 
 namespace {
@@ -1520,6 +2034,72 @@ double aces_tonemap(double x) {
   return std::max(0.0, std::min(1.0, num / den));
 }
 
+double srgb709_encode(double x) {
+  x = std::max(0.0, x);
+  const double linear_cut = 0.0031308;
+  if (x <= linear_cut) return 12.92 * x;
+  return 1.055 * std::pow(x, 1.0 / 2.4) - 0.055;
+}
+
+double filmic_encode(double x) {
+  x = std::max(0.0, x);
+  // Hable's published filmic fit, normalized so W = 11.2 maps to white.
+  constexpr double A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
+  constexpr double W = 11.2;
+  const auto curve = [](double v) {
+    return (v * (A * v + C * B) + D * E) / (v * (A * v + B) + D * F) - E / F;
+  };
+  return std::max(0.0, std::min(1.0, curve(x) / curve(W)));
+}
+
+static Vec3 mul3(const double (&m)[3][3], const Vec3& v) {
+  return {m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+          m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+          m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z};
+}
+
+Vec3 agx_encode_rgb(Vec3 linear) {
+  // The published AgX transform (Blender/Filament, Rec.2020 primaries):
+  // sRGB→Rec.2020 → inset → log2 range → default contrast polynomial →
+  // outset → 2.2 gamma → Rec.2020→sRGB → display clamp. Matrices are
+  // row-major transcriptions of the published column-major constants.
+  constexpr double kSrgbTo2020[3][3] = {
+      {0.6274, 0.3293, 0.0433},
+      {0.0691, 0.9195, 0.0113},
+      {0.0164, 0.0880, 0.8956}};
+  constexpr double kInset[3][3] = {
+      {0.856627153315983, 0.0951212405381588, 0.0482516061458583},
+      {0.137318972929847, 0.761241990602591, 0.101439036467562},
+      {0.11189821299995, 0.0767994186031903, 0.811302368396859}};
+  constexpr double kOutset[3][3] = {
+      {1.1271005818144368, -0.11060664309660323, -0.016493938717834573},
+      {-0.1413297634984383, 1.157823702216272, -0.016493938717834257},
+      {-0.14132976349843826, -0.11060664309660294, 1.2519364065950405}};
+  constexpr double k2020ToSrgb[3][3] = {
+      {1.6605, -0.5876, -0.0728},
+      {-0.1246, 1.1329, -0.0083},
+      {-0.0182, -0.1006, 1.1187}};
+  constexpr double kMinEv = -12.47393, kMaxEv = 4.026069;
+  Vec3 v = mul3(kInset, mul3(kSrgbTo2020, linear));
+  // The log range is -10..6.5 stops around 0.18 middle grey.
+  v = {std::log2(std::max(1.0e-10, v.x)), std::log2(std::max(1.0e-10, v.y)),
+       std::log2(std::max(1.0e-10, v.z))};
+  const auto norm = [](double x) {
+    return std::max(0.0, std::min(1.0, (x - kMinEv) / (kMaxEv - kMinEv)));
+  };
+  const auto contrast = [](double x) {
+    return 15.5 * std::pow(x, 5) - 40.14 * std::pow(x, 4) +
+           31.96 * std::pow(x, 3) - 6.868 * x * x + 0.4298 * x - 0.00232;
+  };
+  v = {contrast(norm(v.x)), contrast(norm(v.y)), contrast(norm(v.z))};
+  v = mul3(kOutset, v);
+  v = {std::pow(std::max(0.0, v.x), 2.2), std::pow(std::max(0.0, v.y), 2.2),
+       std::pow(std::max(0.0, v.z), 2.2)};
+  v = mul3(k2020ToSrgb, v);
+  return {std::max(0.0, std::min(1.0, v.x)), std::max(0.0, std::min(1.0, v.y)),
+          std::max(0.0, std::min(1.0, v.z))};
+}
+
 bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err) {
   *out = PostSettings{};
   if (const Item* ks = scene.find_first("KernelSettings")) {
@@ -1534,7 +2114,8 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
     const std::string canonical = canonical_display(display);
     if (canonical.empty()) {
       if (err) *err = "KernelSettings.display: '" + display +
-                      "' is unsupported (supported: Linear, sRGB, ACES)";
+                      "' is unsupported (supported: Linear, sRGB, ACES, "
+                      "sRGB709, Filmic, AgX)";
       return false;
     }
     out->display = canonical;
@@ -1596,9 +2177,9 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
     out->flare_aperture_roundedness = rounded;
   }
 
-  int denoise = 0, hot = 0, clamp = 0, blur = 0, bloom = 0, glare = 0, ca = 0,
-      vignette = 0, sharpen = 0, white_balance = 0, curve = 0, lut = 0,
-      flare = 0, dither = 0;
+  int denoise = 0, hot = 0, clamp = 0, warp = 0, blur = 0, bloom = 0,
+      glare = 0, ca = 0, vignette = 0, sharpen = 0, white_balance = 0,
+      curve = 0, lut = 0, fog = 0, flare = 0, dither = 0;
   for (const Item& item : scene.items) {
     const bool enabled = scene.eval_bool(item, "enabled", true);
     if (item.type == "Denoise") {
@@ -1667,6 +2248,40 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
       }
       out->clamp = true;
       if (!read_positive(scene, item, "max", 8.0, &out->clamp_max, err)) return false;
+    } else if (item.type == "WarpRgb") {
+      if (!enabled) continue;
+      if (++warp > 1) {
+        if (err) *err = "duplicate WarpRgb post layer";
+        return false;
+      }
+      out->warp_rgb = true;
+      if (!read_range(scene, item, "amount", 0.0, 0.0, kWarpMaxAmount,
+                      &out->warp_amount, err))
+        return false;
+      if (!read_range(scene, item, "warpRed", 1.0, 0.0,
+                      kWarpMaxChannelWeight, &out->warp_red, err))
+        return false;
+      if (!read_range(scene, item, "warpGreen", 1.0, 0.0,
+                      kWarpMaxChannelWeight, &out->warp_green, err))
+        return false;
+      if (!read_range(scene, item, "warpBlue", 1.0, 0.0,
+                      kWarpMaxChannelWeight, &out->warp_blue, err))
+        return false;
+      if (!read_range(scene, item, "direction", 0.0,
+                      -kWarpMaxDirectionDegrees, kWarpMaxDirectionDegrees,
+                      &out->warp_direction, err))
+        return false;
+      if (!read_range(scene, item, "smoothing", 1.0, 0.0,
+                      kWarpMaxSmoothingPx, &out->warp_smoothing, err))
+        return false;
+      const std::string wrap = scene.eval_string(item, "wrap", "clamp");
+      if (!parse_warp_wrap(wrap, &out->warp_wrap)) {
+        if (err) {
+          *err = "post layer '" + item.name +
+                 ".wrap': expected clamp, repeat, or reflect";
+        }
+        return false;
+      }
     } else if (item.type == "Blur") {
       if (!enabled) continue;
       if (++blur > 1) {
@@ -1725,6 +2340,18 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         return false;
       out->bloom_scale_with_film_size =
           scene.eval_bool(item, "scaleWithFilmSize", true);
+      const Vec3 tint = scene.eval_vec3(item, "tint", Vec3{1.0, 1.0, 1.0});
+      const double tint_c[3] = {tint.x, tint.y, tint.z};
+      for (double c : tint_c) {
+        if (!(std::isfinite(c) && c >= 0.0 && c <= 1.0e6)) {
+          if (err) {
+            *err = "post layer '" + item.name +
+                   ".tint': expected each component in 0..1e6";
+          }
+          return false;
+        }
+      }
+      out->bloom_tint = tint;
     } else if (item.type == "Glare") {
       if (!enabled) continue;
       if (++glare > 1) {
@@ -1776,6 +2403,18 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         return false;
       out->glare_scale_with_film_size =
           scene.eval_bool(item, "scaleWithFilmSize", true);
+      const Vec3 tint = scene.eval_vec3(item, "tint", Vec3{1.0, 1.0, 1.0});
+      const double tint_c[3] = {tint.x, tint.y, tint.z};
+      for (double c : tint_c) {
+        if (!(std::isfinite(c) && c >= 0.0 && c <= 1.0e6)) {
+          if (err) {
+            *err = "post layer '" + item.name +
+                   ".tint': expected each component in 0..1e6";
+          }
+          return false;
+        }
+      }
+      out->glare_tint = tint;
     } else if (item.type == "ChromaAberration") {
       if (!enabled) continue;
       if (++ca > 1) {
@@ -1843,9 +2482,24 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         return false;
       }
       out->white_balance = true;
+      // PC8 mode: "manual" (default, PC2) or "auto" (grey-world, strength
+      // 0..1). The manual color is range checked in both modes so an
+      // authored invalid value never passes silently; auto ignores it.
+      const std::string mode =
+          scene.eval_string(item, "mode", "manual");
+      if (mode != "manual" && mode != "auto") {
+        if (err) {
+          *err = "post layer '" + item.name +
+                 ".mode': expected 'manual' or 'auto'";
+        }
+        return false;
+      }
+      out->white_balance_mode = mode;
+      if (!read_range(scene, item, "strength", 1.0, 0.0, 1.0,
+                      &out->white_balance_strength, err))
+        return false;
       // PC2 manual white point: the linear-light color that becomes white.
-      // Each component must be positive; auto white point and the viewport
-      // picker are recorded follow-ups.
+      // Each component must be positive.
       const Vec3 white = scene.eval_vec3(item, "color", Vec3{1.0, 1.0, 1.0});
       const double comps[3] = {white.x, white.y, white.z};
       for (double c : comps) {
@@ -1887,6 +2541,51 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         }
       }
       out->curve_rgb = rgb;
+      // PC8 control-point curves: string channels of `"x,y x,y ..."` pairs.
+      // Absent/empty is the identity. Master and per-channel curves read
+      // linear-light values; the hue curve reads degrees and shifts degrees.
+      const auto read_points = [&](const char* channel,
+                                   std::vector<CurvePoint>* out_points,
+                                   double x_lo, double x_hi, double y_lo,
+                                   double y_hi) {
+        const std::string text = scene.eval_string(item, channel, "");
+        std::string parse_error;
+        if (!parse_curve_points(text, out_points, &parse_error)) {
+          if (err) {
+            *err = "post layer '" + item.name + "." + channel + "': " +
+                   parse_error;
+          }
+          return false;
+        }
+        for (const CurvePoint& point : *out_points) {
+          if (!(point.x >= x_lo && point.x <= x_hi) ||
+              !(point.y >= y_lo && point.y <= y_hi)) {
+            if (err) {
+              *err = "post layer '" + item.name + "." + channel +
+                     "': expected x in " + std::to_string(x_lo) + ".." +
+                     std::to_string(x_hi) + " and y in " +
+                     std::to_string(y_lo) + ".." + std::to_string(y_hi);
+            }
+            return false;
+          }
+        }
+        return true;
+      };
+      if (!read_points("points", &out->curve_points, 0.0,
+                       kCurveMaxCoordinate, 0.0, kCurveMaxCoordinate))
+        return false;
+      if (!read_points("redPoints", &out->curve_red, 0.0, kCurveMaxCoordinate,
+                       0.0, kCurveMaxCoordinate))
+        return false;
+      if (!read_points("greenPoints", &out->curve_green, 0.0,
+                       kCurveMaxCoordinate, 0.0, kCurveMaxCoordinate))
+        return false;
+      if (!read_points("bluePoints", &out->curve_blue, 0.0,
+                       kCurveMaxCoordinate, 0.0, kCurveMaxCoordinate))
+        return false;
+      if (!read_points("huePoints", &out->curve_hue, 0.0, 360.0, -360.0,
+                       360.0))
+        return false;
     } else if (item.type == "Lut") {
       if (!enabled) continue;
       if (++lut > 1) {
@@ -1909,6 +2608,41 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         return false;
       }
       out->lut_table = std::move(table);
+    } else if (item.type == "Fog") {
+      if (!enabled) continue;
+      if (++fog > 1) {
+        if (err) *err = "duplicate Fog post layer";
+        return false;
+      }
+      out->fog = true;
+      // PC4: linear in-scatter color; each component is non-negative and
+      // may exceed 1 (HDR fog is a legitimate authored value).
+      const Vec3 color = scene.eval_vec3(item, "color", Vec3{0.5, 0.5, 0.5});
+      const double comps[3] = {color.x, color.y, color.z};
+      for (double c : comps) {
+        if (!(c >= 0.0 && c <= 1.0e6)) {
+          if (err) {
+            *err = "post layer '" + item.name +
+                   ".color': expected each component in 0..1e6";
+          }
+          return false;
+        }
+      }
+      out->fog_color = color;
+      if (!read_range(scene, item, "density", 0.0, 0.0, kFogMaxDensity,
+                      &out->fog_density, err))
+        return false;
+      if (!read_range(scene, item, "start", 0.0, 0.0, kFogMaxStart,
+                      &out->fog_start, err))
+        return false;
+      // PC7: exponential height falloff from the world-position guide. Both
+      // channels default to identity (0 falloff means no height term).
+      if (!read_range(scene, item, "height", 0.0, -kFogMaxHeight,
+                      kFogMaxHeight, &out->fog_height, err))
+        return false;
+      if (!read_range(scene, item, "heightFalloff", 0.0, 0.0,
+                      kFogMaxHeightFalloff, &out->fog_height_falloff, err))
+        return false;
     } else if (item.type == "LensFlare") {
       if (!enabled) continue;
       if (++flare > 1) {
@@ -1968,6 +2702,7 @@ bool PostWorkspace::reserve(int w, int h) {
   const size_t low = size_t(std::max(1, w / 4)) * size_t(std::max(1, h / 4)) * 3;
   const size_t mips = bloom_chain_floats(w, h);
   const size_t sources = size_t(kFlareMaxSources) * 5;
+  const size_t luma = size_t(w) * size_t(h);
   const bool fits = sized_for(w, h);
   if (work.size() != count) work.resize(count);
   if (scratch.size() != count) scratch.resize(count);
@@ -1983,6 +2718,7 @@ bool PostWorkspace::reserve(int w, int h) {
   // accumulator (glare_low), and the shared mip chain in bloom_mips.
   if (glare_low.size() != low) glare_low.resize(low);
   if (glare_scratch.size() != low) glare_scratch.resize(low);
+  if (warp_luma.size() != luma) warp_luma.resize(luma);
   atrous.reserve(w, h);
   return fits;
 }
@@ -1993,11 +2729,13 @@ bool PostWorkspace::sized_for(int w, int h) const {
   const size_t low = size_t(std::max(1, w / 4)) * size_t(std::max(1, h / 4)) * 3;
   const size_t mips = bloom_chain_floats(w, h);
   const size_t sources = size_t(kFlareMaxSources) * 5;
+  const size_t luma = size_t(w) * size_t(h);
   return work.capacity() >= count && scratch.capacity() >= count &&
          spatial_tmp.capacity() >= count && denoise_out.capacity() >= count &&
          flare_low.capacity() >= low && flare_scratch.capacity() >= low &&
          bloom_mips.capacity() >= mips && bloom_scratch.capacity() >= low &&
          glare_low.capacity() >= low && glare_scratch.capacity() >= low &&
+         warp_luma.capacity() >= luma &&
          flare_sources.capacity() >= sources &&
          (!keep_post_linear || post_linear.capacity() >= count) &&
          atrous.noise.capacity() >= size_t(w) * size_t(h);
@@ -2008,7 +2746,8 @@ size_t PostWorkspace::capacity_floats() const {
          denoise_out.capacity() + post_linear.capacity() + flare_low.capacity() +
          flare_scratch.capacity() + bloom_mips.capacity() +
          bloom_scratch.capacity() + glare_low.capacity() +
-         glare_scratch.capacity() + flare_sources.capacity();
+         glare_scratch.capacity() + warp_luma.capacity() +
+         flare_sources.capacity();
 }
 
 void apply_post_float(const float* linear_rgb, int w, int h,

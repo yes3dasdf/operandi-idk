@@ -155,6 +155,23 @@ pub fn denoise_note(status: Option<&str>) -> Option<&str> {
         .filter(|s| !s.is_empty() && *s != "off")
 }
 
+/// The fog line for the status bar (PC4): tetopath's own words for the last
+/// depth-fog result. A missing depth guide is named by tetopath itself
+/// ("identity (depth guide unavailable)"), never silent; `None` when fog
+/// is off or before the first status arrives.
+pub fn fog_note(status: Option<&str>) -> Option<&str> {
+    status
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "off")
+}
+
+/// The light-vote line for the status bar (S1): tetopath's summary of
+/// the finished generation's vote statistics. `None` for uniform
+/// sampling, below the vote threshold, or before a generation finishes.
+pub fn light_votes_note(status: Option<&str>) -> Option<&str> {
+    status.map(str::trim).filter(|s| !s.is_empty())
+}
+
 /// Elapsed render time: counts only while rendering, freezes while paused
 /// or finished, starts over on a restart.
 #[derive(Clone, Copy, Debug, Default)]
@@ -367,9 +384,17 @@ pub struct Saved {
     /// scene setting.
     pub playback_samples: u32,
     pub denoise: bool,
-    /// Opt-in MetalFX temporal denoise (macOS 26+ and M3 or newer). Off by
-    /// default; `denoise` turns the step on, this picks the method.
+    /// Legacy MetalFX opt-in (before PFX-2); kept so old JSON loads.
+    /// Replaced by `denoise_method` on load (`Saved::normalized`).
     pub denoise_metalfx: bool,
+    /// Which denoiser the Preview's Denoise step asks for (PFX-2):
+    /// Auto (engine choice), OIDN, À-trous or MetalFX.
+    pub denoise_method: operandi_core::post_effects::DenoiseMethod,
+    /// Denoiser knobs, mirroring tetopath's Denoise channels.
+    pub denoise_strength: f64,
+    pub denoise_quality: operandi_core::post_effects::DenoiseQuality,
+    pub denoise_device: operandi_core::post_effects::DenoiseDevice,
+    pub denoise_guides: operandi_core::post_effects::DenoiseGuides,
     /// Display exposure in stops (EV): +1 doubles the light. Applied to the
     /// linear film before the LUT, for both engines.
     pub exposure_ev: f32,
@@ -398,6 +423,11 @@ impl Default for Saved {
             playback_samples: DEFAULT_PLAYBACK_SAMPLES,
             denoise: true,
             denoise_metalfx: false,
+            denoise_method: operandi_core::post_effects::DenoiseMethod::Auto,
+            denoise_strength: operandi_core::post_effects::DEFAULT_DENOISE_STRENGTH,
+            denoise_quality: operandi_core::post_effects::DenoiseQuality::Fast,
+            denoise_device: operandi_core::post_effects::DenoiseDevice::Auto,
+            denoise_guides: operandi_core::post_effects::DenoiseGuides::Auto,
             exposure_ev: 0.0,
             dither: false,
             dither_strength: 1.0,
@@ -417,6 +447,8 @@ impl Saved {
             && (0.0..=1.0).contains(&self.threshold)
             && (1..=1_000_000).contains(&self.adaptive_min_samples)
             && (1..=1_000_000).contains(&self.playback_samples)
+            && self.denoise_strength.is_finite()
+            && (0.0..=1.0).contains(&self.denoise_strength)
             && self.exposure_ev.is_finite()
             && (-20.0..=20.0).contains(&self.exposure_ev)
             && self.dither_strength.is_finite()
@@ -429,12 +461,34 @@ impl Saved {
                 .position
                 .is_none_or(|p| p.iter().all(|v| v.is_finite()))
     }
+    /// Migrate the old `denoise_metalfx` opt-in to `denoise_method` and
+    /// keep the compatibility field in step with the method.
+    pub fn normalized(mut self) -> Self {
+        use operandi_core::post_effects::DenoiseMethod;
+        if self.denoise_metalfx && self.denoise_method == DenoiseMethod::Auto {
+            self.denoise_method = DenoiseMethod::MetalFx;
+            self.denoise = true;
+        }
+        self.denoise_metalfx = self.denoise_method == DenoiseMethod::MetalFx;
+        self
+    }
+    /// The Preview's denoise knobs as the shared settings record.
+    pub fn denoise_settings(&self) -> operandi_core::post_effects::DenoiseSettings {
+        operandi_core::post_effects::DenoiseSettings {
+            method: self.denoise_method,
+            strength: self.denoise_strength,
+            quality: self.denoise_quality,
+            device: self.denoise_device,
+            guides: self.denoise_guides,
+        }
+    }
     pub fn load(path: &Path) -> Self {
         std::fs::metadata(path)
             .ok()
             .filter(|m| m.len() <= 4096)
             .and_then(|_| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .map(Self::normalized)
             .filter(Self::valid)
             .unwrap_or_default()
     }
@@ -471,9 +525,10 @@ pub struct Request {
     /// (tetopath `adaptiveMinSamples`).
     pub adaptive_min_samples: u32,
     pub denoise: bool,
-    /// Ask for MetalFX temporal denoise instead of the engine's own filter
-    /// (tetopath; opt-in from Preview Settings).
-    pub denoise_metalfx: bool,
+    /// Which denoiser the Preview asks for (PFX-2).
+    pub denoise_method: operandi_core::post_effects::DenoiseMethod,
+    /// Denoiser knobs (strength/quality/device/guides).
+    pub denoise_settings: operandi_core::post_effects::DenoiseSettings,
     /// The Render item's Preview tab Max Render Time, seconds (0 none).
     pub time_limit: f32,
     pub light_paths: LightPaths,
@@ -495,14 +550,6 @@ impl Request {
             .with_scene_world(scene);
         s.sdfs = operandi_render::scene_sdfs(scene);
         s.samples = self.samples.max(1);
-        // MetalFX is a way of denoising, so asking for it turns the step on
-        // even if the master toggle was off.
-        s.denoise = self.denoise || self.denoise_metalfx;
-        s.denoise_method = if self.denoise_metalfx {
-            "metalfx".to_string()
-        } else {
-            "auto".to_string()
-        };
         // Camera film back and Lens Distortion are on the camera item, not
         // the View. A camera the scene no longer has leaves the defaults.
         if let Some(camera) = self
@@ -519,11 +566,26 @@ impl Request {
         // The Render item's ray depths, clamp and caustics (RI-04); the
         // Preview keeps its own samples and noise threshold (RP spec).
         s.rays = operandi_render::Rays::from_render(&scene.render);
+        // PFX-1: the shared scene mapping (post layers, denoise method and
+        // knobs) feeds the Preview and final renders alike. Preview-only
+        // overrides follow below.
+        operandi_render::apply_scene_post(scene, &mut s);
+        // The Preview keeps its own denoise master, method and knobs.
+        s.denoise = self.denoise;
+        s.denoise_method = self.denoise_method.tetopath_name().to_string();
+        s.denoise_strength = self.denoise_settings.strength;
+        s.denoise_quality = self.denoise_settings.quality.tetopath_name().to_string();
+        s.denoise_device = self.denoise_settings.device.tetopath_name().to_string();
+        s.denoise_guides = self.denoise_settings.guides.tetopath_name().to_string();
         // The Preview's Quality preset overrides the Render item's adaptive
         // minimum, like its samples and noise threshold (Phase 3).
         s.rays.adaptive_min_samples = self.adaptive_min_samples.max(1);
         // tetopath's internal film scale.
         s.film_scale = scene.render.film_scale;
+        s.light_sampling = scene.render.light_sampling;
+        s.light_ai_update = scene.render.light_ai_update;
+        s.light_ai_update_strength = scene.render.light_ai_update_strength;
+        s.clamp_firefly = scene.render.clamp_firefly;
         s.time_limit = self.time_limit;
         s.threads = self.threads;
         s.transparent = self.transparent;
@@ -877,6 +939,37 @@ mod tests {
         );
     }
 
+    /// PC4: the status bar names the fog result, including the named
+    /// missing-guide identity, but nothing while fog is off.
+    #[test]
+    fn fog_note_names_the_result_or_nothing() {
+        assert_eq!(fog_note(None), None);
+        assert_eq!(fog_note(Some("")), None);
+        assert_eq!(fog_note(Some("off")), None);
+        assert_eq!(fog_note(Some("depth")), Some("depth"));
+        assert_eq!(
+            fog_note(Some("identity (depth guide unavailable)")),
+            Some("identity (depth guide unavailable)")
+        );
+    }
+
+    /// S1: the status bar shows the finished generation's vote counts,
+    /// and nothing for uniform sampling (empty from the bridge).
+    #[test]
+    fn light_votes_note_names_the_counts_or_nothing() {
+        assert_eq!(light_votes_note(None), None);
+        assert_eq!(light_votes_note(Some("")), None);
+        assert_eq!(light_votes_note(Some("  ")), None);
+        assert_eq!(
+            light_votes_note(Some("ai: 3 updates, 12345 observations")),
+            Some("ai: 3 updates, 12345 observations")
+        );
+        assert_eq!(
+            light_votes_note(Some("ai: 3 updates, 12345 observations, 7 dropped")),
+            Some("ai: 3 updates, 12345 observations, 7 dropped")
+        );
+    }
+
     #[test]
     fn option_defaults_match_the_menu_ticks() {
         let o = Options::default();
@@ -929,7 +1022,8 @@ mod tests {
             threshold: 0.05,
             adaptive_min_samples: 24,
             denoise: true,
-            denoise_metalfx: false,
+            denoise_method: operandi_core::post_effects::DenoiseMethod::Auto,
+            denoise_settings: Default::default(),
             light_paths: o.light_paths,
             threads: Threads::Multiple.count(8),
             transparent: false,
@@ -942,6 +1036,23 @@ mod tests {
         scene.render.film_scale = 2;
         scene.render.adaptive_min_samples = 24;
         scene.render.ray_cone_filtering = true;
+        scene.render.light_sampling = operandi_core::render_settings::LightSampling::Ai;
+        scene.render.light_ai_update = false;
+        scene.render.light_ai_update_strength = 0.5;
+        scene.render.clamp_firefly = 25.0;
+        scene.render.post.blur_sigma = 2.5;
+        scene.render.post.blur_max_radius = 8;
+        scene.render.post.sharpen_amount = 0.5;
+        scene.render.post.sharpen_sigma = 2.0;
+        scene.render.post.sharpen_threshold = 0.1;
+        scene.render.post.white_balance_mode = operandi_core::post_effects::WhiteBalanceMode::Auto;
+        scene.render.post.white_balance_strength = 0.75;
+        scene.render.post.curve_exposure = 1.0;
+        scene.render.post.curve_saturation = 1.5;
+        scene.render.post.lens_flare.enabled = true;
+        scene.render.post.lens_flare.strength = 0.6;
+        scene.render.post.lens_flare.threshold = 2.5;
+        scene.render.post.lens_flare.extent = 2.0;
         let s = request.settings(&scene);
         assert!(!s.light_paths.shadows);
         assert_eq!(s.light_paths.bounce_limits([7, 7, 7]), [0, 7, 0]);
@@ -950,6 +1061,24 @@ mod tests {
         assert_eq!(s.film_scale, 2);
         assert_eq!(s.rays.adaptive_min_samples, 24);
         assert!(s.rays.ray_cone_filtering);
+        assert!(s.light_sampling.is_ai());
+        assert!(!s.light_ai_update);
+        assert_eq!(s.light_ai_update_strength, 0.5);
+        assert_eq!(s.clamp_firefly, 25.0);
+        // The tetopath grading post rows ride along too.
+        assert_eq!(s.blur_sigma, 2.5);
+        assert_eq!(s.blur_max_radius, 8);
+        assert_eq!(s.sharpen_amount, 0.5);
+        assert_eq!(s.sharpen_sigma, 2.0);
+        assert_eq!(s.sharpen_threshold, 0.1);
+        assert!(s.white_balance_auto);
+        assert_eq!(s.white_balance_strength, 0.75);
+        assert_eq!(s.curve_exposure, 1.0);
+        assert_eq!(s.curve_saturation, 1.5);
+        assert!(s.flare_enabled);
+        assert_eq!(s.flare_strength, 0.6);
+        assert_eq!(s.flare_threshold, 2.5);
+        assert_eq!(s.flare_extent, 2.0);
         let c = request.coarse(&scene);
         assert_eq!((c.width, c.height, c.samples, c.denoise), (8, 8, 1, true));
         assert_eq!(c.adaptive_threshold, 0.0);
@@ -976,8 +1105,9 @@ mod tests {
             samples: 8,
             threshold: 0.0,
             adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
-            denoise: false,
-            denoise_metalfx: true,
+            denoise: true,
+            denoise_method: operandi_core::post_effects::DenoiseMethod::MetalFx,
+            denoise_settings: Default::default(),
             time_limit: 0.0,
             light_paths: Default::default(),
             threads: 0,
@@ -995,10 +1125,15 @@ mod tests {
         // Off, the engine's own method is asked for and reported as not
         // applied by the packet.
         request.denoise = true;
-        request.denoise_metalfx = false;
+        request.denoise_method = operandi_core::post_effects::DenoiseMethod::Auto;
         let s = request.settings(&scene);
         assert_eq!(s.denoise_method, "auto");
         assert!(!s.metalfx_denoise());
+        // Master off: the scene is left undenoised even with a method set.
+        request.denoise = false;
+        request.denoise_method = operandi_core::post_effects::DenoiseMethod::Atrous;
+        let s = request.settings(&scene);
+        assert!(!s.denoise);
     }
 
     #[test]
@@ -1231,6 +1366,364 @@ mod tests {
         assert!(renders_differently(&first, &e.scene));
     }
 
+    /// SDF-SC-0: a keyed `scale` channel is a pose change like `power`, so
+    /// moving the playhead restarts the Preview for it too.
+    #[test]
+    fn a_keyed_sdf_scale_restarts_the_preview() {
+        use operandi_core::animation::{ChannelKey, at_frames};
+        use operandi_core::item_list::AddItemKind;
+
+        let mut e = operandi_core::Editor::default();
+        e.dispatch(operandi_core::Command::AddItem(AddItemKind::Mandelbulb))
+            .unwrap();
+        let id = e.scene.active().unwrap().id;
+        let rate = e.scene.time.rate;
+        let key = ChannelKey::new(id, "scale");
+        for (frame, scale) in [(0., 1.0), (24., 2.5)] {
+            e.set_current_time(at_frames(rate, frame), false).unwrap();
+            e.scene.item_mut(id).unwrap().sdf.as_mut().unwrap().scale = scale;
+            e.key_channels(std::slice::from_ref(&key), "test").unwrap();
+        }
+        e.set_current_time(at_frames(rate, 0.), false).unwrap();
+        let first = e.scene.clone();
+        e.set_current_time(at_frames(rate, 24.), false).unwrap();
+        assert!(renders_differently(&first, &e.scene));
+        assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().scale, 2.5);
+    }
+
+    /// SDF-SC-0: `renders_differently` sees a Field Scale edit and an Item
+    /// Transform scale edit separately (both change the effective scale).
+    #[test]
+    fn sdf_scale_edits_restart_the_preview() {
+        use operandi_core::item_list::AddItemKind;
+
+        let mut e = operandi_core::Editor::default();
+        e.dispatch(operandi_core::Command::AddItem(AddItemKind::Mandelbulb))
+            .unwrap();
+        let id = e.scene.active().unwrap().id;
+        let before = e.scene.clone();
+
+        let mut field_scaled = e.scene.clone();
+        field_scaled
+            .item_mut(id)
+            .unwrap()
+            .sdf
+            .as_mut()
+            .unwrap()
+            .scale = 2.0;
+        assert!(renders_differently(&before, &field_scaled));
+
+        let mut item_scaled = e.scene.clone();
+        item_scaled.item_mut(id).unwrap().transform.scale = glam::DVec3::splat(3.0);
+        assert!(renders_differently(&before, &item_scaled));
+
+        // Both together do not cancel out: the changes still show.
+        field_scaled.item_mut(id).unwrap().transform.scale = glam::DVec3::splat(3.0);
+        assert!(renders_differently(&item_scaled, &field_scaled));
+    }
+
+    /// SDF-SC-0/SC-1: Preview and final render build the SDF list from the
+    /// same `scene_sdfs` contract, including `field_scale = Field Scale ×
+    /// uniform item scale`.
+    #[test]
+    fn preview_and_final_settings_agree_for_a_scaled_sdf() {
+        use operandi_core::item_list::AddItemKind;
+
+        let mut e = operandi_core::Editor::default();
+        e.dispatch(operandi_core::Command::AddItem(AddItemKind::Mandelbulb))
+            .unwrap();
+        let id = e.scene.active().unwrap().id;
+        e.scene.item_mut(id).unwrap().sdf.as_mut().unwrap().scale = 2.0;
+        e.scene.item_mut(id).unwrap().transform.scale = glam::DVec3::splat(3.0);
+        let request = Request {
+            width: 32,
+            height: 32,
+            view: operandi_render::View::perspective(
+                glam::DVec3::new(0.0, 0.0, 8.0),
+                glam::DVec3::X,
+                glam::DVec3::Y,
+                -glam::DVec3::Z,
+                0.5,
+            ),
+            camera: None,
+            samples: 16,
+            threshold: 0.0,
+            adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
+            denoise: false,
+            denoise_method: operandi_core::post_effects::DenoiseMethod::Auto,
+            denoise_settings: Default::default(),
+            time_limit: 0.0,
+            light_paths: Default::default(),
+            threads: 0,
+            transparent: false,
+            render_subdivision: false,
+            only_selected: false,
+            only_visible: true,
+            scene_serial: 0,
+        };
+        let outputs = e.scene.shading_tree().render_outputs();
+        let final_settings =
+            operandi_render::final_settings(&e.scene, 32, 32, request.view, &outputs);
+        let preview = request.settings(&e.scene);
+        assert_eq!(preview.sdfs, final_settings.sdfs);
+        assert_eq!(preview.sdfs.len(), 1);
+        assert_eq!(preview.sdfs[0].scale, 6.0);
+        assert_eq!(preview.sdfs[0].placement_problem, None);
+    }
+
+    /// PFX-1: the Preview and final stills carry the same post stack and
+    /// denoise settings when every field is non-default. Both go through
+    /// `apply_scene_post`; this guards the final render's copy and catches
+    /// a field added to one path and missed by the other.
+    #[test]
+    fn preview_and_final_settings_agree_for_post_and_denoise() {
+        use operandi_core::post_effects::{
+            Bloom, Clamp, CurvePoints, DenoiseDevice, DenoiseGuides, DenoiseMethod, DenoiseQuality,
+            DenoiseSettings, Glare, HotPixels, LensFlare, Lut, PostEffects, WarpRgb, WarpWrap,
+            WhiteBalanceMode,
+        };
+
+        let mut e = operandi_core::Editor::default();
+        e.scene.render.post = PostEffects {
+            bloom: Bloom {
+                enabled: true,
+                threshold: 2.5,
+                intensity: 0.6,
+                radius: 0.2,
+                tint: [0.8, 0.9, 1.0],
+                spread_start: 0.001,
+                spread_end: 0.5,
+                spectral_intensity: 0.25,
+                spectral_shift: 2.0,
+                scale_with_film_size: false,
+            },
+            glare: Glare {
+                enabled: true,
+                threshold: 3.0,
+                intensity: 0.4,
+                streaks: 6,
+                angle: 30.0,
+                length: 0.4,
+                tint: [1.0, 0.7, 0.6],
+                spread_start: 0.002,
+                spread_end: 0.6,
+                spectral_intensity: 0.5,
+                spectral_shift: -1.0,
+                scale_with_film_size: false,
+                angle_blur: 12.0,
+            },
+            lens_flare: LensFlare {
+                enabled: true,
+                threshold: 2.5,
+                strength: 0.6,
+                extent: 2.0,
+            },
+            chroma_amount: 0.3,
+            vignette_strength: 0.4,
+            fog_density: 0.02,
+            fog_start: 5.0,
+            fog_color: [0.4, 0.5, 0.9],
+            fog_height: 1.0,
+            fog_height_falloff: 2.5,
+            blur_sigma: 2.5,
+            blur_max_radius: 8,
+            sharpen_amount: 0.5,
+            sharpen_sigma: 2.0,
+            sharpen_threshold: 0.1,
+            white_balance_mode: WhiteBalanceMode::Auto,
+            white_balance_color: [1.2, 1.0, 0.8],
+            white_balance_strength: 0.75,
+            curve_exposure: 1.0,
+            curve_contrast: 0.25,
+            curve_saturation: 1.5,
+            curve_rgb: [1.1, 1.0, 0.9],
+            hot_pixels: HotPixels {
+                enabled: true,
+                threshold: 12.0,
+            },
+            clamp: Clamp {
+                enabled: true,
+                max: 16.0,
+            },
+            lut: Lut {
+                enabled: true,
+                amount: 0.5,
+                file: "looks/film.cube".into(),
+            },
+            warp_rgb: WarpRgb {
+                enabled: true,
+                amount: 0.4,
+                warp_red: 1.0,
+                warp_green: 0.5,
+                warp_blue: 2.0,
+                direction: 30.0,
+                smoothing: 4.0,
+                wrap: WarpWrap::Repeat,
+            },
+            curve_points: CurvePoints::parse("0,0 0.5,0.8 1,1").unwrap(),
+            curve_red: CurvePoints::parse("0,0 1,0.9").unwrap(),
+            curve_green: CurvePoints::parse("0,0.1 1,1").unwrap(),
+            curve_blue: CurvePoints::parse("0,0 0.5,0.4 1,1").unwrap(),
+            curve_hue: CurvePoints::parse("0,10 180,-20").unwrap(),
+        };
+        e.scene.render.denoise = true;
+        e.scene.render.denoise_settings = DenoiseSettings {
+            method: DenoiseMethod::Atrous,
+            strength: 0.75,
+            quality: DenoiseQuality::High,
+            device: DenoiseDevice::Metal,
+            guides: DenoiseGuides::Off,
+        };
+        assert!(e.scene.render.validate().is_ok(), "test scene is valid");
+
+        let view = operandi_render::View::perspective(
+            glam::DVec3::new(0.0, 0.0, 8.0),
+            glam::DVec3::X,
+            glam::DVec3::Y,
+            -glam::DVec3::Z,
+            0.5,
+        );
+        let request = Request {
+            width: 32,
+            height: 32,
+            view,
+            camera: None,
+            samples: e.scene.render.samples,
+            threshold: e.scene.render.adaptive_threshold as f32,
+            adaptive_min_samples: 0,
+            denoise: e.scene.render.denoise,
+            denoise_method: e.scene.render.denoise_settings.method,
+            denoise_settings: e.scene.render.denoise_settings.clone(),
+            time_limit: 0.0,
+            light_paths: Default::default(),
+            threads: 0,
+            transparent: false,
+            render_subdivision: false,
+            only_selected: false,
+            only_visible: true,
+            scene_serial: 0,
+        };
+        let outputs = e.scene.shading_tree().render_outputs();
+        let final_settings = operandi_render::final_settings(&e.scene, 32, 32, view, &outputs);
+        let preview = request.settings(&e.scene);
+        assert_eq!(preview.bloom_enabled, final_settings.bloom_enabled);
+        assert_eq!(preview.bloom_threshold, final_settings.bloom_threshold);
+        assert_eq!(preview.bloom_intensity, final_settings.bloom_intensity);
+        assert_eq!(preview.bloom_radius, final_settings.bloom_radius);
+        assert_eq!(preview.bloom_tint, final_settings.bloom_tint);
+        assert_eq!(
+            preview.bloom_spread_start,
+            final_settings.bloom_spread_start
+        );
+        assert_eq!(preview.bloom_spread_end, final_settings.bloom_spread_end);
+        assert_eq!(
+            preview.bloom_spectral_intensity,
+            final_settings.bloom_spectral_intensity
+        );
+        assert_eq!(
+            preview.bloom_spectral_shift,
+            final_settings.bloom_spectral_shift
+        );
+        assert_eq!(
+            preview.bloom_scale_with_film_size,
+            final_settings.bloom_scale_with_film_size
+        );
+        assert_eq!(preview.glare_enabled, final_settings.glare_enabled);
+        assert_eq!(preview.glare_threshold, final_settings.glare_threshold);
+        assert_eq!(preview.glare_intensity, final_settings.glare_intensity);
+        assert_eq!(preview.glare_streaks, final_settings.glare_streaks);
+        assert_eq!(preview.glare_angle, final_settings.glare_angle);
+        assert_eq!(preview.glare_length, final_settings.glare_length);
+        assert_eq!(preview.glare_tint, final_settings.glare_tint);
+        assert_eq!(
+            preview.glare_spread_start,
+            final_settings.glare_spread_start
+        );
+        assert_eq!(preview.glare_spread_end, final_settings.glare_spread_end);
+        assert_eq!(
+            preview.glare_spectral_intensity,
+            final_settings.glare_spectral_intensity
+        );
+        assert_eq!(
+            preview.glare_spectral_shift,
+            final_settings.glare_spectral_shift
+        );
+        assert_eq!(
+            preview.glare_scale_with_film_size,
+            final_settings.glare_scale_with_film_size
+        );
+        assert_eq!(preview.glare_angle_blur, final_settings.glare_angle_blur);
+        assert_eq!(preview.flare_enabled, final_settings.flare_enabled);
+        assert_eq!(preview.flare_strength, final_settings.flare_strength);
+        assert_eq!(preview.flare_threshold, final_settings.flare_threshold);
+        assert_eq!(preview.flare_extent, final_settings.flare_extent);
+        assert_eq!(preview.chroma_amount, final_settings.chroma_amount);
+        assert_eq!(preview.vignette_strength, final_settings.vignette_strength);
+        assert_eq!(preview.fog_density, final_settings.fog_density);
+        assert_eq!(preview.fog_start, final_settings.fog_start);
+        assert_eq!(preview.fog_color, final_settings.fog_color);
+        assert_eq!(preview.fog_height, final_settings.fog_height);
+        assert_eq!(
+            preview.fog_height_falloff,
+            final_settings.fog_height_falloff
+        );
+        assert_eq!(preview.blur_sigma, final_settings.blur_sigma);
+        assert_eq!(preview.blur_max_radius, final_settings.blur_max_radius);
+        assert_eq!(preview.sharpen_amount, final_settings.sharpen_amount);
+        assert_eq!(preview.sharpen_sigma, final_settings.sharpen_sigma);
+        assert_eq!(preview.sharpen_threshold, final_settings.sharpen_threshold);
+        assert_eq!(
+            preview.white_balance_auto,
+            final_settings.white_balance_auto
+        );
+        assert_eq!(
+            preview.white_balance_color,
+            final_settings.white_balance_color
+        );
+        assert_eq!(
+            preview.white_balance_strength,
+            final_settings.white_balance_strength
+        );
+        assert_eq!(preview.curve_exposure, final_settings.curve_exposure);
+        assert_eq!(preview.curve_contrast, final_settings.curve_contrast);
+        assert_eq!(preview.curve_saturation, final_settings.curve_saturation);
+        assert_eq!(preview.curve_rgb, final_settings.curve_rgb);
+        assert_eq!(preview.curve_points, final_settings.curve_points);
+        assert_eq!(preview.curve_red, final_settings.curve_red);
+        assert_eq!(preview.curve_green, final_settings.curve_green);
+        assert_eq!(preview.curve_blue, final_settings.curve_blue);
+        assert_eq!(preview.curve_hue, final_settings.curve_hue);
+        assert_eq!(preview.hot_pixels, final_settings.hot_pixels);
+        assert_eq!(
+            preview.hot_pixel_threshold,
+            final_settings.hot_pixel_threshold
+        );
+        assert_eq!(preview.clamp, final_settings.clamp);
+        assert_eq!(preview.clamp_max, final_settings.clamp_max);
+        assert_eq!(preview.lut, final_settings.lut);
+        assert_eq!(preview.lut_amount, final_settings.lut_amount);
+        assert_eq!(preview.lut_file, final_settings.lut_file);
+        assert_eq!(preview.warp_rgb, final_settings.warp_rgb);
+        assert_eq!(preview.warp_amount, final_settings.warp_amount);
+        assert_eq!(preview.warp_weights, final_settings.warp_weights);
+        assert_eq!(preview.warp_direction, final_settings.warp_direction);
+        assert_eq!(preview.warp_smoothing, final_settings.warp_smoothing);
+        assert_eq!(preview.warp_wrap, final_settings.warp_wrap);
+        assert_eq!(preview.denoise, final_settings.denoise);
+        assert_eq!(
+            preview.denoise_method, final_settings.denoise_method,
+            "preview must not silently use a different method"
+        );
+        assert_eq!(preview.denoise_strength, final_settings.denoise_strength);
+        assert_eq!(preview.denoise_quality, final_settings.denoise_quality);
+        assert_eq!(preview.denoise_device, final_settings.denoise_device);
+        assert_eq!(preview.denoise_guides, final_settings.denoise_guides);
+        assert_eq!(
+            preview.denoise_method, "atrous",
+            "the non-default value actually travelled"
+        );
+    }
+
     trait TapVisible {
         fn tap_visible(self) -> Self;
     }
@@ -1350,7 +1843,8 @@ mod tests {
             threshold: 0.0,
             adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             denoise: false,
-            denoise_metalfx: false,
+            denoise_method: operandi_core::post_effects::DenoiseMethod::Auto,
+            denoise_settings: Default::default(),
             time_limit: 0.0,
             light_paths: Default::default(),
             threads: 0,

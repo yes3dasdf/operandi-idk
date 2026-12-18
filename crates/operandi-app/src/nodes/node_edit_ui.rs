@@ -46,6 +46,9 @@ pub(crate) enum BoardAction {
     Edit(NodeEdit),
     /// A Properties edit of a layer (NE-01, NE-05).
     Layer(Box<operandi_core::shader_tree::Node>, bool),
+    /// Change the group's Shader layer to the tetopath catalog entry
+    /// with this id (the board menu's Tetopath submenu).
+    ConvertTetograph(&'static str),
     Refused(String),
 }
 
@@ -113,6 +116,52 @@ fn output_type(
     name: &str,
 ) -> Option<String> {
     tree.group_nodes(group)?.node(name).map(|n| n.ty.clone())
+}
+
+/// One level of the tetopath catalog menu (shared by the board's Add menu
+/// and the tetograph editor's): nested groups by the entries' `groups`
+/// path, leaves as buttons. A disabled entry is greyed with its reason —
+/// tetopath's catalog honesty rule — never a placebo control.
+pub(crate) fn tetopath_menu(
+    ui: &mut Ui,
+    entries: &[&'static operandi_core::tetograph_catalog::CatalogEntry],
+    depth: usize,
+    pick: &mut impl FnMut(&'static operandi_core::tetograph_catalog::CatalogEntry),
+) {
+    let mut groups: Vec<&str> = Vec::new();
+    for e in entries {
+        if let Some(g) = e.groups.get(depth)
+            && !groups.contains(g)
+        {
+            groups.push(g);
+        }
+    }
+    for g in groups {
+        let sub: Vec<&'static operandi_core::tetograph_catalog::CatalogEntry> = entries
+            .iter()
+            .copied()
+            .filter(|e| e.groups.get(depth) == Some(&g))
+            .collect();
+        ui.menu_button(g, |ui| tetopath_menu(ui, &sub, depth + 1, pick));
+    }
+    for e in entries.iter().filter(|e| e.groups.len() == depth) {
+        let button = egui::Button::new(e.label);
+        let response = if e.enabled {
+            let r = ui.add(button);
+            if r.clicked() {
+                pick(e);
+                ui.close();
+            }
+            r
+        } else {
+            // Greyed with the catalog's reason (the gate guard's rule:
+            // never a bare disabled control).
+            ui.gated(Some(e.note), button)
+        };
+        if e.enabled && !e.note.is_empty() {
+            response.on_hover_text(e.note);
+        }
+    }
 }
 
 /// The canvas: boxes, rows, wires and stubs; drag to move, wire, pan.
@@ -571,6 +620,21 @@ pub(crate) fn board_canvas(
                             }
                         });
                     }
+                    // The tetopath shader catalog: picking an entry changes
+                    // the group's Shader layer to that tetograph (a texture
+                    // entry grows a Universal Material root under it).
+                    ui.menu_button("Tetopath", |ui| {
+                        let all: Vec<&operandi_core::tetograph_catalog::CatalogEntry> =
+                            operandi_core::tetograph_catalog::CATALOG.iter().collect();
+                        tetopath_menu(ui, &all, 0, &mut |entry| {
+                            out.push(BoardAction::ConvertTetograph(entry.id));
+                        });
+                    })
+                    .response
+                    .on_hover_text(
+                        "Change this group's shader to a tetopath graph (for example \
+                         Universal Material); the tetopath Preview and F9 render it",
+                    );
                 });
                 let any_hidden = board.boxes.iter().any(|b| b.hidden);
                 if ui
@@ -868,6 +932,39 @@ impl Operandi {
             match a {
                 BoardAction::Refused(why) => self.status = why,
                 BoardAction::Layer(node, continuing) => self.replace_layer(*node, continuing),
+                BoardAction::ConvertTetograph(id) => {
+                    let Some(entry) = operandi_core::tetograph_catalog::entry(id) else {
+                        continue;
+                    };
+                    let Some(shader) = self
+                        .editor
+                        .scene
+                        .shader_tree
+                        .nodes
+                        .iter()
+                        .find(|n| {
+                            n.parent == Some(group)
+                                && matches!(n.kind, NodeKind::Shader(_) | NodeKind::Material(_))
+                        })
+                        .map(|n| n.id)
+                    else {
+                        self.status = format!(
+                            "This group has no Shader or Material layer to change to {}; \
+                             add a Shader layer first",
+                            entry.label
+                        );
+                        continue;
+                    };
+                    let Some(graph) = operandi_core::tetograph::Tetograph::from_catalog(entry, 1)
+                    else {
+                        self.status = format!("{} is not available in tetopath yet", entry.label);
+                        continue;
+                    };
+                    self.run(Command::ShaderTree(ShaderTreeEdit::ConvertToTetograph {
+                        node: shader,
+                        graph,
+                    }));
+                }
                 // A drag's frames fold into one step (NE-16, UIC-226).
                 // A drag's frames fold into one step (NE-16, UIC-226):
                 // the same command as `edit_line` writes, with its fold flag.

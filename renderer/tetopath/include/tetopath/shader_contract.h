@@ -21,11 +21,14 @@
 
 namespace tetopath::shader {
 
-// Schema/version 22: the S1 SDF warp stack (docs/additions/
-// tetopath-breathing-fractals.md, Phase G / G2). `OslSdf` gains a fixed
-// `float4 warp[16]` and carries the stack length in `meta2.z`, growing the
-// record 144 -> 400 bytes. No other entry, binding or struct changes; a plan
-// with no warps takes the old path exactly.
+// Schema/version 23 (2026-12-12 merge of the Operandi fork with the
+// tetopath checkout): the realistic lens (design 25 section 6g, below:
+// `Frame.lens_surf[10]` etc., growing the frame 496 -> 704 B) lands on the
+// same contract as the S1 SDF warp stack (docs/additions/
+// tetopath-breathing-fractals.md, Phase G / G2: `OslSdf` gains a fixed
+// `float4 warp[16]`, the stack length in `meta2.z`, 144 -> 400 bytes). Each
+// branch called its own change version 22; the merge is 23. A plan with no
+// warps and no lens surfaces takes the old paths exactly.
 //
 // Schema/version 19: P4 MetalFX temporal-denoise seam (docs/denoise-options.md
 // Appendix A, docs/design/90 §M8). Two display-stage entries bridge the packed
@@ -59,7 +62,9 @@ namespace tetopath::shader {
 // Version 13 was PF6 post-fx residency (the text below): it grew
 // `DisplayFrame` 40 -> 320 B (mip count/dims/offsets, chain slots and
 // effect knobs) and added a `chain` binding plus ten post entry points. Version
-// 12 was C3f bokeh shaping (the text below):
+// 23 is the realistic lens (design 25 §6g): it appends `Frame.lens_surf[10]`,
+// `lens_meta`, `lens_meta2`, and `lens_meta3`, growing the frame 496 -> 704 B.
+// Version 12 was C3f bokeh shaping (the text below):
 //
 // C3f bokeh shaping appends `Frame.lens2` (x aperture edge
 // softness, y central obstruction), growing the frame 480 -> 496 B. Version 11
@@ -74,7 +79,7 @@ namespace tetopath::shader {
 // `display_film` entry (film + exposure/display/dither -> packed RGB8);
 // version 4 added the function-constant table and hardware-texture argument
 // buffer, with the film frame struct renamed `FilmFrame`.
-inline constexpr uint32_t kContractVersion = 22;
+inline constexpr uint32_t kContractVersion = 23;
 inline constexpr uint32_t kContractSchema = 2;
 
 inline constexpr const char* kTransportEntry = "render_sample";
@@ -311,7 +316,7 @@ inline constexpr uint32_t kCausticTraceBindingCount = 21;
 // Host/kernel struct sizes. MSL cannot include this header, so kernels.metal
 // and device.mm each carry static_asserts; the manifest records the same
 // numbers and the contract smoke test compares them.
-inline constexpr uint32_t kTransportFrameBytes = 496;
+inline constexpr uint32_t kTransportFrameBytes = 704;
 // FilmFrame is 32 B: output width/height, sample_count, adaptive, film_stride,
 // F3 internal scale (1/2/4), and two pads. The transport film is
 // `width*scale × height*scale`; resolve_film box-averages each block.
@@ -576,6 +581,9 @@ inline constexpr uint32_t kShaderVariantCap = 32;
 inline constexpr uint32_t kMaxOslTextures = 8;
 inline constexpr uint32_t kMaxOslPrograms = 64;
 inline constexpr uint32_t kMaxImageTextures = 64;
+// Realistic-lens prescription cap (design 25 §6g). `kernels.metal` declares
+// `TETOPATH_MAX_LENS_SURFACES` and `device.mm` mirrors it in `GFrame`.
+inline constexpr uint32_t kMaxLensSurfaces = 10;
 
 // O2 `printf` debug ring (docs/design/29-osl-gpu-compiler.md O2, docs/design/29 §3). The
 // generated MSL appends one record per call to a bounded device ring; the host

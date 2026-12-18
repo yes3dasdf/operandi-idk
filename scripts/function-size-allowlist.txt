@@ -56,7 +56,6 @@
 463 crates/operandi-app/src/nodes/graph_editor.rs graph_input
 263 crates/operandi-app/src/nodes/graph_editor.rs graph_toolbar
 449 crates/operandi-app/src/nodes/node_edit_ui.rs board_canvas
-152 crates/operandi-app/src/nodes/node_material_ui.rs graph_canvas
 313 crates/operandi-app/src/painting_ui/mesh_paint_ui.rs mesh_paint_form
 171 crates/operandi-app/src/painting_ui/painting.rs commands
 172 crates/operandi-app/src/painting_ui/painting.rs images_window
@@ -72,7 +71,6 @@
 174 crates/operandi-app/src/presets/preset_browser_ui.rs preset_browser_tree
 168 crates/operandi-app/src/presets/preset_browser_ui.rs thumbnail_grid
 204 crates/operandi-app/src/presets/preset_ui.rs preset_canonical
-163 crates/operandi-app/src/render/camera_props_ui.rs camera_effects_tab
 183 crates/operandi-app/src/render/camera_props_ui.rs camera_overlay_tab
 157 crates/operandi-app/src/render/environment_ui.rs environment_layer_rows
 197 crates/operandi-app/src/render/environment_ui.rs environment_locator_rows

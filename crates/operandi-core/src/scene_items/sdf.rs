@@ -21,8 +21,129 @@
 
 use crate::Result;
 use crate::scene::{Item, Scene, Transform};
-use glam::DVec3;
+use glam::{DMat4, DVec3};
 use serde::{Deserialize, Serialize};
+
+/// Why an SDF item's world transform cannot be represented by tetopath's
+/// scalar field placement. The same wording reaches the Properties note,
+/// the Preview report and the viewport box.
+pub const PLACEMENT_ROTATION: &str = "rotation cannot be represented by the isotropic SDF field";
+pub const PLACEMENT_NON_UNIFORM: &str =
+    "non-uniform scale cannot be represented by the isotropic SDF field";
+pub const PLACEMENT_ZERO_OR_NEGATIVE: &str =
+    "a zero or negative item scale cannot place the SDF field";
+pub const PLACEMENT_SHEAR: &str = "shear cannot be represented by the isotropic SDF field";
+pub const PLACEMENT_NON_FINITE: &str = "a non-finite transform cannot place the SDF field";
+/// Field Scale times the item scale overflowed or is not finite.
+pub const PLACEMENT_OVERFLOW: &str =
+    "Field Scale times the item scale is not a finite positive number";
+
+const PLACEMENT_EPS: f64 = 1e-9;
+const PLACEMENT_ORTHO_EPS: f64 = 1e-6;
+const PLACEMENT_ROTATION_EPS: f64 = 1e-6;
+
+/// A finite positive field scale for refused/overflowing placements so the
+/// renderer validation still gets a coherent (skipped) record.
+fn finite_fallback_field_scale(sdf: &SdfItem) -> f64 {
+    if sdf.scale.is_finite() && sdf.scale > 0.0 && sdf.scale <= 1e6 {
+        sdf.scale
+    } else {
+        1.0
+    }
+}
+
+/// Axis length without squaring into overflow/underflow: glam's `length`
+/// squares components, so a 1e200 item scale would look infinite, divide to
+/// zero, and be misreported as a rotation instead of an overflow.
+fn safe_length(v: DVec3) -> f64 {
+    let max = v.x.abs().max(v.y.abs()).max(v.z.abs());
+    if max == 0.0 || !max.is_finite() {
+        return max;
+    }
+    max * (v / max).length()
+}
+
+/// Decompose a world matrix into the center and uniform positive scale that
+/// the scalar SDF field can carry. Rotation, shear, non-uniform or
+/// non-positive scale (including a mirrored parent) and non-finite values
+/// are refused with one of the `PLACEMENT_*` reasons.
+fn decompose_sdf_world(world: DMat4) -> std::result::Result<(DVec3, f64), &'static str> {
+    if !world.is_finite() {
+        return Err(PLACEMENT_NON_FINITE);
+    }
+    let center = world.w_axis.truncate();
+    let x = world.x_axis.truncate();
+    let y = world.y_axis.truncate();
+    let z = world.z_axis.truncate();
+    let (sx, sy, sz) = (safe_length(x), safe_length(y), safe_length(z));
+    if sx <= PLACEMENT_EPS || sy <= PLACEMENT_EPS || sz <= PLACEMENT_EPS {
+        return Err(PLACEMENT_ZERO_OR_NEGATIVE);
+    }
+    let (nx, ny, nz) = (x / sx, y / sy, z / sz);
+    // A negative determinant is a mirror: some axis has a negative scale.
+    // Checked before the rotation test so a uniformly negative scale is not
+    // misreported as a turn. Use unit axes so the determinant cannot overflow.
+    if nx.dot(ny.cross(nz)) < 0.0 {
+        return Err(PLACEMENT_ZERO_OR_NEGATIVE);
+    }
+    if nx.dot(ny).abs() > PLACEMENT_ORTHO_EPS
+        || nx.dot(nz).abs() > PLACEMENT_ORTHO_EPS
+        || ny.dot(nz).abs() > PLACEMENT_ORTHO_EPS
+    {
+        return Err(PLACEMENT_SHEAR);
+    }
+    if (nx - DVec3::X).length() > PLACEMENT_ROTATION_EPS
+        || (ny - DVec3::Y).length() > PLACEMENT_ROTATION_EPS
+        || (nz - DVec3::Z).length() > PLACEMENT_ROTATION_EPS
+    {
+        return Err(PLACEMENT_ROTATION);
+    }
+    let span = sx.abs().max(sy).max(sz).max(1.0);
+    if (sx - sy).abs() > PLACEMENT_EPS * span
+        || (sy - sz).abs() > PLACEMENT_EPS * span
+        || (sx - sz).abs() > PLACEMENT_EPS * span
+    {
+        return Err(PLACEMENT_NON_UNIFORM);
+    }
+    Ok((center, sx))
+}
+
+/// The best positive item scale to use for a refused placement's display
+/// box and for a finite fallback to the renderer's validation.
+fn best_world_item_scale(world: DMat4) -> f64 {
+    if !world.is_finite() {
+        return 1.0;
+    }
+    [world.x_axis, world.y_axis, world.z_axis]
+        .into_iter()
+        .map(|axis| safe_length(axis.truncate()))
+        .find(|length| length.is_finite() && *length > PLACEMENT_EPS)
+        .unwrap_or(1.0)
+}
+
+/// One shared effective-scale and world-bounds definition for SDF items:
+/// preview/final settings, the viewport box, picking and the Properties
+/// readout all use this result. World values are in scene units; the
+/// `local` bounds are in formula units before `Field Scale`.
+///
+/// For a valid placement `field_scale = Field Scale × item uniform scale`,
+/// world bounds are `center + local_bounds * field_scale`, and epsilon and
+/// max distance are scaled once by the same `field_scale`. For a refused
+/// placement `problem` carries the single reason; the renderer fields fall
+/// back to finite values so validation never sees NaN/inf, while `corners`
+/// still describe the item's actual transformed box for the viewport.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SdfWorldPlacement {
+    pub center: DVec3,
+    pub item_scale: f64,
+    pub field_scale: f64,
+    pub bounds_min: DVec3,
+    pub bounds_max: DVec3,
+    pub epsilon: f64,
+    pub max_distance: f64,
+    pub problem: Option<String>,
+    pub corners: [DVec3; 8],
+}
 
 /// The Mandelbulb item's name and Add Item entry.
 pub const MANDELBULB_NAME: &str = "Mandelbulb";
@@ -1559,23 +1680,23 @@ impl SdfItem {
         })
     }
 
+    /// The item's local bounds (formula units) scaled by Field Scale, before
+    /// the item transform. Picking intersects the ray with this box in item
+    /// space, matching [`Self::world_placement`]'s drawn extent.
+    pub fn scaled_bounds(&self) -> (DVec3, DVec3) {
+        (
+            DVec3::from(self.bounds_min) * self.scale,
+            DVec3::from(self.bounds_max) * self.scale,
+        )
+    }
+
     /// Why the item's transform cannot place this field honestly, if it
     /// cannot. The built-in SDF fields are isotropic and have no rotation,
-    /// so a turned or non-uniformly scaled item would render as a different
-    /// shape. `None` means position and uniform positive scale only.
+    /// so a turned, sheared, mirrored or non-uniformly scaled item would
+    /// render as a different shape. `None` means position and uniform
+    /// positive scale only.
     pub fn placement_problem(&self, transform: &Transform) -> Option<&'static str> {
-        const EPS: f64 = 1e-9;
-        if transform.rotation.abs().max_element() > EPS {
-            return Some("rotation cannot be represented by the isotropic SDF field");
-        }
-        let s = transform.scale;
-        if (s.x - s.y).abs() > EPS || (s.y - s.z).abs() > EPS || (s.x - s.z).abs() > EPS {
-            return Some("non-uniform scale cannot be represented by the isotropic SDF field");
-        }
-        if s.x <= 0.0 {
-            return Some("a zero or negative item scale cannot place the SDF field");
-        }
-        None
+        decompose_sdf_world(transform.matrix()).err()
     }
 
     /// The item transform's uniform scale, when [`Self::placement_problem`]
@@ -1584,6 +1705,79 @@ impl SdfItem {
         match self.placement_problem(transform) {
             Some(why) => Err(why.into()),
             None => Ok(transform.scale.x),
+        }
+    }
+
+    /// Decompose the item's full world matrix (including parent hierarchy,
+    /// shear and driven rotation) into the shared effective scale and world
+    /// bounds. `problem` is the one placement reason used by the Properties
+    /// note and the Preview report; it includes Field Scale × item scale
+    /// overflow/non-finite combinations.
+    pub fn world_placement(&self, world: DMat4) -> SdfWorldPlacement {
+        let (center, placement) = match decompose_sdf_world(world) {
+            Ok((center, scale)) => (center, Ok(scale)),
+            Err(why) => (world.w_axis.truncate(), Err(why)),
+        };
+        let fallback_scale = best_world_item_scale(world);
+        let (mut problem, item_scale) = match placement {
+            Ok(scale) => (None, scale),
+            Err(why) => (Some(why.to_owned()), fallback_scale),
+        };
+        let mut field_scale = self.scale * item_scale;
+        if !field_scale.is_finite() || field_scale <= 0.0 {
+            problem.get_or_insert_with(|| PLACEMENT_OVERFLOW.to_owned());
+            field_scale = finite_fallback_field_scale(self);
+        }
+        let mut epsilon = self.epsilon * field_scale;
+        let mut max_distance = self.max_distance * field_scale;
+        let bounds = |v: [f64; 3], scale: f64| {
+            DVec3::new(
+                center.x + v[0] * scale,
+                center.y + v[1] * scale,
+                center.z + v[2] * scale,
+            )
+        };
+        let mut bounds_min = bounds(self.bounds_min, field_scale);
+        let mut bounds_max = bounds(self.bounds_max, field_scale);
+        let finite = bounds_min.is_finite()
+            && bounds_max.is_finite()
+            && center.is_finite()
+            && epsilon.is_finite()
+            && epsilon > 0.0
+            && max_distance.is_finite()
+            && max_distance > 0.0
+            && (0..3).all(|a| bounds_min[a] < bounds_max[a]);
+        if !finite {
+            problem.get_or_insert_with(|| PLACEMENT_OVERFLOW.to_owned());
+            field_scale = finite_fallback_field_scale(self);
+            epsilon = self.epsilon * field_scale;
+            max_distance = self.max_distance * field_scale;
+            bounds_min = bounds(self.bounds_min, field_scale);
+            bounds_max = bounds(self.bounds_max, field_scale);
+        }
+        let raw = self.local_corners().map(|corner| corner * self.scale);
+        let corners = if problem.is_none() {
+            raw.map(|corner| center + corner * item_scale)
+        } else {
+            // The refused box follows the item's real transform (rotation,
+            // shear or non-uniform scale included) so it does not pretend
+            // the renderer placed an axis-aligned field; a collapsed or
+            // non-finite corner falls back to the center/axis box.
+            raw.map(|corner| {
+                let p = world.transform_point3(corner);
+                if p.is_finite() { p } else { center }
+            })
+        };
+        SdfWorldPlacement {
+            center,
+            item_scale,
+            field_scale,
+            bounds_min,
+            bounds_max,
+            epsilon,
+            max_distance,
+            problem,
+            corners,
         }
     }
 

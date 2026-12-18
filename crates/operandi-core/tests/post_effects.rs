@@ -25,7 +25,7 @@ fn new_and_old_scenes_start_with_both_off_and_files_leave_them_out() {
     let mut e = Editor::default();
     e.scene.use_new_scene_render_settings();
     assert!(e.scene.render.post.is_default());
-    assert!(!e.scene.render.post.is_active());
+    assert!(!e.scene.render.post.bloom.enabled && !e.scene.render.post.glare.enabled);
     assert!(render_settings::RenderSettings::default().post.is_default());
     let bytes = persistence::encode(&e.scene).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("\"post\""));
@@ -118,4 +118,199 @@ fn invalid_values_are_refused_and_change_nothing() {
     s.post.bloom.intensity = -1.0;
     assert!(e.dispatch(Command::SetRenderSettings(s)).is_err());
     assert_eq!(e.scene.render, before);
+}
+
+fn with_feature(e: &Editor, edit: impl FnOnce(&mut render_settings::RenderSettings)) -> Vec<u8> {
+    let mut s = e.scene.render.clone();
+    edit(&mut s);
+    persistence::encode(&{
+        let mut scene = e.scene.clone();
+        scene.render = s;
+        scene
+    })
+    .unwrap()
+}
+
+fn refused_at_version(bytes: &[u8], v: u32, needle: &str) {
+    let mut doc: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    doc["version"] = v.into();
+    let old = serde_json::to_vec(&doc).unwrap();
+    let err = persistence::decode(&old).unwrap_err();
+    assert!(err.contains(needle), "{err}");
+}
+
+/// PFX-2..6: each persisted group bumps the native version only when it
+/// holds a non-default value; an older reader refuses the file and names
+/// the version; a round-trip keeps every field.
+#[test]
+fn pfx_groups_round_trip_and_older_readers_refuse_them() {
+    use operandi_core::post_effects::{CurvePoints, DenoiseMethod, DenoiseQuality, WarpWrap};
+    let e = Editor::default();
+    type PersistedEdit = Box<dyn FnOnce(&mut render_settings::RenderSettings)>;
+    let cases: Vec<(u32, &str, PersistedEdit)> = vec![
+        (
+            101,
+            "101",
+            Box::new(|s| {
+                s.denoise_settings.method = DenoiseMethod::Atrous;
+                s.denoise_settings.strength = 0.75;
+                s.denoise_settings.quality = DenoiseQuality::High;
+            }),
+        ),
+        (
+            102,
+            "102",
+            Box::new(|s| {
+                s.post.warp_rgb.enabled = true;
+                s.post.warp_rgb.amount = 0.4;
+                s.post.warp_rgb.wrap = WarpWrap::Repeat;
+            }),
+        ),
+        (
+            103,
+            "103",
+            Box::new(|s| {
+                s.post.curve_points = CurvePoints::parse("0,0 1,0.9").unwrap();
+            }),
+        ),
+        (
+            104,
+            "104",
+            Box::new(|s| {
+                s.post.lut.enabled = true;
+                s.post.lut.amount = 0.5;
+                s.post.lut.file = "looks/film.cube".into();
+            }),
+        ),
+        (
+            105,
+            "105",
+            Box::new(|s| {
+                s.post.hot_pixels.enabled = true;
+                s.post.hot_pixels.threshold = 12.0;
+                s.post.clamp.enabled = true;
+                s.post.clamp.max = 16.0;
+                s.post.bloom.spread_start = 0.001;
+                s.post.bloom.spread_end = 0.5;
+                s.post.bloom.spectral_intensity = 0.25;
+                s.post.bloom.spectral_shift = 2.0;
+                s.post.bloom.scale_with_film_size = false;
+                s.post.glare.spread_start = 0.002;
+                s.post.glare.spread_end = 0.6;
+                s.post.glare.spectral_intensity = 0.5;
+                s.post.glare.spectral_shift = -1.0;
+                s.post.glare.scale_with_film_size = false;
+                s.post.glare.angle_blur = 12.0;
+            }),
+        ),
+    ];
+    for (v, needle, edit) in cases {
+        let bytes = with_feature(&e, edit);
+        assert_eq!(version(&bytes), v as u64, "version {v}");
+        let back = persistence::decode(&bytes).unwrap();
+        let again = persistence::encode(&back).unwrap();
+        assert_eq!(version(&again), v as u64, "reopen version {v}");
+        refused_at_version(&bytes, v - 1, needle);
+    }
+}
+
+/// PFX-1/6: a default scene writes no new post or denoise rows, and a
+/// file saved before them loads at the same defaults.
+#[test]
+fn pfx_default_rows_stay_out_of_files_and_old_json_loads_them() {
+    let mut e = Editor::default();
+    e.scene.use_new_scene_render_settings();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    for key in [
+        "denoise_settings",
+        "hot_pixels",
+        "clamp",
+        "lut",
+        "warp_rgb",
+        "curve_points",
+        "curve_hue",
+    ] {
+        assert!(
+            !text.contains(&format!("\"{key}\"")),
+            "{key} written: {text}"
+        );
+    }
+    assert!(version(&bytes) < 101);
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(back.render.denoise_settings.is_default());
+    assert_eq!(back.render.post, PostEffects::default());
+}
+
+/// PFX-2..6: boundary validation rejects bad values for every new group
+/// before they can reach a file or a packet.
+#[test]
+fn pfx_new_rows_validate_their_ranges() {
+    use operandi_core::post_effects::{CurvePoints, DenoiseSettings, WarpWrap};
+    let mut e = Editor::default();
+    let before = e.scene.render.clone();
+    let bad: [fn(&mut render_settings::RenderSettings); 18] = [
+        |s| s.denoise_settings.strength = 1.5,
+        |s| s.post.hot_pixels.threshold = 0.0,
+        |s| s.post.clamp.max = -1.0,
+        |s| {
+            s.post.lut.enabled = true;
+            s.post.lut.file.clear();
+        },
+        |s| s.post.lut.amount = 2.0,
+        |s| s.post.warp_rgb.amount = 1.5,
+        |s| s.post.warp_rgb.warp_red = 5.0,
+        |s| s.post.warp_rgb.direction = 400.0,
+        |s| s.post.warp_rgb.smoothing = 65.0,
+        |s| s.post.warp_rgb.smoothing = f64::NAN,
+        |s| s.post.curve_points = CurvePoints(vec![[1.0, 1.0], [1.0, 2.0]]),
+        |s| s.post.curve_hue = CurvePoints(vec![[400.0, 0.0]]),
+        |s| s.post.bloom.spread_start = 0.5,
+        |s| s.post.glare.spread_start = -1.0,
+        |s| s.post.glare.spectral_intensity = 1.5,
+        |s| s.post.glare.spectral_shift = f64::INFINITY,
+        |s| s.post.glare.angle_blur = 181.0,
+        |s| s.post.curve_green = CurvePoints(vec![[0.0, 0.0]; 33]),
+    ];
+    for (i, edit) in bad.into_iter().enumerate() {
+        let mut s = before.clone();
+        edit(&mut s);
+        assert!(
+            e.dispatch(Command::SetRenderSettings(s)).is_err(),
+            "bad case {i} accepted"
+        );
+        assert_eq!(e.scene.render, before, "case {i} changed the scene");
+    }
+    // DenoiseSettings itself checks its strength, and every name maps
+    // to tetopath's own.
+    let d = DenoiseSettings::default();
+    assert!(d.validate().is_ok());
+    assert_eq!(d.packet_channels().len(), 1);
+    let mut on = d.clone();
+    on.method = operandi_core::post_effects::DenoiseMethod::Oidn;
+    on.quality = operandi_core::post_effects::DenoiseQuality::Balanced;
+    on.device = operandi_core::post_effects::DenoiseDevice::Metal;
+    on.guides = operandi_core::post_effects::DenoiseGuides::Off;
+    assert_eq!(
+        on.packet_channels(),
+        vec![
+            ("method", "oidn".to_string()),
+            ("quality", "balanced".to_string()),
+            ("device", "metal".to_string()),
+            ("guides", "off".to_string()),
+        ]
+    );
+    // Warp identity conditions include off, amount 0 and all weights 0.
+    let mut w = operandi_core::post_effects::WarpRgb {
+        enabled: true,
+        amount: 1.0,
+        ..Default::default()
+    };
+    assert!(!w.is_identity());
+    w.warp_red = 0.0;
+    w.warp_green = 0.0;
+    w.warp_blue = 0.0;
+    assert!(w.is_identity());
+    assert_eq!(WarpWrap::Reflect.tetopath_name(), "reflect");
+    let _ = e;
 }

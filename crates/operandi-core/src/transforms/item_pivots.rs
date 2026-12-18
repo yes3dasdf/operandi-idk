@@ -224,6 +224,11 @@ pub(crate) fn transform_items(
     for target in targets {
         let id = target.item;
         let before = base.item(id).ok_or("Missing item")?;
+        // SDF items stay out of viewport transforms for now; Properties
+        // edits still go through `Command::ItemTransform`.
+        if before.is_sdf() {
+            return Err(crate::SDF_NO_VIEWPORT_TRANSFORM.into());
+        }
         let next = match target.edit {
             ItemEdit::Channels | ItemEdit::ChannelsWorldMove => {
                 let mut next = before.transform.clone();

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -108,6 +109,20 @@ Scene make_scene(double power = 8.0,
   sdf.channel("color") = vec(0.55, 0.6, 0.72);
   sdf.channel("roughness") = flt(0.7);
   index(&s);
+  return s;
+}
+
+// A Mandelbulb whose world-space field values (bounds, stop distance, reach
+// and camera) are scaled together, so its picture matches the scale-1 scene.
+Scene make_scaled_scene(double factor) {
+  Scene s = make_scene();
+  auto* item = s.find_first("OslSdf");
+  item->channel("boundsMin") = vec(-1.5 * factor, -1.5 * factor, -1.5 * factor);
+  item->channel("boundsMax") = vec(1.5 * factor, 1.5 * factor, 1.5 * factor);
+  item->channel("epsilon") = flt(1e-3 * factor);
+  item->channel("maxDistance") = flt(20.0 * factor);
+  item->channel("scale") = flt(factor);
+  s.find_first("Camera")->channel("position") = vec(0.0, 0.0, 4.0 * factor);
   return s;
 }
 
@@ -402,6 +417,116 @@ int main() {
     build_engine_plan(bad, "", &p, &e);
     ok(p.error.find("stepScale") != std::string::npos,
        "out-of-range step scale fails loudly");
+  }
+  {
+    // A hand-built packet cannot smuggle NaN/inf or non-positive scale,
+    // bounds, epsilon or reach past the parser.
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    struct BadField {
+      const char* name;
+      Channel value;
+      const char* error;
+    };
+    const BadField bad_fields[] = {
+        {"scale", flt(inf), "scale"},
+        {"scale", flt(0.0), "scale"},
+        {"epsilon", flt(inf), "epsilon"},
+        {"maxDistance", flt(inf), "maxDistance"},
+        {"center", vec(nan, 0.0, 0.0), "center"},
+        {"boundsMax", vec(1.5, inf, 1.5), "boundsMax"},
+        {"power", flt(inf), "power"},
+        {"bailout", flt(inf), "bailout"},
+        {"foldScale", flt(nan), "foldScale"},
+    };
+    for (const BadField& bad_field : bad_fields) {
+      Scene bad = make_scene();
+      bad.find_first("OslSdf")->channel(bad_field.name) = bad_field.value;
+      EnginePlan p;
+      std::string e;
+      build_engine_plan(bad, "", &p, &e);
+      ok(p.error.find(bad_field.error) != std::string::npos,
+         std::string("invalid SDF field fails loudly: ") + bad_field.name);
+    }
+  }
+  // SDF-SC-1: changing a field's world scale updates its bounds, epsilon,
+  // reach and march hit together, not only the DE scale.
+  {
+    Scene unscaled = make_scene();
+    Scene scaled = make_scaled_scene(2.0);
+    EnginePlan plain_plan, scaled_plan;
+    std::string plain_err, scaled_err;
+    ok(build(unscaled, &plain_plan, &plain_err), "scale 1 builds a plan");
+    ok(build(scaled, &scaled_plan, &scaled_err), "scale 2 builds a plan");
+    const PlanSdf& a = plain_plan.sdfs[0];
+    const PlanSdf& b = scaled_plan.sdfs[0];
+    ok(b.scale == 2.0, "scaled plan carries the effective field scale");
+    ok(b.bounds_min.x == -3.0 && b.bounds_max.x == 3.0,
+       "scaled plan carries world-scaled bounds");
+    ok(b.epsilon == 0.002 && b.max_distance == 40.0,
+       "scaled plan carries world-scaled stop distance and reach");
+    const Ray ray1{{0.0, 0.0, 4.0}, {0.0, 0.0, -1.0}};
+    const Ray ray2{{0.0, 0.0, 8.0}, {0.0, 0.0, -1.0}};
+    double t1 = 0.0, t2 = 0.0;
+    ok(sdf_march(a, ray1, 1e-3, 1e30, &t1), "scale 1 ray hits");
+    ok(sdf_march(b, ray2, 1e-3, 1e30, &t2), "scale 2 ray hits");
+    ok(std::fabs(t2 - 2.0 * t1) < 0.05,
+       "a 2x field is twice as far from the 2x camera");
+    RenderOptions opt;
+    opt.spp = 2;
+    opt.resolution_over = "48x36";
+    std::vector<float> img1, img2;
+    RenderStats st1, st2;
+    std::string e1, e2;
+    ok(render_core(unscaled, opt, &img1, &st1, &e1), "scale 1 renders");
+    ok(render_core(scaled, opt, &img2, &st2, &e2), "scale 2 renders");
+    ok(img1.size() == img2.size(), "both scales have the same extent");
+    double sum = 0.0, hi = 0.0;
+    for (size_t i = 0; i < img1.size() && i < img2.size(); ++i) {
+      const double d = std::fabs(double(img1[i]) - double(img2[i]));
+      sum += d;
+      hi = std::max(hi, d);
+    }
+    const double mean = img1.empty() ? 0.0 : sum / double(img1.size());
+    // The march stop threshold includes `max(1, t)`, so a uniformly scaled
+    // field stops a little earlier at the larger world distance. Compare
+    // silhouette overlap and framing rather than exact pixels; a broken
+    // scale would move or clip the shape far beyond this edge tolerance.
+    int hit1 = 0, hit2 = 0, both = 0;
+    double cx1 = 0.0, cy1 = 0.0, cx2 = 0.0, cy2 = 0.0;
+    for (int y = 0; y < 36; ++y) {
+      for (int x = 0; x < 48; ++x) {
+        const bool a = pixel_sum(img1, 48, 36, x, y) > 1e-6;
+        const bool b = pixel_sum(img2, 48, 36, x, y) > 1e-6;
+        if (a) {
+          ++hit1;
+          cx1 += x;
+          cy1 += y;
+        }
+        if (b) {
+          ++hit2;
+          cx2 += x;
+          cy2 += y;
+        }
+        if (a && b) ++both;
+      }
+    }
+    const double iou =
+        (hit1 + hit2 - both) > 0 ? double(both) / double(hit1 + hit2 - both)
+                                 : 0.0;
+    const double area_ratio =
+        hit1 > 0 ? double(hit2) / double(hit1) : 0.0;
+    const double centre_shift =
+        hit1 > 0 && hit2 > 0
+            ? std::hypot(cx1 / hit1 - cx2 / hit2, cy1 / hit1 - cy2 / hit2)
+            : 99.0;
+    std::printf("scaled SDF: mean=%.6f max=%.6f iou=%.4f area=%.4f shift=%.3f\n",
+                mean, hi, iou, area_ratio, centre_shift);
+    ok(mean < 0.06, "scaling the field and camera preserves overall shading");
+    ok(iou > 0.8, "scaled silhouette overlaps the unscaled silhouette");
+    ok(area_ratio > 0.8 && area_ratio < 1.2,
+       "scaled shape covers about the same image area");
+    ok(centre_shift < 0.5, "scaled shape stays framed in the same place");
   }
 
   // ── shared CPU math ────────────────────────────────────────────────────

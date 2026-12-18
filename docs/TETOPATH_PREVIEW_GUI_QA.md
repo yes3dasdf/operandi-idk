@@ -55,7 +55,8 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
    Mix node): the ⚠ badge names the input and the picture falls back to the
    channel's constant — never a wrong texture. Put an image on Specular Ior
    Level: the badge says its texture is not linked and the surface keeps the
-   constant F0.
+   constant F0. Put a Checker (zones 0.25 / 0.5) on Specular Ior Level
+   instead: the highlight strength follows the zones (remapped to F0).
 10. Add a Checker layer (Solid projection, Transition Width 0) to a
     material's Base Color: the tetopath picture shows the two zone colours in
     the expected cells. Repeat with a Noise layer (Fractal): tetopath's own
@@ -78,8 +79,9 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     names it and the surface stays flat (never a wrong normal). Add a
     Displacement layer with a Checker or Noise height and a non-zero
     Displacement Distance: the mesh moves the same way in both engines.
-    Switch the layer to an Image Map: the ⚠ badge says image displacement is
-    not supported and the mesh stays put. Set a zone value outside −1..1:
+    Switch the layer to an Image Map with a greyscale height: the mesh
+    moves with the height and the ⚠ badge notes tetopath reads the image's
+    red channel. Set a zone value outside −1..1:
     the badge says so and the mesh stays flat.
 15. Preview Settings (cog): with **Denoise** on and **MetalFX Denoise** off,
     the status bar names the engine's filter ("denoise: bilateral fallback:
@@ -158,6 +160,18 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     capability badge/window. Set **Step Scale** to 0.5 and render: the same
     surface (the march is slower); type 1.5: the row refuses it with a message
     and the value stays as it was.
+    **Scale check:** set **Field Scale** to 2: the march box doubles, clicking
+    the enlarged box picks the item, and the read-only line reports effective
+    scale 2 with the doubled world bounds; **Preview** renders the enlarged
+    fractal without clipping. Set **Scale Factor** (Item Transform) to 3 on one
+    axis: all three axes change together (linked uniform scale) and the
+    readout reports effective scale 6; the box, picking, Preview and a final
+    render all agree. Type an axis-only scale by unlinking first (non-uniform),
+    or rotate the item: **Properties** names the refusal, the box turns dashed,
+    and **Preview > Capabilities** reports the SDF as not rendered. Restore the
+    uniform unrotated state: it renders again. Key **Field Scale** and **Scale
+    Factor**, scrub the playhead: Preview follows both poses. Undo and
+    save/reopen keep both scale values separately.
 
 19. SDF variants and the rotating Mandelbox: add a Julia from **Add Item >
     SDF** and open its tab. Set **Variant** to Conjugate, Abs and Celtic in
@@ -455,6 +469,190 @@ Not yet driven in the GUI pass; the follow and cap are covered by
   cleaner; the normal **Samples** target is untouched. Set **Samples** below
   the cap: the cap never raises it.
 - Close the Preview during playback and reopen it: no stale frame or crash.
+
+### Item 37, tetopath graph nodes popover (2026-12-10)
+
+Not yet driven in the GUI pass; covered by
+`tetopath_graph_opens_as_a_popover_and_toggles`,
+`tetopath_layer_has_a_nodes_popover_button` and
+`shader_nodes_and_preview_lead_the_header_cluster`.
+
+- Import a tetopath `.mrx` scene as a Node Material. Its layer's
+  Properties shows the tetopath note on its own line, with **Nodes** and
+  **Show Graph** buttons on the row below (both visible in a narrow
+  Properties panel).
+- Click **Nodes**: the graph opens read-only in the Node View as a popover
+  by the button; the layout does not change and no Node View tab is
+  docked. Roll off, press Esc or click **Nodes** again to close it; the
+  circle pins it. Clicking another tetopath layer's **Nodes** swaps the
+  graph inside the open popover.
+- The graph's own Properties in the **Nodes** section has the same button.
+  `operandi.nodeMaterial.showGraph layer:<id> popover` does the same.
+- Import a tetopath `.mrx`: the layer's Properties lists the Material's
+  channels (albedo/roughness/specular/ior/transmission/coat/sheen/
+  emission…), except a channel a texture node drives. Edit one (say
+  roughness) and the Preview/F9 render changes; undo returns it. The
+  **Nodes** popover shows the same graph read-only with those inputs.
+- In that popover/panel, click a teto node: edit its channels (numbers,
+  colours, the model choice), **Add node** a Checker/Noise/Color/Image,
+  wire its output into a channel under **Connect to**, disconnect with
+  ✕, delete it — each edit undoable, the Preview reflecting the graph.
+  Dragging on the canvas from a node's output socket (right edge) onto a
+  channel socket (left edge) wires the same; the drag line follows.
+- Drag the Node View popover by its title strip past the main window's
+  edge: it tears off into a floating Node View window that can be moved
+  anywhere (another screen included) and shows the same graph; drag that
+  window's title strip back over the main window to dock it. Other
+  popovers (Items, Toolbox…) stay inside when dragged out.
+- The 3D view header's right cluster leads with **Shader Nodes** (nodes
+  icon and label) and **Pview** (eye icon and label), left of Pan: Shader Nodes pops the selected
+  layer's nodes (or the active item's material), lit while open; Preview
+  opens the Preview window and is lit while it is open. The bottom bar no
+  longer has a Preview button (Render stays).
+
+### Item 38, realistic lens and depth-aware fog (2026-12-12)
+
+Not yet driven in the GUI pass; covered by
+`the_petzval_preset_sets_the_lens_shape_in_one_step`,
+`realistic_lens_edits_round_trip_and_old_scenes_load_thin`,
+`the_realistic_lens_replaces_the_synthetic_lens`,
+`fog_becomes_a_post_layer` and `fog_note_names_the_result_or_nothing`.
+
+- A perspective camera with Depth of Field on: tick **Realistic Lens**
+  in Lens Shape. **Lens Preset** (Petzval 100mm / 85mm) is enabled;
+  **Lens Distortion**, **Seidel Aberrations** and the optical vignette
+  rows are greyed with the reason. **Apply Petzval-like** turns it on
+  with the 100mm preset in one step; undo returns to the thin lens.
+- Render (F9) or Preview with it on: the picture goes through the
+  glass (its focal length comes from the prescription). Turn Depth of
+  Field off and render again: the thin lens renders and the report
+  names why.
+- Image Processing > **Fog**: raise **Density**; Start, Fog Colour,
+  Height and Height Falloff enable. The next render fades with depth
+  and the status bar line ends with the fog result (`fog: depth`); with
+  the height falloff up it needs the position guide, which tetopath
+  resolves itself.
+
+### Item 39, AI light votes and the firefly clamp (2026-12-12)
+
+Not yet driven in the GUI pass; covered by
+`kernel_carries_light_votes_and_the_firefly_clamp`,
+`light_votes_note_names_the_counts_or_nothing`,
+`light_path_ticks_reach_the_render_settings` and the Render item's
+version-98 save/reopen tests.
+
+- Preview > **Kernel**: **Light Sampling** reads **Uniform**. **AI Light
+  Updates** and **AI Update Strength** are greyed with "Only with AI
+  light sampling".
+- Pick **AI votes**: both rows enable; change the strength (say 0.5).
+  **Firefly Clamp** at 0 is off; raise it to 25. Undo once per gesture
+  and the whole Kernel edit returns as one Render step.
+- Render a scene with 16 or more lights on **AI votes**: the status bar
+  ends with `light votes: ai: N updates, M observations` (N grows past 1
+  on longer renders). Turn **AI Light Updates** off and render again: the
+  count stays at 1 (the table builds once, then freezes). Under 16
+  lights, or on **Uniform**, the picture is unchanged and no vote line
+  appears.
+- Save and reopen the scene: the sampling choice, update toggle,
+  strength and clamp come back (native version 98); an older scene
+  loads with Uniform and no clamp.
+
+### Item 40, grading post: blur, sharpen, white balance, curve (2026-12-12)
+
+Not yet driven in the GUI pass; covered by
+`grading_rows_become_post_layers`,
+`grading_rows_round_trip_and_old_json_loads_identity`,
+`validate_refuses_out_of_range_settings`, the Preview mapping assertions
+in `light_path_ticks_reach_the_render_settings` and the version-99 case
+in `render_item`.
+
+- Image Processing > **Blur**: **Max Radius** is greyed with "Set Sigma
+  above 0 first". Raise **Sigma** (say 2.5): the radius enables; the
+  next render softens with depth-independent blur.
+- **Sharpen**: raise **Amount**; **Sigma**/**Threshold** enable. The next
+  render gains edge bite; Amount 0 restores the plain picture.
+- **White Balance**: **Manual** shows **White Point** enabled and
+  **Strength** greyed ("Only in Auto mode"); pick **Auto** and the two
+  swap. Manual with a warm white point (say 1.2, 1.0, 0.8) cools the
+  next render.
+- **Curve**: **Exposure** +1 doubles the brightness on the next render;
+  **Saturation** 0 gives black and white; each row resets with its own
+  reset, and returning every row to its default removes the layer.
+- Save and reopen: blur/sharpen/white-balance/curve settings come back
+  (native version 99); an older scene loads with every layer off.
+
+### Item 41, Bloom and Glare in tetopath (2026-12-12)
+
+Not yet driven in the GUI pass; covered by
+`bloom_and_glare_become_tetopath_layers` and the rewritten
+`post_effects_ui_tests`.
+
+- Image Processing > **Bloom**: there is no **Tint** row any more.
+  **Intensity** stops at 100 %. Tick **Bloom**, set Threshold/Intensity/
+  Radius and render again: the glow is in the rendered picture (the
+  shown finished picture does not change until the re-render).
+- **Glare**: **Streaks** now fans from **Angle** over a half circle
+  (2 is one line, 4 a fan), not a full cross. Render again to see it.
+- Save Image in PNG and in EXR: both files carry the glow/streaks as
+  rendered; Depth still saves its true numbers.
+- An older scene with Bloom on opens with the same values ticked;
+  a script-set tint still saves but no longer colours the glow.
+
+### Item 42, Lens Flare (2026-12-12)
+
+Not yet driven in the GUI pass; covered by
+`lens_flare_becomes_a_tetopath_layer`, the core range/round-trip tests,
+the version-100 ladder test and the MCP get/set/save test.
+
+- Image Processing > **Lens Flare**: there is no **Tint** row. Tick
+  **Lens Flare**, lower **Threshold** until a light or glint flares, and
+  set **Strength** (100 % is tetopath's cap) and **Extent** (0.25-4).
+  Render again: ghosts and a primary highlight appear opposite the
+  bright point, the primary taking the camera aperture's blade shape.
+- **Greyed rows**: with Lens Flare off, Threshold, Strength and Extent
+  are greyed with "Lens Flare is off" (UIC-117).
+- Save and reopen: the flare settings come back (native version 100);
+  a 99 build refuses the file with "Lens Flare settings require native
+  version 100".
+- Script: `render_settings_set` takes `lens_flare`,
+  `lens_flare_threshold`, `lens_flare_strength` and
+  `lens_flare_extent`; `render_settings_get` reports them.
+
+### Item 43, Post FX controls, denoise A/B and new post layers (2026-12-16)
+
+Not yet driven in the GUI pass (the Metal toolchain is missing on this
+machine, so no QA app build); covered by `post_effects_ui_tests`,
+`preview_and_final_settings_agree_for_post_and_denoise`,
+`preview::tests` denoise A/B tests, the core/packet/MCP tests and tetopath
+`post_smoke` (397 checks) plus `post_linear_film_smoke` (9 checks).
+
+- Image Processing and the Preview's **Post FX** palette stay editable while a
+  tool is live; only rows that depend on a layer/mode are greyed, each with
+  its reason (for example "Bloom is off", "LUT is off", "Only OIDN uses
+  Denoise Quality and Device"). With all layers off, every enable row remains
+  clickable.
+- **Warp RGB** (provisional, host CPU layer): tick it, raise **Amount** and
+  adjust **Red/Green/Blue**, **Direction** and **Smoothing**; switch **Wrap**
+  between Clamp/Repeat/Reflect. Render: channels separate according to their
+  weights, and Amount 0 / all weights 0 give the unwarped film.
+- **Curve** point rows: type `0,0 0.5,0.8 1,1` into **Master Points**; a bad
+  list (`0,0 0,0`) shows the parse error and leaves the curve unchanged.
+  Repeat for Red/Green/Blue/Hue.
+- **LUT**: **File** stays editable while off. Choose a `.cube` with
+  **Browse...** or type a path, tick **LUT**, set **Amount**, render; a
+  missing or invalid file reports its named error in the status line rather
+  than silently doing nothing.
+- **Hot Pixels** and **Clamp**: tick each and edit **Threshold** and **Max**;
+  render to see isolated spikes replaced and values clamped.
+- **Bloom/Glare**: check spread start/end, spectral glow, scale with film
+  size, angle blur and the **Tint** colour rows; tint now reaches tetopath.
+- **Preview Settings**: switch **Denoise** methods Auto/OIDN/À-trous/MetalFX
+  and test Strength/Quality/Device/Guides gating and the status line. The
+  master **Denoise** switch off leaves the scene undenoised.
+- Undo/redo and save/reopen: each edit is one Render Settings step (a drag is
+  one step); a scene with any of these rows used writes native version 101–105
+  and reopens with the same values, while a default scene keeps its older
+  version and packet.
 
 ### Phase 7 verification, outside the app (2026-12-10)
 

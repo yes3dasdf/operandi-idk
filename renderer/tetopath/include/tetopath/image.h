@@ -22,6 +22,10 @@ struct PlanImage {
   // loaders retain it rather than guessing from the expanded table.
   int channels = 4;
   std::vector<float> rgba;  // width * height * depth * 4, top-left origin
+  // The authored path this image was loaded from (empty for images built in
+  // code). The plan loader dedupes by it, so an image loaded early for the
+  // displacement bake is reused — not decoded twice — by the full load.
+  std::string path;
 };
 
 // Dispatch by extension: `.tga` (uncompressed or RLE true-color/gray), `.png`,

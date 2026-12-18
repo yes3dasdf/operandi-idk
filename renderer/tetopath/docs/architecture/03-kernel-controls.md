@@ -75,7 +75,8 @@ host node id or archive variant index is adopted.
 **Phase 4 realization:** the first implemented knob set is deliberately
 smaller and uses plain names on `KernelSettings`: `mode`, `maxDepth`, `spp`,
 `adaptive`, `adaptiveStrength`, `adaptiveMinSamples`, `giClamp`,
-`giClampValue`, `exposure`, `display`, `dither`, `ditherStrength`. `mode` is
+`giClampValue`, `clampFirefly`, `exposure`, `display`, `dither`,
+`ditherStrength`. `mode` is
 the Phase 4b channel (default `PathTracing`). Phase 4c realizes the
 adaptive-sampling family as a per-pixel luminance variance gate; the
 pixel-group and adaptive-exposure knobs remain reserved. The packet-tracing
@@ -83,12 +84,28 @@ family stays planned. Realized channels, ranges, and post-layer kinds are
 frozen in `../design/05-kernel-post.md`; the adaptive contract is in
 `../design/08-adaptive-sampling.md`.
 
+**Firefly clamp (PC6, `../design/14-quality-roadmap.md` §5):**
+`clampFirefly` is a transport knob, not the post `Clamp` layer: it bounds each
+completed path sample's Rec.709 luminance and scales RGB by the same factor,
+which preserves hue. It is distinct from `giClamp`'s indirect per-channel
+bound and is default-off (`0`), so it never changes an existing image.
+
 **Neural radiance cache (S2a, `../design/43-neural-lights-ane.md` §5):**
 `nrc.enabled` bool (default off), `nrc.warmup_spp` int (default 64), and
 `nrc.online_training` bool (default off) are realized on the CPU oracle. The
 three channels mirror the reference product's public knobs. The Metal backend
 rejects an enabled cache with a named error rather than ignoring it, and the
 default off value keeps every existing image unchanged.
+
+**Light importance votes (S1, `../design/43-neural-lights-ane.md` §4):**
+`light.sampling` (`uniform` default, `ai`), `light.ai_update` bool, and
+`light.ai_update_strength` percent in `(0, 1]` are realized on both the CPU
+oracle and the Metal transport (S1b: kernel ring writes through the
+consolidated argument buffer, host fold between serialized batches).
+The vote is the observed per-light NEE contribution luminance, not the emitted
+luminance, so occlusion moves the CDF; scenes below 16 lights keep the power
+CDF in both modes, and the default `uniform` keeps every existing image
+unchanged.
 
 ## 4. Module plan
 

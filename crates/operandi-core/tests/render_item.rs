@@ -2,7 +2,7 @@
 //! old-scene values, Denoise on the Final Color output (RI-Q05), the frame
 //! size and the camera override, invalid values, undo and save/reopen.
 use operandi_core::camera_light_defaults::RENDER_FRAME;
-use operandi_core::render_settings::{Caustics, DirectCaustics, RenderSettings};
+use operandi_core::render_settings::{Caustics, DirectCaustics, LightSampling, RenderSettings};
 use operandi_core::*;
 
 /// What `Operandi::initialize_new_document` builds.
@@ -96,7 +96,12 @@ fn every_row_saves_and_reopens() {
         path_termination_power: 3.5,
         adaptive_min_samples: 48,
         ray_cone_filtering: true,
+        light_sampling: LightSampling::Ai,
+        light_ai_update: false,
+        light_ai_update_strength: 0.5,
+        clamp_firefly: 25.0,
         post: Default::default(),
+        denoise_settings: Default::default(),
         // The legacy renderer fields are read-only: an older scene's are
         // never written back (render_settings.rs).
         renderer: String::new(),
@@ -105,7 +110,7 @@ fn every_row_saves_and_reopens() {
     e.dispatch(Command::SetRenderSettings(settings.clone()))
         .unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();
-    assert_eq!(version(&bytes), 93);
+    assert_eq!(version(&bytes), 98);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(back.render, settings);
     assert_eq!(back, e.scene);
@@ -140,6 +145,25 @@ fn only_old_rows_keep_an_older_version_and_new_rows_need_36() {
     e.scene.render.film_scale = 1;
     e.scene.render.ray_cone_filtering = true;
     assert_eq!(version(&persistence::encode(&e.scene).unwrap()), 93);
+    // The light-vote rows are newer still.
+    e.scene.render.light_sampling = LightSampling::Ai;
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 98);
+    let err = persistence::decode(&as_version(&bytes, 97)).unwrap_err();
+    assert!(err.contains("version 98"), "{err}");
+    // The grading post rows are newer still.
+    e.scene.render.post.blur_sigma = 2.0;
+    e.scene.render.post.white_balance_mode = operandi_core::post_effects::WhiteBalanceMode::Auto;
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 99);
+    let err = persistence::decode(&as_version(&bytes, 98)).unwrap_err();
+    assert!(err.contains("version 99"), "{err}");
+    // The Lens Flare post rows are newer still.
+    e.scene.render.post.lens_flare.enabled = true;
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 100);
+    let err = persistence::decode(&as_version(&bytes, 99)).unwrap_err();
+    assert!(err.contains("version 100"), "{err}");
 }
 
 #[test]
@@ -153,6 +177,10 @@ fn tetopath_kernel_rows_stay_out_of_files_at_their_defaults() {
         "path_termination_power",
         "adaptive_min_samples",
         "ray_cone_filtering",
+        "light_sampling",
+        "light_ai_update",
+        "light_ai_update_strength",
+        "clamp_firefly",
     ] {
         assert!(
             render.get(key).is_none(),
@@ -217,6 +245,22 @@ fn invalid_values_are_refused_and_leave_the_scene() {
         },
         RenderSettings {
             adaptive_min_samples: 1,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            light_ai_update_strength: 0.0,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            light_ai_update_strength: 1.5,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            clamp_firefly: -1.0,
+            ..e.scene.render.clone()
+        },
+        RenderSettings {
+            clamp_firefly: f64::NAN,
             ..e.scene.render.clone()
         },
     ] {

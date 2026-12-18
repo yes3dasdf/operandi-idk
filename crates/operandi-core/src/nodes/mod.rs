@@ -11,3 +11,4 @@ pub mod node_view_board;
 pub mod node_view_commands;
 pub mod node_view_settings;
 pub mod tetograph;
+pub mod tetograph_catalog;

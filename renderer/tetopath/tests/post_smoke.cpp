@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "tetopath/demo.h"
@@ -112,7 +113,7 @@ int main() {
     ok(p.exposure == 1.0 && p.display == "sRGB", "default exposure/display");
     ok(!p.denoise && !p.hot_pixels && !p.clamp && !p.bloom && !p.glare &&
            !p.chroma_aberration && !p.vignette && !p.lens_flare && !p.dither &&
-           !p.blur && !p.sharpen,
+           !p.blur && !p.sharpen && !p.fog,
        "all post layers default off");
     ok(p.flare_extent == kFlareDefaultExtent && p.flare_aperture_blades == 0 &&
            p.flare_aperture_aspect == 1.0,
@@ -178,7 +179,7 @@ int main() {
     // The honesty gates.
     Scene bad = s;
     reindex(bad);
-    bad.get(1)->channel("display") = cstr("Filmic");
+    bad.get(1)->channel("display") = cstr("Bogus");
     PostSettings ignored;
     ok(!build_post_settings(bad, &ignored, &err), "unknown display fails");
     Scene dup = s;
@@ -393,6 +394,90 @@ int main() {
     apply_post_float(film.data(), 2, 1, s, pass.data());
     ok(std::memcmp(film.data(), pass.data(), film.size() * sizeof(float)) == 0,
        "post-off identity leaves the raw film unchanged");
+  }
+
+  // 5b — PC5 display variants: canonical parse, published anchors, and the
+  // per-pixel dispatch (AgX is RGB-coupled, unlike the scalar transforms).
+  {
+    for (const auto& spell : {"srgb709", "SRGB709", "filmic", "AgX", "agx"}) {
+      Scene s;
+      auto& ks = s.add(1, "KernelSettings", "kernel");
+      ks.channel("display") = cstr(spell);
+      reindex(s);
+      PostSettings p;
+      std::string err;
+      ok(build_post_settings(s, &p, &err),
+         "PC5: display spelling parses");
+      const std::string want = std::string(spell) == "srgb709" ||
+                                       std::string(spell) == "SRGB709"
+                                   ? "sRGB709"
+                               : std::string(spell) == "filmic" ? "Filmic"
+                                                                : "AgX";
+      ok(p.display == want, "PC5: display canonicalizes");
+    }
+
+    ok(srgb709_encode(0.0) == 0.0 && near(srgb709_encode(0.0031308), 0.04045, 1e-4) &&
+           near(srgb709_encode(0.18), 0.461356, 1e-4) &&
+           near(srgb709_encode(1.0), 1.0, 1e-6),
+       "PC5: piecewise IEC sRGB709 anchors");
+    ok(std::pow(0.18, 1.0 / 2.2) < srgb709_encode(0.18),
+       "PC5: sRGB709 is distinct from the legacy 1/2.2 power");
+    ok(filmic_encode(0.0) == 0.0 && near(filmic_encode(0.18), 0.067110, 1e-4) &&
+           near(filmic_encode(1.0), 0.304301, 1e-4) &&
+           near(filmic_encode(11.2), 1.0, 1e-6),
+       "PC5: Hable filmic fit anchors");
+    const Vec3 agx_mid = agx_encode_rgb({0.18, 0.18, 0.18});
+    const Vec3 agx_one = agx_encode_rgb({1.0, 1.0, 1.0});
+    ok(near(agx_mid.x, 0.4592, 0.005) && near(agx_mid.y, 0.4591, 0.005) &&
+           near(agx_mid.z, 0.4591, 0.005),
+       "PC5: AgX middle-grey anchor");
+    ok(near(agx_one.x, 0.8374, 0.005) && near(agx_one.y, 0.8373, 0.005) &&
+           near(agx_one.z, 0.8372, 0.005),
+       "PC5: AgX white anchor");
+    ok(agx_encode_rgb({0.0, 0.0, 0.0}).x == 0.0,
+       "PC5: AgX maps black to black");
+
+    for (const char* name : {"sRGB709", "Filmic"}) {
+      double prev = -1.0;
+      bool monotonic = true;
+      for (double x = 0.0; x <= 10.0; x += 0.25) {
+        const double y = std::string(name) == "sRGB709" ? srgb709_encode(x)
+                                                         : filmic_encode(x);
+        if (y + 1e-9 < prev) monotonic = false;
+        prev = y;
+      }
+      ok(monotonic, "PC5: scalar display transform is monotonic");
+    }
+    // AgX is channel-coupled and clamps to the display gamut; beyond white it
+    // deliberately rolls highlights off, so only the display range is
+    // monotonic. It must still stay inside [0, 1] for over-range input.
+    {
+      double prev = -1.0;
+      bool monotonic = true, bounded = true;
+      for (double x = 0.0; x <= 10.0; x += 0.25) {
+        const Vec3 v = agx_encode_rgb({x, x, x});
+        const double y = 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z;
+        if (x <= 1.0 && y + 1e-9 < prev) monotonic = false;
+        if (v.x < 0.0 || v.x > 1.0 || v.y < 0.0 || v.y > 1.0 ||
+            v.z < 0.0 || v.z > 1.0)
+          bounded = false;
+        prev = y;
+      }
+      ok(monotonic && bounded, "PC5: AgX is bounded with highlight roll-off");
+    }
+
+    const int w = 2, h = 1;
+    const std::vector<float> film = {0.18f, 0.18f, 0.18f, 1.0f, 1.0f, 1.0f};
+    for (const auto& pair : {std::pair<const char*, double>{"sRGB709", 0.461356},
+                             {"Filmic", 0.067110},
+                             {"AgX", 0.4592}}) {
+      PostSettings p;
+      p.display = pair.first;
+      std::vector<float> out(film.size());
+      apply_post_float(film.data(), w, h, p, out.data());
+      ok(near(out[0], pair.second, 0.005),
+         "PC5: the post pipeline dispatches the named display");
+    }
   }
 
   // 6 — clamp.
@@ -1361,6 +1446,259 @@ int main() {
        "PC2: gamma 2 squares the pixel value");
   }
 
+  // 8l — PC8 imager authoring: WhiteBalance auto (grey-world, strength,
+  // picker core) and Curve control-point/hue curves. Defaults stay exact
+  // identities; malformed point lists and modes fail by name (design/14 §5).
+  {
+    // Grey-world gains on a constant (0.5, 1, 2) film preserve luma 0.9659.
+    const double luma = 0.2126 * 0.5 + 0.7152 * 1.0 + 0.0722 * 2.0;
+    std::vector<float> tinted(27);
+    for (size_t i = 0; i + 2 < tinted.size(); i += 3) {
+      tinted[i] = 0.5f;
+      tinted[i + 1] = 1.0f;
+      tinted[i + 2] = 2.0f;
+    }
+    const Vec3 gain = auto_white_balance_gain(tinted.data(), 9, 1.0);
+    ok(near(gain.x, luma / 0.5, 1e-9) && near(gain.y, luma / 1.0, 1e-9) &&
+           near(gain.z, luma / 2.0, 1e-9),
+       "PC8: auto gains map channel means to their luma");
+    const Vec3 half = auto_white_balance_gain(tinted.data(), 9, 0.5);
+    ok(near(half.x, std::sqrt(luma / 0.5), 1e-9) &&
+           near(half.y, std::sqrt(luma), 1e-9) &&
+           near(half.z, std::sqrt(luma / 2.0), 1e-9),
+       "PC8: auto strength raises the gains toward 1");
+    const Vec3 none = auto_white_balance_gain(tinted.data(), 9, 0.0);
+    ok(none.x == 1.0 && none.y == 1.0 && none.z == 1.0,
+       "PC8: auto strength 0 is the identity gain");
+    const std::vector<float> zeros(27, 0.0f);
+    const Vec3 zero_gain = auto_white_balance_gain(zeros.data(), 9, 1.0);
+    ok(zero_gain.x == 1.0 && zero_gain.y == 1.0 && zero_gain.z == 1.0,
+       "PC8: a zero frame has no auto estimate");
+    const std::vector<float> grey = constant_image(3, 3, 0.4f);
+    const Vec3 grey_gain = auto_white_balance_gain(grey.data(), 9, 1.0);
+    ok(grey_gain.x == 1.0 && grey_gain.y == 1.0 && grey_gain.z == 1.0,
+       "PC8: a neutral frame is already balanced");
+
+    // Picker core: neighbourhood average, frame-edge clipping, degenerate.
+    const int pw = 5, ph = 5;
+    std::vector<float> ramp(size_t(pw) * ph * 3);
+    for (int y = 0; y < ph; ++y)
+      for (int x = 0; x < pw; ++x) {
+        const size_t i = (size_t(y) * pw + x) * 3;
+        ramp[i] = float(x);
+        ramp[i + 1] = float(y);
+        ramp[i + 2] = 1.0f;
+      }
+    const Vec3 picked = pick_white_point(ramp.data(), pw, ph, 2, 2, 1);
+    ok(near(picked.x, 2.0, 1e-9) && near(picked.y, 2.0, 1e-9) &&
+           near(picked.z, 1.0, 1e-9),
+       "PC8: the picker averages its neighbourhood");
+    const Vec3 corner = pick_white_point(ramp.data(), pw, ph, 0, 0, 2);
+    ok(near(corner.x, 1.0, 1e-9) && near(corner.y, 1.0, 1e-9),
+       "PC8: the picker clips to the frame edge");
+    const Vec3 outside = pick_white_point(ramp.data(), pw, ph, -10, -10, 1);
+    ok(outside.x == 1.0 && outside.y == 1.0 && outside.z == 1.0,
+       "PC8: an out-of-frame pick is the identity");
+    const Vec3 black_pick = pick_white_point(zeros.data(), 3, 3, 1, 1, 1);
+    ok(black_pick.x == 1.0 && black_pick.y == 1.0 && black_pick.z == 1.0,
+       "PC8: a black pick is the identity");
+
+    // Manual mode still defaults; auto mode and its strength parse and gate.
+    Scene auto_wb;
+    auto& aw = auto_wb.add(1, "WhiteBalance", "white");
+    aw.channel("mode") = cstr("auto");
+    aw.channel("strength") = cflt(0.25);
+    reindex(auto_wb);
+    PostSettings ap;
+    std::string err;
+    ok(build_post_settings(auto_wb, &ap, &err) && ap.white_balance &&
+           ap.white_balance_mode == "auto" &&
+           near(ap.white_balance_strength, 0.25, 1e-12),
+       "PC8: auto mode and strength parse");
+    Scene bad_mode;
+    bad_mode.add(1, "WhiteBalance", "white").channel("mode") = cstr("eyeball");
+    reindex(bad_mode);
+    PostSettings bd;
+    ok(!build_post_settings(bad_mode, &bd, &err), "PC8: an unknown mode fails");
+    Scene bad_strength;
+    bad_strength.add(1, "WhiteBalance", "white").channel("strength") =
+        cflt(1.5);
+    reindex(bad_strength);
+    ok(!build_post_settings(bad_strength, &bd, &err),
+       "PC8: strength above 1 fails");
+
+    const int w = 9, h = 9;
+    PostSettings off;
+    off.display = "Linear";
+    // Auto pixel: the tinted constant neutralises to its own luma.
+    PostSettings auto_on = off;
+    auto_on.white_balance = true;
+    auto_on.white_balance_mode = "auto";
+    PostWorkspace ws;
+    std::vector<float> neutralized(tinted.size());
+    apply_post_float(tinted.data(), 3, 3, auto_on, neutralized.data(), &ws);
+    ok(ws.white_balance_status == "auto", "PC8: auto status names the run");
+    bool neutral_ok = true;
+    for (size_t i = 0; i + 2 < neutralized.size(); i += 3) {
+      neutral_ok = neutral_ok && near(neutralized[i], luma, 1e-6) &&
+                   near(neutralized[i + 1], luma, 1e-6) &&
+                   near(neutralized[i + 2], luma, 1e-6);
+    }
+    ok(neutral_ok, "PC8: auto maps the film mean to neutral luma");
+    // Strength 0 and a zero frame are exact identities with named status.
+    PostSettings auto_off = auto_on;
+    auto_off.white_balance_strength = 0.0;
+    std::vector<float> plain_tinted(tinted.size());
+    PostSettings plain_settings = off;
+    plain_settings.display = "Linear";
+    apply_post_float(tinted.data(), 3, 3, plain_settings,
+                     plain_tinted.data());
+    std::vector<float> unchanged(tinted.size());
+    apply_post_float(tinted.data(), 3, 3, auto_off, unchanged.data(), &ws);
+    ok(unchanged == plain_tinted && ws.white_balance_status ==
+                                        "identity (strength 0)",
+       "PC8: auto strength 0 is bit-identical and named");
+    std::vector<float> zero_out(zeros.size());
+    apply_post_float(zeros.data(), 3, 3, auto_on, zero_out.data(), &ws);
+    ok(zero_out == zeros &&
+           ws.white_balance_status == "identity (neutral or zero frame)",
+       "PC8: auto on a zero frame is a named identity");
+
+    // Point-list parsing: valid, empty, malformed, non-monotonic, cap.
+    std::vector<CurvePoint> pts;
+    ok(parse_curve_points("", &pts, &err) && pts.empty(),
+       "PC8: an empty point list parses empty");
+    ok(parse_curve_points("0,0 0.5,0.8 1,1", &pts, &err) && pts.size() == 3 &&
+           near(pts[1].x, 0.5, 1e-12) && near(pts[1].y, 0.8, 1e-12),
+       "PC8: point pairs parse");
+    ok(!parse_curve_points("0,0 0.5", &pts, &err),
+       "PC8: a token without a comma fails");
+    ok(!parse_curve_points("0,0 0,1", &pts, &err),
+       "PC8: non-increasing x fails");
+    ok(!parse_curve_points("a,b", &pts, &err), "PC8: non-numeric points fail");
+    std::string many;
+    for (int i = 0; i <= kCurveMaxPoints; ++i) {
+      many += std::to_string(i) + "," + std::to_string(i) + " ";
+    }
+    ok(!parse_curve_points(many, &pts, &err), "PC8: the point cap fails");
+
+    // Evaluation: identity when empty, linear between, flat past the ends.
+    const std::vector<CurvePoint> ramp_pts{{0.0, 0.0}, {1.0, 2.0}};
+    pts.clear();
+    ok(near(eval_curve_points(pts, 0.3), 0.3, 1e-12),
+       "PC8: an empty curve is the identity");
+    ok(near(eval_curve_points(ramp_pts, 0.5), 1.0, 1e-12),
+       "PC8: the curve interpolates linearly");
+    ok(near(eval_curve_points(ramp_pts, 2.0), 2.0, 1e-12) &&
+           near(eval_curve_points(ramp_pts, -1.0), 0.0, 1e-12),
+       "PC8: the curve is flat past its ends");
+    const std::vector<CurvePoint> offset_pts{{0.5, 2.0}, {1.0, 3.0}};
+    ok(near(eval_curve_points(offset_pts, 0.0), 2.0, 1e-12),
+       "PC8: the left end holds its y value");
+
+    // Hue rotation: primaries cycle, achromatic and HDR scale are preserved.
+    const Vec3 red{1.0, 0.0, 0.0};
+    const Vec3 green = hue_shift_rgb(red, 120.0);
+    ok(near(green.x, 0.0, 1e-9) && near(green.y, 1.0, 1e-9) &&
+           near(green.z, 0.0, 1e-9),
+       "PC8: +120 degrees sends red to green");
+    const Vec3 blue = hue_shift_rgb(red, -120.0);
+    ok(near(blue.x, 0.0, 1e-9) && near(blue.y, 0.0, 1e-9) &&
+           near(blue.z, 1.0, 1e-9),
+       "PC8: -120 degrees sends red to blue");
+    const Vec3 grey_px = hue_shift_rgb({0.5, 0.5, 0.5}, 120.0);
+    ok(grey_px.x == 0.5 && grey_px.y == 0.5 && grey_px.z == 0.5,
+       "PC8: achromatic pixels do not shift");
+    const Vec3 hdr = hue_shift_rgb({2.0, 0.0, 0.0}, 120.0);
+    ok(near(hdr.x, 0.0, 1e-9) && near(hdr.y, 2.0, 1e-9),
+       "PC8: hue shifts preserve HDR scale");
+    const Vec3 mixed{0.8, 0.2, 0.1};
+    const Vec3 round_trip = hue_shift_rgb(hue_shift_rgb(mixed, 90.0), -90.0);
+    ok(near(round_trip.x, mixed.x, 1e-6) && near(round_trip.y, mixed.y, 1e-6) &&
+           near(round_trip.z, mixed.z, 1e-6),
+       "PC8: hue shifts round-trip");
+    ok(hue_shift_rgb(red, 0.0).x == 1.0, "PC8: a zero hue shift is exact");
+
+    // Curve settings: point channels parse; ranges and syntax gate by name.
+    Scene curve_scene;
+    auto& cv = curve_scene.add(1, "Curve", "curve");
+    cv.channel("points") = cstr("0,0 1,2");
+    cv.channel("redPoints") = cstr("0,0 1,3");
+    cv.channel("huePoints") = cstr("0,120 360,120");
+    reindex(curve_scene);
+    PostSettings cp;
+    ok(build_post_settings(curve_scene, &cp, &err) && cp.curve &&
+           cp.curve_points.size() == 2 &&
+           near(cp.curve_points[1].y, 2.0, 1e-12) &&
+           cp.curve_red.size() == 2 && near(cp.curve_red[1].y, 3.0, 1e-12) &&
+           cp.curve_hue.size() == 2 && near(cp.curve_hue[0].y, 120.0, 1e-12),
+       "PC8: control-point channels parse");
+    Scene curve_defaults;
+    curve_defaults.add(1, "Curve", "curve");
+    reindex(curve_defaults);
+    PostSettings cd;
+    ok(build_post_settings(curve_defaults, &cd, &err) && cd.curve_points.empty() &&
+           cd.curve_red.empty() && cd.curve_green.empty() &&
+           cd.curve_blue.empty() && cd.curve_hue.empty(),
+       "PC8: point lists default to empty");
+    const auto bad_curve = [&err](const char* channel, const char* value) {
+      Scene bad;
+      bad.add(1, "Curve", "curve").channel(channel) = cstr(value);
+      reindex(bad);
+      PostSettings out;
+      return !build_post_settings(bad, &out, &err);
+    };
+    ok(bad_curve("huePoints", "400,10"), "PC8: hue x above 360 fails");
+    ok(bad_curve("huePoints", "0,999"), "PC8: hue shift above 360 fails");
+    ok(bad_curve("points", "0,-1"), "PC8: a negative master y fails");
+    ok(bad_curve("points", "0,0 0,1"), "PC8: non-monotonic build points fail");
+
+    // Pixels: master curve, per-channel curve, hue curve, and defaults.
+    const std::vector<float> flat = constant_image(w, h, 0.5f);
+    std::vector<float> plain(flat.size());
+    apply_post_float(flat.data(), w, h, off, plain.data());
+    PostSettings default_curve = off;
+    default_curve.curve = true;
+    std::vector<float> same(flat.size());
+    apply_post_float(flat.data(), w, h, default_curve, same.data());
+    ok(same == plain, "PC8: curve defaults are bit-identical");
+
+    PostSettings master = off;
+    master.curve = true;
+    master.curve_points = ramp_pts;
+    std::vector<float> mastered(flat.size());
+    apply_post_float(flat.data(), w, h, master, mastered.data());
+    ok(near(mastered[0], 1.0, 1e-6) && near(mastered[1], 1.0, 1e-6),
+       "PC8: the master curve maps 0.5 to 1.0");
+
+    PostSettings per_channel = off;
+    per_channel.curve = true;
+    per_channel.curve_red = ramp_pts;
+    std::vector<float> tinted_out(tinted.size());
+    apply_post_float(tinted.data(), 3, 3, per_channel, tinted_out.data());
+    ok(near(tinted_out[0], 1.0, 1e-6) && near(tinted_out[1], 1.0, 1e-6) &&
+           near(tinted_out[2], 2.0, 1e-6),
+       "PC8: a red curve leaves green and blue alone");
+
+    PostSettings hue_on = off;
+    hue_on.curve = true;
+    hue_on.curve_hue = {{0.0, 120.0}, {360.0, 120.0}};
+    const std::vector<float> red_img = constant_image(3, 3, 0.0f);
+    std::vector<float> red_copy = red_img;
+    for (size_t i = 0; i + 2 < red_copy.size(); i += 3) red_copy[i] = 1.0f;
+    std::vector<float> greened(red_copy.size());
+    apply_post_float(red_copy.data(), 3, 3, hue_on, greened.data());
+    ok(near(greened[0], 0.0, 1e-6) && near(greened[1], 1.0, 1e-6) &&
+           near(greened[2], 0.0, 1e-6),
+       "PC8: the hue curve rotates red to green");
+    PostSettings hue_identity = off;
+    hue_identity.curve = true;
+    hue_identity.curve_hue = {{0.0, 0.0}, {360.0, 0.0}};
+    std::vector<float> unshifted(red_copy.size());
+    apply_post_float(red_copy.data(), 3, 3, hue_identity, unshifted.data());
+    ok(unshifted == red_copy, "PC8: a zero hue curve is bit-identical");
+  }
+
   // 8j — PC3 `.cube` LUT: text reader, 1D/3D interpolation, domain mapping,
   // amount identity, and the plan gates. The reader accepts the Resolve/Iridas
   // form and the layer runs after Curve with `amount = 0` as the identity.
@@ -1514,6 +1852,191 @@ int main() {
     std::remove(path.c_str());
   }
 
+  // 8k — PC4 depth-aware fog: parse gates, the depth-0 background rule,
+  // density/start monotonicity, the linear in-scatter blend, and the named
+  // identity when no depth plane is supplied.
+  {
+    Scene s;
+    auto& f = s.add(1, "Fog", "fog");
+    f.channel("color") = cvec3(1.0, 0.0, 0.0);
+    f.channel("density") = cflt(0.2);
+    f.channel("start") = cflt(0.5);
+    reindex(s);
+    PostSettings p;
+    std::string err;
+    ok(build_post_settings(s, &p, &err), "PC4: fog settings build");
+    ok(p.fog && near(p.fog_color.x, 1.0, 1e-12) &&
+           near(p.fog_color.y, 0.0, 1e-12) &&
+           near(p.fog_density, 0.2, 1e-12) && near(p.fog_start, 0.5, 1e-12),
+       "PC4: fog color/density/start parse");
+    ok(post_requires_depth(p), "PC4: a non-zero density requires depth");
+
+    Scene defaults;
+    defaults.add(1, "Fog", "fog");
+    reindex(defaults);
+    PostSettings d;
+    ok(build_post_settings(defaults, &d, &err) && d.fog &&
+           d.fog_density == 0.0 && d.fog_start == 0.0 &&
+           d.fog_height == 0.0 && d.fog_height_falloff == 0.0,
+       "PC4: fog defaults to the identity");
+    ok(!post_requires_depth(d), "PC4: density 0 does not require depth");
+    ok(!post_requires_position(d),
+       "PC7: height falloff is off by default");
+
+    Scene height_scene;
+    auto& hf = height_scene.add(1, "Fog", "fog");
+    hf.channel("density") = cflt(0.1);
+    hf.channel("height") = cflt(2.5);
+    hf.channel("heightFalloff") = cflt(3.0);
+    reindex(height_scene);
+    PostSettings hp;
+    ok(build_post_settings(height_scene, &hp, &err) &&
+           near(hp.fog_height, 2.5, 1e-12) &&
+           near(hp.fog_height_falloff, 3.0, 1e-12),
+       "PC7: fog height/heightFalloff parse");
+    ok(post_requires_position(hp),
+       "PC7: a positive height falloff requires the position guide");
+
+    Scene dup;
+    dup.add(1, "Fog", "a");
+    dup.add(2, "Fog", "b");
+    reindex(dup);
+    ok(!build_post_settings(dup, &d, &err), "PC4: duplicate Fog fails");
+    Scene bad_density;
+    bad_density.add(1, "Fog", "fog").channel("density") = cflt(-1.0);
+    reindex(bad_density);
+    ok(!build_post_settings(bad_density, &d, &err),
+       "PC4: negative density fails");
+    Scene bad_start;
+    bad_start.add(1, "Fog", "fog").channel("start") = cflt(-1.0);
+    reindex(bad_start);
+    ok(!build_post_settings(bad_start, &d, &err), "PC4: negative start fails");
+    Scene bad_color;
+    bad_color.add(1, "Fog", "fog").channel("color") = cvec3(-0.1, 1.0, 1.0);
+    reindex(bad_color);
+    ok(!build_post_settings(bad_color, &d, &err),
+       "PC4: negative fog color fails");
+    Scene bad_height_falloff;
+    bad_height_falloff.add(1, "Fog", "fog").channel("heightFalloff") =
+        cflt(-1.0);
+    reindex(bad_height_falloff);
+    ok(!build_post_settings(bad_height_falloff, &d, &err),
+       "PC7: negative heightFalloff fails");
+    Scene bad_height;
+    bad_height.add(1, "Fog", "fog").channel("height") = cflt(2.0e6);
+    reindex(bad_height);
+    ok(!build_post_settings(bad_height, &d, &err),
+       "PC7: height outside the accepted range fails");
+
+    const int w = 3, h = 1;
+    std::vector<float> film(9, 0.25f);
+    PostSettings fog;
+    fog.display = "Linear";
+    fog.fog = true;
+    fog.fog_color = Vec3{1.0, 0.0, 0.0};
+    fog.fog_density = 0.2;
+    std::vector<float> depth = {0.0f, 2.0f, 5.0f};
+    AtrousGuides guides;
+    guides.depth = depth.data();
+    guides.width = w;
+    guides.height = h;
+    PostWorkspace ws;
+    std::vector<float> out(film.size());
+    apply_post_float(film.data(), w, h, fog, &guides, out.data(), &ws);
+    const double t2 = std::exp(-0.2 * 2.0);
+    const double t5 = std::exp(-0.2 * 5.0);
+    ok(out[0] == 0.25f, "PC4: depth 0 stays unfogged");
+    ok(near(out[3], 0.25 * t2 + 1.0 * (1.0 - t2), 1e-6),
+       "PC4: the fogged pixel blends toward the in-scatter color");
+    ok(near(out[6], 0.25 * t5 + 1.0 * (1.0 - t5), 1e-6),
+       "PC4: farther depth has lower transmittance");
+    ok(out[6] > out[3],
+       "PC4: the fog load grows with distance");
+    ok(ws.fog_status == "depth", "PC4: the status names the depth path");
+
+    PostSettings zero = fog;
+    zero.fog_density = 0.0;
+    std::vector<float> ident(film.size());
+    apply_post_float(film.data(), w, h, zero, &guides, ident.data());
+    ok(ident == film, "PC4: density 0 is bit-identical");
+
+    PostSettings gated = fog;
+    gated.fog_start = 10.0;
+    std::vector<float> gated_out(film.size());
+    apply_post_float(film.data(), w, h, gated, &guides, gated_out.data());
+    ok(gated_out == film, "PC4: start beyond the depth is the identity");
+
+    PostWorkspace plain_ws;
+    std::vector<float> no_guides(film.size());
+    apply_post_float(film.data(), w, h, fog, no_guides.data(), &plain_ws);
+    ok(no_guides == film, "PC4: a missing depth plane is the identity");
+    ok(plain_ws.fog_status.find("depth guide unavailable") != std::string::npos,
+       "PC4: a missing depth plane is named in the status");
+
+    AtrousGuides mismatched;
+    mismatched.depth = depth.data();
+    mismatched.width = w + 1;
+    mismatched.height = h;
+    PostWorkspace mismatch_ws;
+    std::vector<float> mismatch(film.size());
+    apply_post_float(film.data(), w, h, fog, &mismatched, mismatch.data(),
+                     &mismatch_ws);
+    ok(mismatch == film && mismatch_ws.fog_status.find("unavailable") !=
+                               std::string::npos,
+       "PC4: a mismatched guide stays identity and names it");
+
+    // PC7 height falloff: same depth, higher hit height -> less fog. The
+    // position plane supplies world Y; a missing plane stays a named identity.
+    PostSettings hfog = fog;
+    hfog.fog_height = 0.0;
+    hfog.fog_height_falloff = 5.0;
+    std::vector<float> hdepth = {2.0f, 2.0f, 5.0f};
+    std::vector<float> hposition = {0.0f, 0.0f, 0.0f,    // base height
+                                    0.0f, 10.0f, 0.0f,  // high hit
+                                    0.0f, 0.0f, 0.0f};
+    AtrousGuides height_guides;
+    height_guides.depth = hdepth.data();
+    height_guides.position = hposition.data();
+    height_guides.width = w;
+    height_guides.height = h;
+    PostWorkspace height_ws;
+    std::vector<float> height_out(film.size());
+    apply_post_float(film.data(), w, h, hfog, &height_guides, height_out.data(),
+                     &height_ws);
+    ok(near(height_out[0], 1.0 - 0.75 * std::exp(-0.2 * 2.0), 1e-6),
+       "PC7: the base height matches the distance fog");
+    ok(height_ws.fog_status == "depth+height",
+       "PC7: the status names the height path");
+
+    // The same depth at base height vs 10 world units up: the higher pixel is
+    // closer to the unfogged film (0.25) than the base pixel.
+    ok(height_out[3] < height_out[0],
+       "PC7: a higher hit transmits more light at equal depth");
+
+    PostSettings no_height = hfog;
+    no_height.fog_height_falloff = 0.0;
+    PostWorkspace no_height_ws;
+    std::vector<float> no_height_out(film.size());
+    apply_post_float(film.data(), w, h, no_height, &guides, no_height_out.data(),
+                     &no_height_ws);
+    ok(no_height_out == out,
+       "PC7: heightFalloff 0 is the exact PC4 identity");
+
+    AtrousGuides missing_position;
+    missing_position.depth = hdepth.data();
+    missing_position.width = w;
+    missing_position.height = h;
+    PostWorkspace missing_position_ws;
+    std::vector<float> missing_position_out(film.size());
+    apply_post_float(film.data(), w, h, hfog, &missing_position,
+                     missing_position_out.data(), &missing_position_ws);
+    ok(missing_position_out == film,
+       "PC7: a missing position plane is the identity");
+    ok(missing_position_ws.fog_status.find("position guide unavailable") !=
+           std::string::npos,
+       "PC7: a missing position plane is named in the status");
+  }
+
   // 9 — lens flare adds energy only when enabled.
   {
     const int w = 24, h = 16;
@@ -1593,6 +2116,387 @@ int main() {
     ok(cleaned[center] < 0.3f, "hot-pixel removal replaces a bright spike");
   }
 
+  // 10b — PFX-3 provisional Warp RGB: helper contract, item parse gates,
+  // identity at off / amount 0 / all weights 0, single-channel separation,
+  // rotation, smoothing, wrap edges, determinism and workspace reuse.
+  {
+    // Helpers: wrap parsing and coordinate mapping.
+    WarpWrap wrap = WarpWrap::Clamp;
+    ok(parse_warp_wrap("clamp", &wrap) && wrap == WarpWrap::Clamp,
+       "PFX-3: clamp wrap parses");
+    ok(parse_warp_wrap("REPEAT", &wrap) && wrap == WarpWrap::Repeat,
+       "PFX-3: repeat wrap parses case-insensitively");
+    ok(parse_warp_wrap("Reflect", &wrap) && wrap == WarpWrap::Reflect,
+       "PFX-3: reflect wrap parses");
+    ok(!parse_warp_wrap("mirror", &wrap), "PFX-3: unknown wrap is rejected");
+    ok(!parse_warp_wrap("clamp", nullptr), "PFX-3: null wrap out is safe");
+
+    ok(warp_wrap_coordinate(-2.0, 5, WarpWrap::Clamp) == 0.0,
+       "PFX-3: clamp maps below-range to 0");
+    ok(warp_wrap_coordinate(10.0, 5, WarpWrap::Clamp) == 4.0,
+       "PFX-3: clamp maps above-range to span");
+    ok(near(warp_wrap_coordinate(5.0, 5, WarpWrap::Repeat), 1.0, 1e-12),
+       "PFX-3: repeat wraps past the span");
+    ok(near(warp_wrap_coordinate(-1.0, 5, WarpWrap::Repeat), 3.0, 1e-12),
+       "PFX-3: repeat wraps negative coordinates");
+    ok(near(warp_wrap_coordinate(5.0, 5, WarpWrap::Reflect), 3.0, 1e-12),
+       "PFX-3: reflect mirrors past the span");
+    ok(near(warp_wrap_coordinate(-1.0, 5, WarpWrap::Reflect), 1.0, 1e-12),
+       "PFX-3: reflect mirrors negative coordinates");
+    ok(warp_wrap_coordinate(1.5, 1, WarpWrap::Repeat) == 0.0,
+       "PFX-3: a one-pixel span has no wrap");
+    ok(warp_wrap_coordinate(std::nan(""), 5, WarpWrap::Repeat) == 0.0,
+       "PFX-3: non-finite coordinates land at 0");
+
+    // Offsets: direction rotates the gradient push, weights scale it, caps hold.
+    double dx = -1.0, dy = -1.0;
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    ok(near(dx, double(kWarpGradientScalePx), 1e-12) && near(dy, 0.0, 1e-12),
+       "PFX-3: a +x gradient pushes toward +x");
+    warp_rgb_offset(1.0, 0.0, 1.0, 0.5, 0.0, &dx, &dy);
+    ok(near(dx, 0.5 * kWarpGradientScalePx, 1e-12) && near(dy, 0.0, 1e-12),
+       "PFX-3: channel weight scales displacement");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 90.0, &dx, &dy);
+    ok(near(dx, 0.0, 1e-9) && near(dy, kWarpGradientScalePx, 1e-9),
+       "PFX-3: a 90 degree direction turns the push toward +y");
+    warp_rgb_offset(100.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    ok(near(dx, kWarpMaxDisplacementPx, 1e-12) && near(dy, 0.0, 1e-12),
+       "PFX-3: gradient displacement caps at kWarpMaxDisplacementPx");
+    warp_rgb_offset(1.0, 0.0, 5.0, 1.0, 0.0, &dx, &dy);
+    ok(near(dx, kWarpGradientScalePx, 1e-12),
+       "PFX-3: amount caps at kWarpMaxAmount");
+    warp_rgb_offset(1.0, 0.0, 1.0, 9.0, 0.0, &dx, &dy);
+    ok(near(dx, kWarpGradientScalePx * kWarpMaxChannelWeight, 1e-12),
+       "PFX-3: channel weight caps at kWarpMaxChannelWeight");
+    warp_rgb_offset(0.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    ok(dx == 0.0 && dy == 0.0, "PFX-3: zero gradient gives zero offset");
+    warp_rgb_offset(1.0, 0.0, 1.0, 0.0, 0.0, &dx, &dy);
+    ok(dx == 0.0 && dy == 0.0, "PFX-3: zero weight gives zero offset");
+    warp_rgb_offset(std::nan(""), 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    ok(dx == 0.0 && dy == 0.0, "PFX-3: malformed gradient gives zero offset");
+
+    // Sampling: bilinear interpolation, channel separation and wrap choices.
+    const float strip[9] = {1.0f, 2.0f, 3.0f, 3.0f, 4.0f, 5.0f,
+                            5.0f, 6.0f, 7.0f};
+    ok(near(warp_sample_channel(strip, 3, 1, 0.5, 0.0, 0, WarpWrap::Clamp),
+            2.0, 1e-12),
+       "PFX-3: bilinear sampling interpolates between pixels");
+    ok(near(warp_sample_channel(strip, 3, 1, 0.5, 0.0, 2, WarpWrap::Clamp),
+            4.0, 1e-12),
+       "PFX-3: bilinear sampling reads the requested channel");
+    ok(near(warp_sample_channel(strip, 3, 1, 3.0, 0.0, 0, WarpWrap::Clamp),
+            5.0, 1e-12),
+       "PFX-3: clamp sampling stops at the last pixel");
+    ok(near(warp_sample_channel(strip, 3, 1, 3.0, 0.0, 0, WarpWrap::Repeat),
+            3.0, 1e-12),
+       "PFX-3: repeat sampling wraps a right overshoot");
+    ok(near(warp_sample_channel(strip, 3, 1, -1.0, 0.0, 0, WarpWrap::Repeat),
+            3.0, 1e-12),
+       "PFX-3: repeat sampling wraps a left undershoot");
+    ok(near(warp_sample_channel(strip, 3, 1, 3.0, 0.0, 0, WarpWrap::Reflect),
+            3.0, 1e-12),
+       "PFX-3: reflect sampling mirrors a right overshoot");
+    ok(near(warp_sample_channel(strip, 3, 1, -1.0, 0.0, 0, WarpWrap::Reflect),
+            3.0, 1e-12),
+       "PFX-3: reflect sampling mirrors a left undershoot");
+    const float quad[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                            2.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f};
+    ok(near(warp_sample_channel(quad, 2, 2, 0.5, 0.5, 0, WarpWrap::Clamp),
+            1.5, 1e-12),
+       "PFX-3: bilinear sampling interpolates in both axes");
+
+    // Item parse: every channel, defaults, disabled skip and honesty gates.
+    Scene s;
+    auto& wr = s.add(1, "WarpRgb", "warp");
+    wr.channel("amount") = cflt(0.4);
+    wr.channel("warpRed") = cflt(0.5);
+    wr.channel("warpGreen") = cflt(1.5);
+    wr.channel("warpBlue") = cflt(2.0);
+    wr.channel("direction") = cflt(-45.0);
+    wr.channel("smoothing") = cflt(3.0);
+    wr.channel("wrap") = cstr("reflect");
+    reindex(s);
+    PostSettings wp;
+    std::string err;
+    ok(build_post_settings(s, &wp, &err), "PFX-3: warp settings build");
+    ok(wp.warp_rgb && near(wp.warp_amount, 0.4, 1e-12) &&
+           near(wp.warp_red, 0.5, 1e-12) &&
+           near(wp.warp_green, 1.5, 1e-12) &&
+           near(wp.warp_blue, 2.0, 1e-12) &&
+           near(wp.warp_direction, -45.0, 1e-12) &&
+           near(wp.warp_smoothing, 3.0, 1e-12) &&
+           wp.warp_wrap == WarpWrap::Reflect,
+       "PFX-3: all warp channels parse");
+
+    Scene defaults;
+    defaults.add(1, "WarpRgb", "warp");
+    reindex(defaults);
+    PostSettings dp;
+    ok(build_post_settings(defaults, &dp, &err) && dp.warp_rgb &&
+           dp.warp_amount == 0.0 && dp.warp_red == 1.0 &&
+           dp.warp_green == 1.0 && dp.warp_blue == 1.0 &&
+           dp.warp_direction == 0.0 && near(dp.warp_smoothing, 1.0, 1e-12) &&
+           dp.warp_wrap == WarpWrap::Clamp,
+       "PFX-3: warp defaults match the contract");
+
+    Scene disabled = s;
+    reindex(disabled);
+    disabled.get(1)->channel("enabled") = cbool(false);
+    PostSettings skip;
+    ok(build_post_settings(disabled, &skip, &err) && !skip.warp_rgb,
+       "PFX-3: a disabled warp layer is skipped");
+
+    const char* bad_keys[] = {"amount", "warpRed", "direction", "smoothing",
+                              "wrap"};
+    for (const char* key : bad_keys) {
+      Scene bad = s;
+      reindex(bad);
+      if (std::strcmp(key, "wrap") == 0)
+        bad.get(1)->channel(key) = cstr("mirror");
+      else if (std::strcmp(key, "amount") == 0)
+        bad.get(1)->channel(key) = cflt(1.5);
+      else if (std::strcmp(key, "warpRed") == 0)
+        bad.get(1)->channel(key) = cflt(5.0);
+      else if (std::strcmp(key, "direction") == 0)
+        bad.get(1)->channel(key) = cflt(400.0);
+      else
+        bad.get(1)->channel(key) = cflt(-1.0);
+      PostSettings ignored;
+      ok(!build_post_settings(bad, &ignored, &err),
+         "PFX-3: out-of-contract warp channels fail");
+    }
+    Scene dup = s;
+    reindex(dup);
+    dup.add(2, "WarpRgb", "warp2");
+    PostSettings ignored;
+    ok(!build_post_settings(dup, &ignored, &err),
+       "PFX-3: duplicate WarpRgb fails");
+
+    // Pixels: identity, channel separation, rotation, smoothing, wrap.
+    const int w = 12, h = 10;
+    std::vector<float> linear(size_t(w) * h * 3);
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const size_t i = (size_t(y) * w + x) * 3;
+        const double base = 0.15 + 0.06 * x + 0.03 * y;
+        linear[i] = float(base);
+        linear[i + 1] = float(base * 0.8 + 0.05);
+        linear[i + 2] = float(base * 0.6 + 0.1);
+      }
+    }
+    PostSettings off;
+    off.display = "Linear";
+    std::vector<float> plain(linear.size());
+    apply_post_float(linear.data(), w, h, off, plain.data());
+
+    PostSettings warped = off;
+    warped.warp_rgb = true;
+    warped.warp_amount = 0.6;
+    warped.warp_red = 1.0;
+    warped.warp_green = 0.5;
+    warped.warp_blue = 2.0;
+    warped.warp_direction = 0.0;
+    warped.warp_smoothing = 1.0;
+    warped.warp_wrap = WarpWrap::Clamp;
+    std::vector<float> out(linear.size());
+    std::vector<float> out_again(linear.size());
+    apply_post_float(linear.data(), w, h, warped, out.data());
+    apply_post_float(linear.data(), w, h, warped, out_again.data());
+    ok(out == out_again, "PFX-3: warp is deterministic");
+
+    PostSettings zero_amount = warped;
+    zero_amount.warp_amount = 0.0;
+    std::vector<float> zeroed(linear.size());
+    apply_post_float(linear.data(), w, h, zero_amount, zeroed.data());
+    ok(zeroed == plain, "PFX-3: amount 0 is the exact identity");
+    PostSettings zero_weights = warped;
+    zero_weights.warp_red = zero_weights.warp_green =
+        zero_weights.warp_blue = 0.0;
+    apply_post_float(linear.data(), w, h, zero_weights, zeroed.data());
+    ok(zeroed == plain, "PFX-3: all channel weights 0 is the exact identity");
+    PostSettings off_flag = warped;
+    off_flag.warp_rgb = false;
+    apply_post_float(linear.data(), w, h, off_flag, zeroed.data());
+    ok(zeroed == plain, "PFX-3: disabled warp is the exact identity");
+
+    PostSettings red_only = warped;
+    red_only.warp_amount = 1.0;
+    red_only.warp_red = 1.0;
+    red_only.warp_green = 0.0;
+    red_only.warp_blue = 0.0;
+    std::vector<float> red(linear.size());
+    apply_post_float(linear.data(), w, h, red_only, red.data());
+    bool red_changed = false, other_channels_same = true;
+    for (size_t i = 0; i < red.size(); i += 3) {
+      red_changed = red_changed || red[i] != plain[i];
+      other_channels_same = other_channels_same &&
+                            red[i + 1] == plain[i + 1] &&
+                            red[i + 2] == plain[i + 2];
+    }
+    ok(red_changed, "PFX-3: a red-only weight moves the red channel");
+    ok(other_channels_same,
+       "PFX-3: zero-weighted channels are left bit-identical");
+
+    PostSettings turned = warped;
+    turned.warp_direction = 90.0;
+    std::vector<float> turned_out(linear.size());
+    apply_post_float(linear.data(), w, h, turned, turned_out.data());
+    ok(turned_out != out, "PFX-3: direction rotates the displacement");
+
+    PostSettings smooth = warped;
+    smooth.warp_smoothing = 0.0;
+    std::vector<float> raw_smooth(linear.size()), box_smooth(linear.size());
+    apply_post_float(linear.data(), w, h, smooth, raw_smooth.data());
+    smooth.warp_smoothing = 4.0;
+    apply_post_float(linear.data(), w, h, smooth, box_smooth.data());
+    ok(raw_smooth != box_smooth,
+       "PFX-3: smoothing changes the luminance field");
+
+    const int ew = 8, eh = 4;
+    std::vector<float> ramp(size_t(ew) * eh * 3);
+    for (int y = 0; y < eh; ++y) {
+      for (int x = 0; x < ew; ++x) {
+        const size_t i = (size_t(y) * ew + x) * 3;
+        const float v = float(0.05 + 0.2 * x);
+        ramp[i] = ramp[i + 1] = ramp[i + 2] = v;
+      }
+    }
+    PostSettings edge;
+    edge.display = "Linear";
+    edge.warp_rgb = true;
+    edge.warp_amount = 1.0;
+    edge.warp_red = edge.warp_green = edge.warp_blue = 1.0;
+    edge.warp_smoothing = 0.0;
+    edge.warp_wrap = WarpWrap::Clamp;
+    std::vector<float> clamped(size_t(ew) * eh * 3);
+    apply_post_float(ramp.data(), ew, eh, edge, clamped.data());
+    edge.warp_wrap = WarpWrap::Repeat;
+    std::vector<float> repeated(ramp.size());
+    apply_post_float(ramp.data(), ew, eh, edge, repeated.data());
+    edge.warp_wrap = WarpWrap::Reflect;
+    std::vector<float> reflected(ramp.size());
+    apply_post_float(ramp.data(), ew, eh, edge, reflected.data());
+    ok(repeated != clamped, "PFX-3: repeat wrap differs from clamp at an edge");
+    ok(reflected != clamped,
+       "PFX-3: reflect wrap differs from clamp at an edge");
+
+    // Bit-identity for a 1x1 film (WarpRgb needs a gradient) and reuse.
+    const float pixel[3] = {0.2f, 0.4f, 0.6f};
+    std::vector<float> one(3), one_plain(3);
+    apply_post_float(pixel, 1, 1, off, one_plain.data());
+    apply_post_float(pixel, 1, 1, warped, one.data());
+    ok(one == one_plain, "PFX-3: a 1x1 film is unchanged");
+
+    PostWorkspace ws;
+    std::vector<float> via_ws(linear.size());
+    apply_post_float(linear.data(), w, h, warped, via_ws.data(), &ws);
+    ok(via_ws == out, "PFX-3: workspace path matches the one-shot overload");
+    const size_t capacity = ws.capacity_floats();
+    apply_post_float(linear.data(), w, h, warped, via_ws.data(), &ws);
+    ok(via_ws == out && ws.capacity_floats() == capacity,
+       "PFX-3: reused warp workspace stays identical and allocation-free");
+
+    // PFX-6: Bloom and Glare tint is a real per-channel multiplier on the
+    // glow/streaks; white is neutral and a zero channel suppresses it.
+    const int bw = 64, bh = 64;
+    std::vector<float> glow_in = constant_image(bw, bh, 0.01f);
+    const size_t hot = (size_t(bh / 2) * bw + bw / 2) * 3;
+    glow_in[hot] = glow_in[hot + 1] = glow_in[hot + 2] = 1000.0f;
+    std::vector<float> glow_plain(glow_in.size());
+    apply_post_float(glow_in.data(), bw, bh, off, glow_plain.data());
+    PostSettings bloom = off;
+    bloom.bloom = true;
+    bloom.bloom_power = 0.5;
+    bloom.bloom_min_brightness = 1.0;
+    std::vector<float> bloom_white(glow_in.size());
+    apply_post_float(glow_in.data(), bw, bh, bloom, bloom_white.data());
+    bloom.bloom_tint = Vec3{1.0, 0.0, 0.0};
+    std::vector<float> bloom_red(glow_in.size());
+    apply_post_float(glow_in.data(), bw, bh, bloom, bloom_red.data());
+    bool bloom_green_suppressed = true, bloom_red_added = false;
+    for (size_t i = 0; i < bloom_red.size(); i += 3) {
+      bloom_green_suppressed = bloom_green_suppressed &&
+                               bloom_red[i + 1] == glow_plain[i + 1] &&
+                               bloom_red[i + 2] == glow_plain[i + 2];
+      bloom_red_added = bloom_red_added || bloom_red[i] > glow_plain[i];
+    }
+    ok(bloom_white != bloom_red, "PFX-6: bloom tint changes the glow");
+    ok(bloom_green_suppressed,
+       "PFX-6: bloom tint zero suppresses the other channels");
+    ok(bloom_red_added, "PFX-6: bloom tint keeps the tinted channel");
+
+    PostSettings glare = off;
+    glare.glare = true;
+    glare.glare_power = 0.5;
+    glare.glare_min_brightness = 1.0;
+    glare.glare_ray_amount = 1;
+    glare.glare_angle = 0.0;
+    glare.glare_angle_blur = 0.0;
+    std::vector<float> glare_white(glow_in.size());
+    apply_post_float(glow_in.data(), bw, bh, glare, glare_white.data());
+    glare.glare_tint = Vec3{0.0, 0.0, 1.0};
+    std::vector<float> glare_blue(glow_in.size());
+    apply_post_float(glow_in.data(), bw, bh, glare, glare_blue.data());
+    bool glare_rg_suppressed = true, glare_blue_added = false;
+    for (size_t i = 0; i < glare_blue.size(); i += 3) {
+      glare_rg_suppressed = glare_rg_suppressed &&
+                            glare_blue[i] == glow_plain[i] &&
+                            glare_blue[i + 1] == glow_plain[i + 1];
+      glare_blue_added = glare_blue_added || glare_blue[i + 2] > glow_plain[i + 2];
+    }
+    ok(glare_white != glare_blue, "PFX-6: glare tint changes the streaks");
+    ok(glare_rg_suppressed,
+       "PFX-6: glare tint zero suppresses the other channels");
+    ok(glare_blue_added, "PFX-6: glare tint keeps the tinted channel");
+
+    // Tint item channels parse (both the energy family and their ranges).
+    Scene ts;
+    auto& bi = ts.add(1, "Bloom", "bloom");
+    bi.channel("power") = cflt(0.5);
+    bi.channel("tint") = cvec3(0.5, 0.25, 0.75);
+    bi.channel("spreadStart") = cflt(0.002);
+    bi.channel("spreadEnd") = cflt(0.4);
+    bi.channel("spectralIntensity") = cflt(0.3);
+    bi.channel("spectralShift") = cflt(1.5);
+    bi.channel("scaleWithFilmSize") = cbool(false);
+    auto& gi = ts.add(2, "Glare", "glare");
+    gi.channel("power") = cflt(0.4);
+    gi.channel("tint") = cvec3(1.0, 0.5, 0.0);
+    gi.channel("angleBlur") = cflt(9.0);
+    gi.channel("spectralIntensity") = cflt(0.2);
+    gi.channel("spreadStart") = cflt(0.004);
+    gi.channel("spreadEnd") = cflt(0.8);
+    reindex(ts);
+    PostSettings tp;
+    ok(build_post_settings(ts, &tp, &err), "PFX-6: tinted bloom/glare build");
+    ok(near(tp.bloom_tint.x, 0.5, 1e-12) &&
+           near(tp.bloom_tint.y, 0.25, 1e-12) &&
+           near(tp.bloom_tint.z, 0.75, 1e-12) &&
+           near(tp.bloom_spread_start, 0.002, 1e-12) &&
+           near(tp.bloom_spread_end, 0.4, 1e-12) &&
+           near(tp.bloom_spectral_intensity, 0.3, 1e-12) &&
+           near(tp.bloom_spectral_shift, 1.5, 1e-12) &&
+           !tp.bloom_scale_with_film_size,
+       "PFX-6: bloom tint and extras parse");
+    ok(near(tp.glare_tint.x, 1.0, 1e-12) &&
+           near(tp.glare_tint.y, 0.5, 1e-12) &&
+           near(tp.glare_tint.z, 0.0, 1e-12) &&
+           near(tp.glare_angle_blur, 9.0, 1e-12) &&
+           near(tp.glare_spectral_intensity, 0.2, 1e-12) &&
+           near(tp.glare_spread_start, 0.004, 1e-12) &&
+           near(tp.glare_spread_end, 0.8, 1e-12),
+       "PFX-6: glare tint and extras parse");
+
+    Scene bad_tint;
+    auto& bt = bad_tint.add(1, "Bloom", "bloom");
+    bt.channel("power") = cflt(0.5);
+    bt.channel("tint") = cvec3(-1.0, 1.0, 1.0);
+    reindex(bad_tint);
+    PostSettings ignored_t;
+    ok(!build_post_settings(bad_tint, &ignored_t, &err),
+       "PFX-6: a negative tint component is rejected");
+  }
+
   // 11 — integration: the demo scene builds post settings and renders bytes.
   {
     Scene scene = make_demo_scene();
@@ -1639,6 +2543,13 @@ int main() {
     s.vignette = true;
     s.vignette_strength = 0.5;
     s.lens_flare = true;
+    s.warp_rgb = true;
+    s.warp_amount = 0.4;
+    s.warp_red = 1.0;
+    s.warp_green = 0.5;
+    s.warp_blue = 2.0;
+    s.warp_smoothing = 2.0;
+    s.warp_wrap = WarpWrap::Reflect;
 
     std::vector<unsigned char> expected(size_t(w) * h * 3);
     apply_post(linear.data(), w, h, s, expected.data());

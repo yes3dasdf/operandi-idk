@@ -35,6 +35,8 @@ deliberately the ones the current transport can produce honestly:
 | `material` | 1 (material slot index) | categorical, stored as float | no | first-hit material index |
 | `albedo` | RGB | linear | no | first-hit resolved albedo |
 | `noise` | 1 (relative standard error) | unitless, `>= 0` | no | adaptive luminance variance (R3) |
+| `motion` | 2 (screen pixels) | screen space | no | host reprojection of the primary-hit depth plane (P4) |
+| `position` | XYZ | world space | no | host reconstruction of the primary hit from depth plus the camera basis (PC7) |
 
 The pass set is closed. An unknown pass name is a plan error, matching the
 material/texture honesty contract. `beauty` is always present; the other passes
@@ -47,8 +49,10 @@ They need no new intersection, no UV attribute, no object identity, and no
 motion data. Motion vectors are the exception: the P4 merge slice landed a
 host-resolved `motion` pass from the primary-hit depth plane and an explicit
 previous camera position (translation-only); see
-`docs/design/06-aov-pass-plan.md`. Object ID, light passes, Cryptomatte, and
-deep output stay out until their inputs exist.
+`docs/design/06-aov-pass-plan.md`. PC7 adds `position` the same way: the
+primary hit in world space is reconstructed from the depth plane and the
+camera basis, so it adds no transport pass or film slot. Object ID, light
+passes, Cryptomatte, and deep output stay out until their inputs exist.
 
 ### Pass entry, not render mode
 
@@ -187,5 +191,6 @@ See `../design/07-parity-roadmap.md` for the gate list and tolerances.
 - Object ID, render-layer ID, cryptomatte, and light passes; all need inputs
   the current scene does not carry. Motion vectors are the exception: the P4
   merge slice landed a host-resolved `motion` pass from the primary-hit depth
-  plane and an explicit previous camera position (translation-only); see
-  `docs/design/06-aov-pass-plan.md`.
+  plane and an explicit previous camera position (translation-only); PC7 adds
+  a host-resolved `position` pass from the same depth plane plus the camera
+  basis. See `docs/design/06-aov-pass-plan.md`.

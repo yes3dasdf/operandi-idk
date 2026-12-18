@@ -93,7 +93,11 @@ impl Default for UpdatePreferences {
             // Release builds still know they are releases
             // (Channel::build_default, used for the User Guide link).
             channel: Channel::Test,
-            check_on_launch: true,
+            // Off by default (maintainer, 2026-12-16): the launch prompt
+            // interrupted work on every start. Help > Check for Updates
+            // still checks on request, and Preferences can turn the
+            // launch check back on. A saved choice wins.
+            check_on_launch: false,
             skipped: String::new(),
         }
     }
@@ -1059,9 +1063,9 @@ mod tests {
     }
 
     #[test]
-    fn preferences_round_trip_and_default_to_launch_checks() {
+    fn preferences_round_trip_and_default_to_no_launch_checks() {
         let p = UpdatePreferences::default();
-        assert!(p.check_on_launch);
+        assert!(!p.check_on_launch, "no launch prompt by default");
         assert_eq!(p.channel, Channel::Test);
         let dir =
             std::env::temp_dir().join(format!("operandi-update-prefs-{}", std::process::id()));

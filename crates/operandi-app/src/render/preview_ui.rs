@@ -24,7 +24,8 @@ use eframe::egui::{
 use glam::DVec3;
 use operandi_core::Command;
 use operandi_core::render_settings::{
-    FILM_SCALES, MAX_ADAPTIVE_SAMPLES, MAX_DEPTH, MAX_PATH_TERMINATION_POWER, MIN_ADAPTIVE_SAMPLES,
+    FILM_SCALES, LightSampling, MAX_ADAPTIVE_SAMPLES, MAX_CLAMP_FIREFLY, MAX_DEPTH,
+    MAX_PATH_TERMINATION_POWER, MIN_ADAPTIVE_SAMPLES,
 };
 use operandi_render::{Image, RenderControl};
 #[cfg(test)]
@@ -65,8 +66,8 @@ fn toolbar_height(width: f32) -> f32 {
 const TETOPATH_SUPPORTS: &[&str] = &[
     "Meshes, SDF items (Mandelbulb, Menger Sponge, Julia, Mandelbox, Quaternion), the scene camera, lens shift, clip, depth of field, lens distortion and the lens shape (aperture, optical vignette, pixel aspect, perspective correction, Seidel)",
     "Principled constants: base colour, roughness, specular (as F0), IOR, transmission, emission, opacity, coat and sheen",
-    "One image or Checker/Noise texture on Base Color or Roughness",
-    "Procedural displacement: one Checker or Noise height on Displacement, baked into the mesh at plan time",
+    "One image or Checker/Noise texture on Base Color or Roughness; Checker/Noise amounts on Specular Ior Level, remapped to F0",
+    "Displacement: one Checker, Noise or image height on Displacement, baked into the mesh at plan time",
     "UV-mapped Bump and Normal images, including clear-coat relief",
     "Sun, point, spot and area lights, in physical units",
     "Object light linking (a light's Item Group as Include/Exclude object names; the preview renders this packet on the CPU)",
@@ -82,9 +83,9 @@ const TETOPATH_SUPPORTS: &[&str] = &[
 /// are the report above; this is the engine's own limit list.
 const TETOPATH_LIMITS: &[&str] = &[
     "Arbitrary shader node graphs; the Principled constant or one texture per channel is used",
-    "A Specular Ior Level texture; tetopath's specular is F0, so the constant F0 is used",
-    "Glass and transparency modes; the surface renders opaque",
-    "Image displacement; tetopath loads plan images after dicing the mesh, so a Checker or Noise height is used instead and a reason is reported",
+    "An image on Specular Ior Level; tetopath's specular is F0, so the constant F0 is used (Checker/Noise amounts are remapped to F0)",
+    "Glass and transparency amounts driven by a node, and frosted-glass roughness; a constant see-through layer maps to transmission",
+    "Image displacement through a remap, gamma or layered mix; a plain image height bakes at plan time",
     "Render Outputs other than Depth, Shading/Geometric Normal and Diffuse Color; material value outputs (this scene's reasons name them)",
     "Region rendering",
     "Light group render passes and per-group AOVs; a light's group name is kept for tetopath's Light Group items",
@@ -176,6 +177,11 @@ enum Message {
     /// tetopath's denoise status: the filter that actually ran, or its named
     /// fallback (W7).
     Denoise(String),
+    /// tetopath's PC4 fog status: the last depth-fog result, in its own
+    /// words (a missing depth guide is named, never silent).
+    Fog(String),
+    /// tetopath's S1 light-vote summary for the finished generation.
+    LightVotes(String),
 }
 
 struct Job {
@@ -229,6 +235,8 @@ pub(crate) struct PreviewState {
     /// tetopath's last denoise line (W7): the filter that ran, or its named
     /// fallback. The status bar shows it; cleared when a render restarts.
     denoise: Option<String>,
+    fog: Option<String>,
+    light_votes: Option<String>,
     /// The capabilities panel is open.
     capabilities_open: bool,
     pub(crate) lut: Lut,
@@ -271,6 +279,9 @@ pub(crate) struct PreviewState {
     settings_open: bool,
     /// The Kernel palette is open (tetopath's ray budgets and GI clamp).
     kernel_open: bool,
+    /// The Post FX palette is open (denoise toggles and the Render
+    /// item's post layers beside the Kernel button).
+    postfx_open: bool,
     /// The drag gesture that folds the Kernel palette's values into one undo
     /// step (RI-04), like the Render item's own rows.
     kernel_gesture: Option<u64>,
@@ -303,6 +314,8 @@ impl Default for PreviewState {
             note: None,
             report: None,
             denoise: None,
+            fog: None,
+            light_votes: None,
             capabilities_open: false,
             lut: Lut::Srgb,
             shading: Shading::Full,
@@ -328,6 +341,7 @@ impl Default for PreviewState {
             image_pan: Vec2::ZERO,
             settings_open: false,
             kernel_open: false,
+            postfx_open: false,
             kernel_gesture: None,
             picture_rect: Rect::NOTHING,
             area_pixels: [640, 400],
@@ -577,6 +591,25 @@ impl Operandi {
         self.preview.open = true;
     }
 
+    /// The viewport header's Preview button (Pview): open the Preview
+    /// and bring its docked copy to the front. In a layout that docks
+    /// the Preview (the Tetopath layout's centre Preview tab, behind
+    /// the 3D view) merely opening was invisible from the view: the
+    /// button lit, the floating window stayed suppressed while the
+    /// panel existed (`preview_window`), and the tab stayed in back.
+    /// The layout's own open command still only starts the session
+    /// (this is not called there), so that layout opens on its 3D view.
+    pub(crate) fn show_preview(&mut self) {
+        self.open_preview();
+        let preview = crate::panel_registry::PanelKind::Preview;
+        let docked = self.registry_dock_pane(preview).is_some()
+            || self.upper_frame.contains(preview)
+            || self.lower_frame.contains(preview);
+        if docked && let Err(e) = self.reveal_registry_panel(preview) {
+            self.status = e.to_string();
+        }
+    }
+
     /// F9 / Render button: start a final render, or, while one runs, bring
     /// the Render window to the front.
     pub(crate) fn render_key(&mut self) {
@@ -599,6 +632,8 @@ impl Operandi {
         p.note = None;
         p.report = None;
         p.denoise = None;
+        p.fog = None;
+        p.light_votes = None;
         p.capabilities_open = false;
         p.pending = None;
         p.finished = false;
@@ -610,6 +645,7 @@ impl Operandi {
         p.image_pan = Vec2::ZERO;
         p.settings_open = false;
         p.kernel_open = false;
+        p.postfx_open = false;
         p.last_scene = None;
         p.playback_restart = None;
         p.elapsed.reset();
@@ -775,7 +811,8 @@ impl Operandi {
             threshold: p.saved.threshold,
             adaptive_min_samples,
             denoise: p.saved.denoise,
-            denoise_metalfx: p.saved.denoise_metalfx,
+            denoise_method: p.saved.denoise_method,
+            denoise_settings: p.saved.denoise_settings(),
             time_limit: self.editor.scene.render.preview_seconds() as f32,
             light_paths: p.options.light_paths,
             threads: p.options.threads.count(cores),
@@ -798,6 +835,8 @@ impl Operandi {
         self.preview.note = None;
         self.preview.report = None;
         self.preview.denoise = None;
+        self.preview.fog = None;
+        self.preview.light_votes = None;
         self.preview.applied_serial = self.preview.scene_serial;
         let engine = self.preview.engine;
         if engine == Engine::Tetopath && !engine.available() {
@@ -886,12 +925,24 @@ impl Operandi {
                     }
                 };
                 let mut sent_denoise = String::new();
+                let mut sent_fog = String::new();
+                let mut sent_light_votes = String::new();
                 let mut send_status = |status: &operandi_tetopath::Status| {
                     // The live loop reports every new pass too; only the
-                    // denoise line needs the UI's channel.
+                    // denoise and fog lines need the UI's channel.
                     if !status.denoise.is_empty() && status.denoise != sent_denoise {
                         sent_denoise = status.denoise.clone();
                         let _ = tx.send(Message::Denoise(status.denoise.clone()));
+                    }
+                    if !status.fog.is_empty() && status.fog != sent_fog {
+                        sent_fog = status.fog.clone();
+                        let _ = tx.send(Message::Fog(status.fog.clone()));
+                    }
+                    // Sent even when it clears (switching back to Uniform),
+                    // so the strip never keeps a stale vote line.
+                    if status.light_votes != sent_light_votes {
+                        sent_light_votes = status.light_votes.clone();
+                        let _ = tx.send(Message::LightVotes(status.light_votes.clone()));
                     }
                 };
                 let result = operandi_tetopath::preview::render_preview_live(
@@ -1109,6 +1160,8 @@ impl Operandi {
                     p.report = Some(entries);
                 }
                 Ok(Message::Denoise(text)) => p.denoise = Some(text),
+                Ok(Message::Fog(text)) => p.fog = Some(text),
+                Ok(Message::LightVotes(text)) => p.light_votes = Some(text),
                 #[cfg(test)]
                 Ok(Message::Coarse(image)) => {
                     job.full = true;
@@ -1181,7 +1234,15 @@ impl Operandi {
             return;
         }
         // Shown in a viewport zone instead (window_pie.rs): never both.
-        if self.registry_panel_open(crate::panel_registry::PanelKind::Preview) {
+        // Mere existence is not enough: an inactive Preview tab (the
+        // Tetopath layout's centre tab, behind the 3D view) suppressed
+        // this window while nothing drew the panel, so Pview lit and
+        // nothing appeared. Only a Preview actually showing counts.
+        let preview = crate::panel_registry::PanelKind::Preview;
+        if self.dock_tab_visible(preview)
+            || self.upper_frame.front() == Some(preview)
+            || self.lower_frame.front() == Some(preview)
+        {
             return;
         }
         let saved = self.preview.saved;
@@ -1215,6 +1276,9 @@ impl Operandi {
             // The Kernel palette is tetopath's.
             if self.preview.kernel_open {
                 self.preview_kernel_window(ctx);
+            }
+            if self.preview.postfx_open {
+                self.preview_postfx_window(ctx);
             }
             let (inner, outer) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
             if let Some(r) = inner {
@@ -1263,6 +1327,14 @@ impl Operandi {
         let ctx = ui.ctx().clone();
         if self.preview.settings_open {
             self.preview_settings_window(&ctx);
+        }
+        // The Kernel and Post FX palettes are floating windows over the
+        // docked Preview too (their buttons live in its toolbar).
+        if self.preview.kernel_open {
+            self.preview_kernel_window(&ctx);
+        }
+        if self.preview.postfx_open {
+            self.preview_postfx_window(&ctx);
         }
         if std::mem::take(&mut self.preview.autostart) {
             self.preview_status_click();
@@ -1384,6 +1456,7 @@ impl Operandi {
                     self.lut_control(ui);
                     self.exposure_control(ui);
                     self.kernel_control(ui);
+                    self.postfx_control(ui);
                 });
             });
     }
@@ -1732,6 +1805,205 @@ impl Operandi {
         }
     }
 
+    /// Post FX button beside Kernel: toggles the Post FX palette
+    /// (denoise toggles and the Render item's post layers).
+    fn postfx_control(&mut self, ui: &mut Ui) {
+        let open = ui
+            .selectable_label(self.preview.postfx_open, "Post FX")
+            .on_hover_text("Denoise and post effects for the Preview");
+        if open.clicked() {
+            self.preview.postfx_open = !self.preview.postfx_open;
+        }
+    }
+
+    /// The Preview's denoise toggles (PFX-2): the master switch, the
+    /// one-hot method (Auto / OIDN / À-trous / MetalFX) and the knobs
+    /// tetopath's Denoise layer accepts. Checking an explicit method turns
+    /// the master on and switches to it; checking the active method again
+    /// returns to Auto. Shared by Preview Settings and the Post FX palette,
+    /// so both menus toggle the same saved values the same way.
+    fn denoise_rows(ui: &mut Ui, s: &mut crate::preview::Saved) {
+        use operandi_core::post_effects::{
+            DenoiseDevice, DenoiseGuides, DenoiseMethod, DenoiseQuality,
+        };
+        let d = crate::preview::Saved::default();
+        crate::form::rows::check_d(
+            ui,
+            "Denoise",
+            &mut s.denoise,
+            d.denoise,
+            "Clean up the picture's noise once it settles",
+        );
+        for method in DenoiseMethod::ALL {
+            let active = s.denoise_method == method;
+            let tip = match method {
+                DenoiseMethod::Auto => {
+                    "Let the engine choose (OIDN when built in, the bilateral \
+                     filter otherwise). Checking an explicit method switches \
+                     to it and turns Denoise on; checking the active method \
+                     again returns to Auto"
+                }
+                DenoiseMethod::Oidn => {
+                    "OpenImageDenoise explicitly (falls back to the bilateral \
+                     filter with a named status when unavailable). Checking \
+                     this turns Denoise on; checking it again returns to Auto"
+                }
+                DenoiseMethod::Atrous => {
+                    "tetopath's clean-room guided à-trous CPU filter. Checking \
+                     this turns Denoise on; checking it again returns to Auto"
+                }
+                DenoiseMethod::MetalFx => {
+                    "MetalFX temporal denoise instead of the engine's own \
+                     filter (opt-in; macOS 26 and an M3 or newer; falls back \
+                     with a named status when unavailable). Checking this turns \
+                     Denoise on; checking it again returns to Auto"
+                }
+            };
+            let mut on = active;
+            let r = crate::form::rows::check_d(ui, method.label(), &mut on, false, tip);
+            if r.changed() {
+                if on {
+                    s.denoise_method = method;
+                    s.denoise = true;
+                } else if s.denoise_method == method {
+                    s.denoise_method = DenoiseMethod::Auto;
+                }
+            }
+        }
+        // Strength is the OIDN/à-trous blend weight; MetalFX has no blend.
+        let strength_gate = if !s.denoise {
+            Some("Denoise is off")
+        } else if s.denoise_method == DenoiseMethod::MetalFx {
+            Some("MetalFX denoises temporally with its own strength")
+        } else {
+            None
+        };
+        ui.gated_ui(strength_gate, |ui| {
+            crate::form::rows::number_d(
+                ui,
+                "Denoise Strength",
+                &mut s.denoise_strength,
+                d.denoise_strength,
+                crate::form::Unit::Scalar,
+                0.0..=1.0,
+                "Blend weight of the clean picture: 0 keeps the raw film, 1 \
+                 the full denoised output",
+            );
+        });
+        // Quality and device select the OIDN filter (Auto may pick OIDN).
+        let oidn_gate = if !s.denoise {
+            Some("Denoise is off")
+        } else if !matches!(s.denoise_method, DenoiseMethod::Auto | DenoiseMethod::Oidn) {
+            Some("Only OIDN uses quality and device (À-trous is fixed)")
+        } else {
+            None
+        };
+        ui.gated_ui(oidn_gate, |ui| {
+            let quality: Vec<(DenoiseQuality, &str)> = DenoiseQuality::ALL
+                .iter()
+                .map(|q| (*q, q.label()))
+                .collect();
+            crate::form::rows::choice_d(
+                ui,
+                "Denoise Quality",
+                &mut s.denoise_quality,
+                &d.denoise_quality,
+                &quality,
+                "OIDN filter quality (fast, balanced or high)",
+            );
+            let device: Vec<(DenoiseDevice, &str)> =
+                DenoiseDevice::ALL.iter().map(|v| (*v, v.label())).collect();
+            crate::form::rows::choice_d(
+                ui,
+                "Denoise Device",
+                &mut s.denoise_device,
+                &d.denoise_device,
+                &device,
+                "Compute device for OIDN: Auto, CPU or Metal",
+            );
+        });
+        // Guides: albedo/normal guide policy (OIDN and à-trous).
+        let guide_gate = if !s.denoise {
+            Some("Denoise is off")
+        } else if s.denoise_method == DenoiseMethod::MetalFx {
+            Some("MetalFX uses its own temporal history and guides")
+        } else {
+            None
+        };
+        ui.gated_ui(guide_gate, |ui| {
+            let guides: Vec<(DenoiseGuides, &str)> =
+                DenoiseGuides::ALL.iter().map(|g| (*g, g.label())).collect();
+            crate::form::rows::choice_d(
+                ui,
+                "Denoise Guides",
+                &mut s.denoise_guides,
+                &d.denoise_guides,
+                &guides,
+                "Albedo/normal guides: Auto uses them when the render \
+                 supplies them, On asks explicitly, Off forces the \
+                 colour-only filter",
+            );
+        });
+    }
+
+    /// The Post FX palette: the Preview's denoise toggles over the
+    /// Render item's post layers, like the Kernel palette beside it.
+    /// Denoise rows edit the Preview's saved settings and restart the
+    /// Preview; post rows edit the scene's Render item (one undo step
+    /// per drag, as in the Render window's Image Processing tab).
+    fn preview_postfx_window(&mut self, ctx: &egui::Context) {
+        let (still_open, _) = self.palette_window(
+            ctx,
+            "preview-postfx",
+            "Post FX",
+            [340., 560.],
+            None,
+            |app, ui| {
+                ui.set_width(310.);
+                ui.label(
+                    RichText::new("Post FX")
+                        .strong()
+                        .color(crate::theme::orange()),
+                );
+                ui.label(
+                    RichText::new("Denoise for this Preview; post layers from the Render item")
+                        .small(),
+                );
+                ui.separator();
+                let before = app.preview.saved;
+                crate::form::rows::scope(ui, "preview-postfx", |ui| {
+                    Self::denoise_rows(ui, &mut app.preview.saved);
+                });
+                if app.preview.saved.denoise != before.denoise
+                    || app.preview.saved.denoise_method != before.denoise_method
+                    || app.preview.saved.denoise_strength != before.denoise_strength
+                    || app.preview.saved.denoise_quality != before.denoise_quality
+                    || app.preview.saved.denoise_device != before.denoise_device
+                    || app.preview.saved.denoise_guides != before.denoise_guides
+                {
+                    app.preview.mark_saved();
+                    if app.preview.open {
+                        app.restart_preview();
+                    }
+                }
+                ui.separator();
+                app.postfx_sections(ui);
+            },
+        );
+        if !still_open {
+            self.preview.postfx_open = false;
+        }
+    }
+
+    /// The Post FX palette's post layers: the Render item's post
+    /// settings edited like the Image Processing tab's.
+    fn postfx_sections(&mut self, ui: &mut Ui) {
+        let before = self.editor.scene.render.clone();
+        let mut s = before.clone();
+        let changed = self.post_sections(ui, &mut s);
+        self.apply_post_edit(ui, &before, s, changed);
+    }
+
     /// The Render item's ray and clamp rows: the Kernel palette and the
     /// viewport's Render popover share them, so both write the same values
     /// and the same one undo step.
@@ -1837,6 +2109,7 @@ impl Operandi {
                     });
             });
         });
+        self.light_kernel_rows(ui, &mut s);
         ui.label(RichText::new("Depth and clamp are one Render item, one undo step").small());
         if s == before {
             if !ui.input(|i| i.pointer.any_down()) {
@@ -1853,6 +2126,79 @@ impl Operandi {
         let previous = self.editor.history.undo_fold.replace(gesture);
         self.run(Command::SetRenderSettings(s));
         self.editor.history.undo_fold = previous;
+    }
+
+    /// The Kernel palette's light rows (design/43 §4 S1): how tetopath
+    /// picks lights, whether the vote table keeps updating, its EMA
+    /// strength, and the firefly clamp. Mutates `s`; the caller commits
+    /// it as the same one undo step (its `s == before` check).
+    fn light_kernel_rows(
+        &mut self,
+        ui: &mut Ui,
+        s: &mut operandi_core::render_settings::RenderSettings,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label("Light Sampling").on_hover_text(
+                "How tetopath picks lights: Uniform keeps its power table; AI votes \
+                 folds the luminance each light actually contributes into the choice \
+                 (identical below 16 lights)",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("preview-light-sampling")
+                    .selected_text(s.light_sampling.label())
+                    .show_ui(ui, |ui| {
+                        for sampling in LightSampling::ALL {
+                            if ui
+                                .selectable_label(s.light_sampling == sampling, sampling.label())
+                                .clicked()
+                            {
+                                s.light_sampling = sampling;
+                            }
+                        }
+                    });
+            });
+        });
+        // UIC-117: the vote update rows grey out with the reason while
+        // sampling is Uniform (they would do nothing).
+        ui.gated_ui(
+            crate::unavailable::unless(s.light_sampling.is_ai(), "Only with AI light sampling"),
+            |ui| {
+                let updates = ui.checkbox(&mut s.light_ai_update, "AI Light Updates");
+                updates.on_hover_text(
+                    "Keep rebuilding the vote table from each batch of samples \
+                     (tetopath light.ai_update)",
+                );
+                ui.horizontal(|ui| {
+                    ui.label("AI Update Strength").on_hover_text(
+                        "How fast the vote table follows new samples: smaller is \
+                         steadier (tetopath light.ai_update_strength)",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            crate::numeric_tab::DragValue::new(&mut s.light_ai_update_strength)
+                                .range(0.01..=1.0)
+                                .speed(0.01)
+                                .max_decimals(2),
+                        );
+                    });
+                });
+            },
+        );
+        ui.horizontal(|ui| {
+            ui.label("Firefly Clamp").on_hover_text(
+                "Absolute luminance ceiling per sample, direct light included \
+                 (tetopath clampFirefly). 0 is off; quieter than Maximum Radiance \
+                 but it can dull real highlights",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut s.clamp_firefly)
+                        .range(0.0..=MAX_CLAMP_FIREFLY)
+                        .speed(0.25)
+                        .max_decimals(2),
+                );
+            });
+        });
     }
 
     fn preview_options_menu(&mut self, ui: &mut Ui) {
@@ -2083,13 +2429,6 @@ impl Operandi {
                             1..=65_536,
                             "While the timeline plays, the Preview follows the playhead at this many samples; 16 keeps it quick, a higher value is smoother per pose",
                         );
-                        rows::check_d(
-                            ui,
-                            "Denoise",
-                            &mut s.denoise,
-                            d.denoise,
-                            "Clean up the picture's noise once it settles",
-                        );
                     });
                     rows::check_d(
                         ui,
@@ -2098,19 +2437,7 @@ impl Operandi {
                         d.show_controls,
                         "Show the view's header buttons over the Preview",
                     );
-                    if rows::check_d(
-                        ui,
-                        "MetalFX Denoise",
-                        &mut s.denoise_metalfx,
-                        d.denoise_metalfx,
-                        "Use MetalFX temporal denoise instead of the engine's own filter (opt-in; macOS 26 and an M3 or newer; falls back with a named status when unavailable)",
-                    )
-                    .changed()
-                        && s.denoise_metalfx
-                    {
-                        // Asking for MetalFX turns the denoise step on.
-                        s.denoise = true;
-                    }
+                    Self::denoise_rows(ui, s);
                     rows::check_d(
                         ui,
                         "Dither",
@@ -2164,7 +2491,18 @@ impl Operandi {
             let sampling_changed = self.preview.saved.samples != before.samples
                 || self.preview.saved.threshold != before.threshold
                 || self.preview.saved.adaptive_min_samples != before.adaptive_min_samples;
-            if sampling_changed && self.preview.open && !ctx.input(|i| i.pointer.any_down()) {
+            // PFX-2: a denoise toggle or knob applies once the click or drag
+            // settles, like the sampling rows.
+            let denoise_changed = self.preview.saved.denoise != before.denoise
+                || self.preview.saved.denoise_method != before.denoise_method
+                || self.preview.saved.denoise_strength != before.denoise_strength
+                || self.preview.saved.denoise_quality != before.denoise_quality
+                || self.preview.saved.denoise_device != before.denoise_device
+                || self.preview.saved.denoise_guides != before.denoise_guides;
+            if (sampling_changed || denoise_changed)
+                && self.preview.open
+                && !ctx.input(|i| i.pointer.any_down())
+            {
                 self.restart_preview();
             }
         }
@@ -2246,6 +2584,14 @@ impl Operandi {
         // named fallback.
         let left = match preview::denoise_note(self.preview.denoise.as_deref()) {
             Some(note) => format!("{left} · denoise: {note}"),
+            None => left,
+        };
+        let left = match preview::fog_note(self.preview.fog.as_deref()) {
+            Some(note) => format!("{left} · fog: {note}"),
+            None => left,
+        };
+        let left = match preview::light_votes_note(self.preview.light_votes.as_deref()) {
+            Some(note) => format!("{left} · light votes: {note}"),
             None => left,
         };
         let color = Color32::from_gray(200);
@@ -2605,8 +2951,9 @@ impl Operandi {
         };
     }
 
-    /// Top bar, right of Work Plane: Render (F9), then Preview (F8), styled
-    /// like the other top-bar buttons.
+    /// Top bar, right of Work Plane: Render (F9), styled like the other
+    /// top-bar buttons. (Preview moved to the viewport header, next to
+    /// Shader Nodes, at the maintainer's request 2026-12-10.)
     pub(crate) fn render_buttons(&mut self, ui: &mut Ui) {
         let key = self
             .bindings
@@ -2630,7 +2977,7 @@ impl Operandi {
                 egui::Align::Center,
             );
         }
-        // Both buttons take the width their icon, label and hint need, even
+        // The button takes the width its icon, label and hint need, even
         // when the bar is short of room (Jason's QA).
         let render = ui
             .add(
@@ -2640,15 +2987,6 @@ impl Operandi {
             .on_hover_text(format!("Render{}", self.shortcut_hint("Render")));
         if render.clicked() {
             self.render_key();
-        }
-        let preview = ui
-            .add(
-                crate::icons::button(ui, crate::icons::Icon::Sphere, "Preview")
-                    .wrap_mode(egui::TextWrapMode::Extend),
-            )
-            .on_hover_text(format!("Preview{}", self.shortcut_hint("Preview")));
-        if preview.clicked() {
-            self.open_preview();
         }
     }
 
@@ -2771,6 +3109,19 @@ mod tests {
         assert!(!a.preview.open && !a.preview.has_picture());
         a.open_preview();
         assert_eq!(a.preview.status(), Status::Paused);
+    }
+
+    #[test]
+    fn postfx_palette_opens_and_closes_with_the_preview() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut a, ctx) = app();
+        a.open_preview();
+        a.poll_preview(&ctx);
+        a.preview.postfx_open = true;
+        a.poll_preview(&ctx);
+        assert!(a.preview.postfx_open, "the Post FX palette stays open");
+        a.close_preview();
+        assert!(!a.preview.postfx_open, "closing the Preview closes Post FX");
     }
 
     #[test]

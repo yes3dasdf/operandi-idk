@@ -96,6 +96,56 @@ fn other_modes_do_not_pick_boxes() {
 }
 
 #[test]
+fn field_scale_resizes_the_pickable_box() {
+    let (mut a, _mesh, r) = scene();
+    let sdf = add_sdf(&mut a, DVec3::new(5., 0., 0.));
+    // Default Field Scale 1: bounds span ±1.5 around the item.
+    let outside_default = on_box(&a, DVec3::new(5. + 2., 0., 0.), r);
+    assert_eq!(a.pick_component(outside_default, r), None);
+    // Field Scale 2: bounds span ±3, so the point at +2 is inside.
+    a.editor
+        .scene
+        .item_mut(sdf)
+        .unwrap()
+        .sdf
+        .as_mut()
+        .unwrap()
+        .scale = 2.0;
+    let inside_scaled = on_box(&a, DVec3::new(5. + 2., 0., 0.), r);
+    assert_eq!(
+        a.pick_component(inside_scaled, r),
+        Some((sdf, Component::Item))
+    );
+    // Field Scale 0.5: the box shrinks to ±0.75 and the centre still picks.
+    a.editor
+        .scene
+        .item_mut(sdf)
+        .unwrap()
+        .sdf
+        .as_mut()
+        .unwrap()
+        .scale = 0.5;
+    let outside_shrunk = on_box(&a, DVec3::new(5. + 1., 0., 0.), r);
+    assert_eq!(a.pick_component(outside_shrunk, r), None);
+    let centre = on_box(&a, DVec3::new(5., 0., 0.), r);
+    assert_eq!(a.pick_component(centre, r), Some((sdf, Component::Item)));
+}
+
+#[test]
+fn uniform_item_scale_resizes_the_pickable_box() {
+    let (mut a, _mesh, r) = scene();
+    let sdf = add_sdf(&mut a, DVec3::new(5., 0., 0.));
+    let outside_default = on_box(&a, DVec3::new(5. + 2., 0., 0.), r);
+    assert_eq!(a.pick_component(outside_default, r), None);
+    a.editor.scene.item_mut(sdf).unwrap().transform.scale = DVec3::splat(2.0);
+    let inside_scaled = on_box(&a, DVec3::new(5. + 2., 0., 0.), r);
+    assert_eq!(
+        a.pick_component(inside_scaled, r),
+        Some((sdf, Component::Item))
+    );
+}
+
+#[test]
 fn a_ray_enters_the_near_face_and_misses_outside() {
     let (lo, hi) = (DVec3::splat(-1.), DVec3::splat(1.));
     let z = DVec3::Z;

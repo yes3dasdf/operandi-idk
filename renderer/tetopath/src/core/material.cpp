@@ -1299,14 +1299,9 @@ bool resolve_material(const Scene& scene, const Item& item, PlanMaterial* out,
       if (err) *err = owner + ".displacementAmount: a displacement texture is required";
       return false;
     }
-    if (out->displacement_texture.kind == kTextureImage) {
-      if (err) {
-        *err = owner + ".displacement: image displacement is not supported "
-               "(plan images load after mesh construction; use a procedural "
-               "texture)";
-      }
-      return false;
-    }
+    // An image height is accepted: the plan loads the displacement image
+    // before the bake (render.cpp), so both backends trace the same
+    // displaced triangles as for a procedural height.
   }
 
   // Phase H round edges (docs/architecture/12 §3). A RoundEdges node wins over

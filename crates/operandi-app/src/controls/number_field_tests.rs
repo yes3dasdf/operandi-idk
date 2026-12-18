@@ -533,3 +533,130 @@ fn a_click_that_deselects_still_accepts_an_item_transform_field() {
     assert_eq!(a.editor.scene.selection.item, None, "the click deselects");
     assert_eq!(position(&a, id), DVec3::new(0., 0., 4.), "{}", a.status);
 }
+
+/// Types `text` into Scale Factor `axis` and confirms with Enter.
+fn type_scale(a: &mut Operandi, ctx: &Context, axis: usize, text: &str) {
+    let key_name = format!("scale{axis}");
+    let field = a.field_rects[&format!("item-{key_name}")].center();
+    click(a, ctx, field, Modifiers::NONE);
+    a.item_fields.insert(key_name, text.into());
+    draw(a, ctx, SIZE, vec![key(Key::Enter, Modifiers::NONE)]);
+    settle(a, ctx);
+}
+
+/// Item Transform with one Mandelbulb selected.
+fn sdf_app() -> (Operandi, Context, u64) {
+    let mut a = box_app();
+    a.run(Command::AddItem(
+        operandi_core::item_list::AddItemKind::Mandelbulb,
+    ));
+    a.run(Command::Mode(Mode::Item));
+    let id = a.editor.scene.selection.item.unwrap();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    settle(&mut a, &ctx);
+    (a, ctx, id)
+}
+
+/// SDF-SC-3 / Route C2: an SDF item's Scale Factor row is linked same-value
+/// by default, so typing one axis cannot create a refused non-uniform scale.
+/// The field scale and uniform item scale both remain keyable and undoable.
+#[test]
+fn an_sdf_scale_row_is_uniform_by_default() {
+    let (mut a, ctx, id) = sdf_app();
+    type_scale(&mut a, &ctx, 0, "2");
+    assert_eq!(
+        a.editor.scene.item(id).unwrap().transform.scale,
+        DVec3::splat(2.0),
+        "{}",
+        a.status
+    );
+    type_scale(&mut a, &ctx, 1, "3");
+    assert_eq!(
+        a.editor.scene.item(id).unwrap().transform.scale,
+        DVec3::splat(3.0),
+        "{}",
+        a.status
+    );
+    a.run(Command::Undo);
+    assert_eq!(
+        a.editor.scene.item(id).unwrap().transform.scale,
+        DVec3::splat(2.0)
+    );
+}
+
+/// Dragging one SDF Scale Factor arrow also keeps the three axes equal.
+#[test]
+fn dragging_an_sdf_scale_arrow_keeps_the_axes_equal() {
+    let (mut a, ctx, id) = sdf_app();
+    let at = a.field_rects["item-scale0-arrows"].center();
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    draw(&mut a, &ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
+    for dx in [10., 20., 30., 40.] {
+        draw(
+            &mut a,
+            &ctx,
+            SIZE,
+            vec![Event::PointerMoved(at + vec2(dx, 0.))],
+        );
+    }
+    draw(
+        &mut a,
+        &ctx,
+        SIZE,
+        vec![pointer(at + vec2(40., 0.), false, Modifiers::NONE)],
+    );
+    settle(&mut a, &ctx);
+    let scale = a.editor.scene.item(id).unwrap().transform.scale;
+    assert_eq!(scale, DVec3::splat(scale.x), "{scale:?}");
+    assert!(scale.x > 1.0, "{scale:?}");
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.item(id).unwrap().transform.scale, DVec3::ONE);
+}
+
+/// Mesh items keep the existing Independent Scale Factor default: typing one
+/// axis changes only that axis (SDF association is not shared).
+#[test]
+fn a_mesh_scale_row_stays_independent_by_default() {
+    let (mut a, ctx, id) = item_app();
+    type_scale(&mut a, &ctx, 0, "2");
+    assert_eq!(
+        a.editor.scene.item(id).unwrap().transform.scale,
+        DVec3::new(2.0, 1.0, 1.0),
+        "{}",
+        a.status
+    );
+}
+
+/// Viewport Move/Rotate/Scale/Transform are off for SDF items for now:
+/// activating one is refused, leaves no live tool or handles, and the
+/// Properties rows stay editable rather than greyed by TOOL_ACTIVE.
+#[test]
+fn an_sdf_item_refuses_viewport_transforms_and_keeps_properties_editable() {
+    let (mut a, ctx, id) = sdf_app();
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+    let before = a.editor.scene.clone();
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale, Tool::Transform] {
+        a.activate(tool);
+        assert!(a.editor.session.live.is_none(), "{tool:?}: {}", a.status);
+        assert_eq!(a.editor.scene, before, "{tool:?}");
+        assert!(a.handles(r).is_empty(), "{tool:?}");
+        assert!(
+            a.status
+                .contains("SDF items can't be moved, rotated or scaled in the viewport yet"),
+            "{tool:?}: {}",
+            a.status
+        );
+    }
+    settle(&mut a, &ctx);
+    // The Item Transform Scale Factor field wasn't greyed: typing into it works.
+    type_scale(&mut a, &ctx, 0, "2");
+    assert_eq!(
+        a.editor.scene.item(id).unwrap().transform.scale,
+        DVec3::splat(2.0),
+        "{}",
+        a.status
+    );
+    assert!(a.editor.session.live.is_none());
+    assert!(a.handles(r).is_empty());
+}

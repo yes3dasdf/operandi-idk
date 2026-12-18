@@ -37,7 +37,8 @@
 static void usage() {
   std::cout << "tetopath — clean-room standalone renderer (Phase 5e)\n"
                "  render <scene.mrx> [-o out.tga|out.exr] [--spp N] [--res WxH]\n"
-               "         [--film-scale 1|2|4] [--depth N] [--exposure X] [--display Linear|sRGB|ACES]\n"
+               "         [--film-scale 1|2|4] [--depth N] [--exposure X]\n"
+               "         [--display Linear|sRGB|ACES|sRGB709|Filmic|AgX]\n"
                "         [--frame-index N]  select Volume.frame for this render (TV0)\n"
                "         [--dither] [--adaptive] [--adaptive-strength X]\n"
                "         [--noise-threshold X] [--min-samples N] [--max-render-time S]\n"
@@ -46,7 +47,7 @@ static void usage() {
                "         [--caustics] [--caustic-photons N]\n"
                "         [--caustic-radius F] [--caustic-bounces N]\n"
                "         [--caustic-vote-strength F] [--caustic-vote-cap F]\n"
-               "         [--aovs beauty,normal,depth,material,albedo,noise,volumeDepth,density,temperature,flame,motion]\n"
+               "         [--aovs beauty,normal,depth,material,albedo,noise,volumeDepth,density,temperature,flame,motion,position]\n"
                "         [--previous-camera X,Y,Z]\n"
                "         [--aov-dir DIR]\n"
                "         [--device-index N] [--gpu-memory-reserve MiB]\n"
@@ -1164,8 +1165,12 @@ int main(int argc, char** argv) {
         if (!v) break;
         display = v;
         const std::string canonical = lower_ascii(display);
-        if (canonical != "linear" && canonical != "srgb" && canonical != "aces") {
-          fail("--display expects Linear, sRGB, or ACES, got '" + display + "'");
+        if (canonical != "linear" && canonical != "srgb" &&
+            canonical != "aces" && canonical != "srgb709" &&
+            canonical != "filmic" && canonical != "agx") {
+          fail("--display expects Linear, sRGB, ACES, sRGB709, Filmic, or "
+               "AgX, got '" +
+               display + "'");
           break;
         }
       } else if (arg == "--dither") {
@@ -1461,7 +1466,8 @@ int main(int argc, char** argv) {
       std::cerr << "error: " << engine_plan.error << "\n";
       return 1;
     }
-    if (engine_plan.nrc_enabled) config.backend = tetopath::SupervisorBackend::kCpu;
+    if (engine_plan.nrc_enabled)
+      config.backend = tetopath::SupervisorBackend::kCpu;
     config.allow_cpu_fallback = false;
     config.environment_is = environment_is;
     config.caustics = caustics;

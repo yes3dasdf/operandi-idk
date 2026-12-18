@@ -12,9 +12,11 @@ view, AOVs and post stack; it does not require a host application.
 - Linked-wins material graph: constant, checker, procedural-noise and image
   textures over colour and scalar channels.
 - Sun/sky lighting, mesh lights, a per-pixel adaptive sampler and accumulation.
-- Render passes: beauty, normal, depth, material and albedo.
+- Render passes: beauty, normal, depth, material, albedo, noise, motion and
+  world position.
 - Host-side post stack: denoise, hot-pixel removal, clamp, bloom, glare, lens
-  flare, chromatic aberration, vignette, exposure, ACES/sRGB display and dither.
+  flare, chromatic aberration, vignette, depth-aware fog, exposure,
+  Linear/sRGB/ACES plus host-only sRGB709/Filmic/AgX display and dither.
 - OSL source front end, MaterialX import, glTF/GLB, OBJ and LXO intake.
 - Portable `RenderSupervisor` shared by the app and the CLI.
 

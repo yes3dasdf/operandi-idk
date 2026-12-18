@@ -186,6 +186,23 @@ fn page_name(page: PageId) -> &'static str {
     }
 }
 
+/// The empty page's centred note, wrapped to the tile width: one long
+/// centred line spilled off both edges in a narrow column.
+fn schematic_empty_note(ui: &Ui, rect: Rect) {
+    let painter = ui.painter_at(rect);
+    let galley = painter.layout(
+        "No rig yet. Select items and use Add Selected, or New Workspace…".to_owned(),
+        egui::FontId::proportional(13.),
+        ui.visuals().weak_text_color(),
+        (rect.width() - 16.).max(10.),
+    );
+    painter.galley(
+        rect.center() - galley.rect.size() / 2.,
+        galley,
+        ui.visuals().weak_text_color(),
+    );
+}
+
 impl Operandi {
     pub(crate) fn schematic_window(&mut self, ctx: &Context) {
         if !self.schematic.open || !crate::anim_switch::enabled() {
@@ -361,7 +378,9 @@ impl Operandi {
 
         // The top row: page selector, New Workspace…, Add, Add Selected,
         // Add Rig, Arrange, Fit (SC-02, SC-10, SC-12, SC-17, SC-60, SC-66).
-        ui.horizontal(|ui| {
+        // Wrapped: in a narrow tile (the Tetopath layout's right column)
+        // the row's natural width ran off the window edge.
+        ui.horizontal_wrapped(|ui| {
             let name = page
                 .and_then(|p| pages.iter().find(|q| q.0 == p))
                 .map_or("No workspace", |p| p.1.as_str());
@@ -484,13 +503,7 @@ impl Operandi {
                 lines.push("operandi.rig.workspaceAdd name:Workspace".into());
                 self.schematic.after_save.push(line);
             }
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "No rig yet. Select items and use Add Selected, or New Workspace…",
-                egui::FontId::proportional(13.),
-                ui.visuals().weak_text_color(),
-            );
+            schematic_empty_note(ui, rect);
             self.schematic_popups(ui, &view, None, &mut lines);
             self.schematic_run(lines);
             return;

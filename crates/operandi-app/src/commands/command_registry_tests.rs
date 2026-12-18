@@ -1577,7 +1577,12 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
     let camera_tab = surface
         .strip_prefix("properties/")
         .is_some_and(|t| t == "Camera View" || t == "Camera Effects");
-    if camera_tab && ["Perspective Correction", "Seidel Aberrations"].contains(&label) {
+    if camera_tab
+        && (["Perspective Correction", "Seidel Aberrations", "Realistic Lens"].contains(&label)
+            // The Camera View tab's own "Lens Preset" focal row is a known
+            // gap; only the Camera Effects glass preset runs a command.
+            || (label == "Lens Preset" && surface == "properties/Camera Effects"))
+    {
         return Some("item.channel".to_owned());
     }
     // Display / Assembly rows and Set Target run item.channel through
@@ -1601,6 +1606,12 @@ fn control_command(context: &str, surface: &str, label: &str) -> Option<String> 
     // its nodes.
     if surface.starts_with("properties/") && label == "Open Shader Nodes" {
         return Some("operandi.sdfMaterial.showNodes".into());
+    }
+    // The Lens Shape Apply Petzval-like button runs its preset command
+    // (camera_props_ui.rs): tetopath's Petzval 100mm glass prescription
+    // on every selected camera.
+    if surface.starts_with("properties/") && label == "Apply Petzval-like" {
+        return Some("operandi.camera.petzval".into());
     }
     // Item Transform > Rotation Order runs item.channel rotOrder.
     if label == "Rotation Order" && surface.starts_with("properties/") {

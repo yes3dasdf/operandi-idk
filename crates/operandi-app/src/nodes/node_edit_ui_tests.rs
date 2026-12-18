@@ -65,6 +65,65 @@ fn noise(app: &mut crate::Operandi, group: u64) {
     );
 }
 
+/// The board menu's Tetopath submenu changes the group's Shader layer
+/// to a tetopath graph (here the catalog's Universal Material) in one
+/// undo step; undo restores the Shader layer, redo reconverts.
+#[test]
+fn board_tetopath_menu_converts_the_shader_layer() {
+    use operandi_core::shader_tree::NodeKind;
+    let (mut app, group) = app_with_group();
+    assert!(matches!(
+        app.editor.scene.shader_tree.get(MATERIAL).unwrap().kind,
+        NodeKind::Material(_) | NodeKind::Shader(_)
+    ));
+    let steps = app.editor.history.undo.len();
+    app.apply_board_actions(
+        group,
+        vec![BoardAction::ConvertTetograph("spectral-universal")],
+    );
+    assert_eq!(app.editor.history.undo.len(), steps + 1, "{}", app.status);
+    let node = app.editor.scene.shader_tree.get(MATERIAL).unwrap().clone();
+    let NodeKind::NodeMaterial(material) = &node.kind else {
+        panic!("converted layer is a Node Material: {:?}", node.kind);
+    };
+    let stored = app
+        .editor
+        .scene
+        .shader_tree
+        .node_graphs
+        .get(material.graph.expect("graph id"))
+        .expect("stored graph");
+    let teto = stored.tetograph.as_ref().expect("tetograph");
+    assert_eq!(teto.root().unwrap().name, "Universal Material");
+    // Undo restores the Shader layer; redo converts again.
+    app.editor.dispatch(Command::Undo).unwrap();
+    assert!(matches!(
+        app.editor.scene.shader_tree.get(MATERIAL).unwrap().kind,
+        NodeKind::Material(_) | NodeKind::Shader(_)
+    ));
+    app.editor.dispatch(Command::Redo).unwrap();
+    assert!(matches!(
+        app.editor.scene.shader_tree.get(MATERIAL).unwrap().kind,
+        NodeKind::NodeMaterial(_)
+    ));
+    // A texture entry on a group with no Shader layer is refused by name.
+    let (mut app, group) = app_with_group();
+    app.editor
+        .dispatch(Command::ShaderTree(ShaderTreeEdit::Remove(vec![MATERIAL])))
+        .unwrap();
+    let steps = app.editor.history.undo.len();
+    app.apply_board_actions(
+        group,
+        vec![BoardAction::ConvertTetograph("texture-checker")],
+    );
+    assert_eq!(app.editor.history.undo.len(), steps);
+    assert!(
+        app.status.contains("no Shader or Material"),
+        "{}",
+        app.status
+    );
+}
+
 #[test]
 fn ne_t3_mixing_nodes_refuse_deletion_and_edit_their_layer() {
     let (mut app, group) = app_with_group();

@@ -66,13 +66,15 @@ impl Operandi {
             return Vec::new();
         }
         // CP-A02: transform tools show nothing on a locked item.
+        // TET-SDF: and nothing on an SDF item, which is edited in
+        // Properties for now (viewport transforms are off for it).
         if self.editor.scene.selection.mode == Mode::Item
             && l.tool.transforms_items()
             && self
                 .editor
                 .scene
                 .active()
-                .is_some_and(operandi_core::Item::is_locked)
+                .is_some_and(|item| item.is_locked() || item.is_sdf())
         {
             return Vec::new();
         }

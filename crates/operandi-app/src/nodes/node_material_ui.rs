@@ -11,6 +11,7 @@
 use crate::*;
 use operandi_core::node_graph::{Exposed, GraphNode, StoredGraph, ValueKind};
 use operandi_core::shader_tree::{Node, NodeId, NodeKind, ShaderTree, ShaderTreeEdit};
+use operandi_core::tetograph::{TetographChannel, TetographEdit, TetographLink, TetographRef};
 
 /// What the Node View panel shows (NM-15). Not part of the document.
 #[derive(Default)]
@@ -37,8 +38,15 @@ pub(crate) struct GraphWindow {
     /// drew, with the Node View (an SDF item's Open Shader Nodes button,
     /// sdf_ui.rs).
     pub(crate) reveal_shader_tree: bool,
+    /// Tear the Node View popover off into its floating window at this
+    /// screen point, after this frame's panels drew (the dock tree is out
+    /// of `views` while they draw; panel_popover.rs).
+    pub(crate) tear_off: Option<Pos2>,
     /// Editing a Material Group's node view (node_edit_ui.rs).
     pub(crate) board: crate::node_edit_ui::BoardState,
+    /// A wire being dragged on the canvas from this node's output socket
+    /// (tetopath graphs only; released over an input socket to connect).
+    pub(crate) wire_from: Option<usize>,
 }
 
 impl Operandi {
@@ -247,15 +255,20 @@ impl Operandi {
                 format!("Node “{node}” ({idname}) can't render here; the layers below show"),
             );
         }
+        // A tetopath graph's inputs are its root Material's channels,
+        // derived from the graph (`Tetograph::exposed`); other graphs use
+        // their stored exposed list. Edits land in this layer's overrides
+        // either way.
+        let exposed: Vec<Exposed> = match &graph.tetograph {
+            Some(t) => t.exposed(),
+            None => graph.material.exposed.clone(),
+        };
         let mut continuing = false;
-        if graph.material.exposed.is_empty()
-            && graph.materialx.is_none()
-            && graph.tetograph.is_none()
-        {
+        if exposed.is_empty() && graph.materialx.is_none() && graph.tetograph.is_none() {
             ui.weak("This graph has no exposed inputs");
         }
         let mut reset: Option<String> = None;
-        for e in &graph.material.exposed {
+        for e in &exposed {
             let mut value = ShaderTree::exposed_value(m, e);
             let shared = !m.overrides.contains_key(&e.name);
             let (drag, changed) = exposed_field(ui, e, &mut value, shared);
@@ -270,26 +283,40 @@ impl Operandi {
         if let Some(name) = reset {
             m.overrides.remove(&name);
         }
-        ui.horizontal(|ui| {
-            if graph.materialx.is_some() {
-                ui.weak(
-                    "MaterialX graph: renders with tetopath; the viewport shows its base colour",
-                );
-                return;
-            }
-            if graph.tetograph.is_some() {
-                ui.weak(
-                    "tetopath graph: renders with tetopath; the viewport shows its base colour",
-                );
-            }
-            if ui
-                .button("Show Graph")
-                .on_hover_text("Open the graph read-only in the Node View panel")
-                .clicked()
-            {
-                self.open_graph_window(graph.id, Some(edited.id));
-            }
-        });
+        // The note gets its own line: it is wider than the panel, so a
+        // button after it in the same row fell off the right edge.
+        if graph.materialx.is_some() {
+            ui.weak("MaterialX graph: renders with tetopath; the viewport shows its base colour");
+        } else if graph.tetograph.is_some() {
+            ui.weak("tetopath graph: renders with tetopath; the viewport shows its base colour");
+            ui.horizontal(|ui| {
+                // UIC-181/184: a quick look at the teto graph as a popover,
+                // without docking the Node View panel.
+                if ui
+                    .button("Nodes")
+                    .on_hover_text(
+                        "Show this tetopath graph's nodes in a popover here; \
+                         click again, Esc or roll off to close",
+                    )
+                    .clicked()
+                {
+                    self.toggle_graph_popover(graph.id, Some(edited.id));
+                }
+                if ui
+                    .button("Show Graph")
+                    .on_hover_text("Open the graph read-only in the Node View panel")
+                    .clicked()
+                {
+                    self.open_graph_window(graph.id, Some(edited.id));
+                }
+            });
+        } else if ui
+            .button("Show Graph")
+            .on_hover_text("Open the graph read-only in the Node View panel")
+            .clicked()
+        {
+            self.open_graph_window(graph.id, Some(edited.id));
+        }
         continuing
     }
 
@@ -308,14 +335,20 @@ impl Operandi {
             .iter()
             .filter(|n| matches!(&n.kind, NodeKind::NodeMaterial(m) if m.graph == Some(id)))
             .count();
-        let count = graph
-            .materialx
-            .as_ref()
-            .map_or(graph.material.nodes.len(), |m| m.node_count());
+        let count = if let Some(t) = &graph.tetograph {
+            t.items.len()
+        } else {
+            graph
+                .materialx
+                .as_ref()
+                .map_or(graph.material.nodes.len(), |m| m.node_count())
+        };
         ui.weak(format!(
             "{}{count} node{} · used by {users} layer{}",
             if graph.materialx.is_some() {
                 "MaterialX graph · "
+            } else if graph.tetograph.is_some() {
+                "tetopath graph · "
             } else {
                 ""
             },
@@ -353,6 +386,19 @@ impl Operandi {
         {
             self.open_graph_window(id, None);
         }
+        // A tetopath graph also opens as a popover, like the layer's Nodes
+        // button (UIC-181).
+        if graph.tetograph.is_some()
+            && ui
+                .button("Nodes")
+                .on_hover_text(
+                    "Show this tetopath graph's nodes in a popover here; \
+                     click again, Esc or roll off to close",
+                )
+                .clicked()
+        {
+            self.toggle_graph_popover(id, None);
+        }
     }
 
     /// Open Shader Nodes for material tag `material`: make sure the tag
@@ -363,6 +409,12 @@ impl Operandi {
     /// Material section, a polygon item's material and the Shader Tree's
     /// Shader Nodes button (`operandi.material.showNodes`).
     pub(crate) fn open_material_nodes(&mut self, material: &str) {
+        self.open_material_nodes_form(material, false);
+    }
+
+    /// `open_material_nodes`, as the Node View panel or as a popover
+    /// (the viewport header's Shader Nodes button, UIC-181).
+    pub(crate) fn open_material_nodes_form(&mut self, material: &str, popover: bool) {
         use operandi_core::shader_tree::{NodeKind, ShaderTreeEdit};
         let trimmed = material.trim();
         let tag = if operandi_core::material::is_default_name(trimmed) {
@@ -402,20 +454,35 @@ impl Operandi {
             at = node.parent;
         }
         self.select_shader_layer(material_id);
-        self.graph_window.reveal_shader_tree = true;
+        if !popover {
+            self.graph_window.reveal_shader_tree = true;
+        }
         match group {
             Some(group) => {
-                self.open_group_nodes(group);
-                self.status = if existed {
-                    format!("Showing '{tag}' nodes")
+                if popover {
+                    self.toggle_group_popover(group);
                 } else {
-                    format!("Created material '{tag}' in the Shader Tree; showing its nodes")
+                    self.open_group_nodes(group);
+                }
+                self.status = match (existed, popover) {
+                    (true, true) => format!("Showing '{tag}' nodes in a popover"),
+                    (false, true) => format!(
+                        "Created material '{tag}' in the Shader Tree; showing its nodes \
+                         in a popover"
+                    ),
+                    (true, false) => format!("Showing '{tag}' nodes"),
+                    (false, false) => {
+                        format!("Created material '{tag}' in the Shader Tree; showing its nodes")
+                    }
                 };
             }
             None => {
                 self.status = "The Default material is selected in the Shader Tree; give this \
                      item a named material to edit its nodes"
                     .to_string();
+                if popover {
+                    self.toggle_empty_nodes_popover();
+                }
             }
         }
     }
@@ -444,7 +511,66 @@ impl Operandi {
         None
     }
 
-    pub(crate) fn open_graph_window(&mut self, graph: u64, layer: Option<NodeId>) {
+    /// The viewport header's Shader Nodes button (`operandi.material.showNodes
+    /// popover`): the selected Shader Tree layer's graph or Material Group
+    /// as a popover, else the active item's material tag's group. A
+    /// selected Node Material layer (a tetopath graph above all) pops its
+    /// graph; a group pops its editable nodes; with nothing to show, the
+    /// empty popover opens.
+    pub(crate) fn toggle_shader_nodes_popover(&mut self) {
+        let selected = self.shading.selected.last().copied();
+        if let Some(layer) = selected {
+            let tree = &self.editor.scene.shader_tree;
+            if let Some(NodeKind::NodeMaterial(m)) = tree.get(layer).map(|n| &n.kind)
+                && let Some(graph) = m.graph
+                && tree.node_graphs.get(graph).is_some()
+            {
+                self.toggle_graph_popover(graph, Some(layer));
+                return;
+            }
+            if let Some(group) = crate::node_view_open::enclosing_group(tree, layer) {
+                self.toggle_group_popover(group);
+                return;
+            }
+        }
+        match self.shader_nodes_target() {
+            Some(tag) => self.open_material_nodes_form(&tag, true),
+            None => {
+                self.status = "Shader Nodes: select a Shader Tree material or group, or an \
+                     item with a material (polygon or SDF)"
+                    .into();
+                // Still open it (empty): a button that only writes the
+                // status line looks broken (the maintainer, 2026-12-10).
+                self.toggle_empty_nodes_popover();
+            }
+        }
+    }
+
+    /// The Node View popover with nothing in it: the empty view says to
+    /// select a material. Again closes it.
+    fn toggle_empty_nodes_popover(&mut self) {
+        let panel =
+            crate::panel_popover::PopPanel::Kind(crate::panel_registry::PanelKind::NodeView);
+        let showing = self.panel_popover_open(panel)
+            && self.graph_window.graph.is_none()
+            && self.graph_window.group.is_none();
+        if showing {
+            self.toggle_panel_popover(panel);
+            return;
+        }
+        let w = &mut self.graph_window;
+        w.graph = None;
+        w.group = None;
+        w.layer = None;
+        w.group_view = None;
+        w.followed = self.shading.selected.last().copied();
+        if !self.panel_popover_open(panel) {
+            self.toggle_panel_popover(panel);
+        }
+    }
+
+    /// Set the Node View's graph (pan and zoom reset only when it changes).
+    fn set_graph_view(&mut self, graph: u64, layer: Option<NodeId>) {
         let w = &mut self.graph_window;
         if w.graph != Some(graph) || w.group.is_some() {
             w.selected = None;
@@ -454,13 +580,38 @@ impl Operandi {
         w.graph = Some(graph);
         w.group = None;
         w.layer = layer;
+        w.wire_from = None;
         w.followed = self.shading.selected.last().copied();
-        w.reveal = true;
     }
 
-    /// Show as Nodes: Material Group `group`'s node view, in the Node View
-    /// panel.
-    pub(crate) fn open_group_nodes(&mut self, group: NodeId) {
+    pub(crate) fn open_graph_window(&mut self, graph: u64, layer: Option<NodeId>) {
+        self.set_graph_view(graph, layer);
+        self.graph_window.reveal = true;
+    }
+
+    /// The graph as a popover (UIC-181), not the docked Node View panel:
+    /// again for the graph already showing closes it; another graph takes
+    /// its place in the open popover.
+    pub(crate) fn toggle_graph_popover(&mut self, graph: u64, layer: Option<NodeId>) {
+        let panel =
+            crate::panel_popover::PopPanel::Kind(crate::panel_registry::PanelKind::NodeView);
+        let showing = self.panel_popover_open(panel)
+            && self.graph_window.graph == Some(graph)
+            && self.graph_window.layer == layer
+            && self.graph_window.group.is_none();
+        if showing {
+            self.toggle_panel_popover(panel);
+            return;
+        }
+        self.set_graph_view(graph, layer);
+        if !self.panel_popover_open(panel) {
+            self.toggle_panel_popover(panel);
+        }
+    }
+
+    /// Set the Node View's Material Group (pan and zoom reset only when it
+    /// changes).
+    fn set_group_view(&mut self, group: NodeId) {
         let w = &mut self.graph_window;
         if w.group != Some(group) {
             w.selected = None;
@@ -472,7 +623,30 @@ impl Operandi {
         w.layer = None;
         w.group_view = None;
         w.followed = self.shading.selected.last().copied();
-        w.reveal = true;
+    }
+
+    /// Show as Nodes: Material Group `group`'s node view, in the Node View
+    /// panel.
+    pub(crate) fn open_group_nodes(&mut self, group: NodeId) {
+        self.set_group_view(group);
+        self.graph_window.reveal = true;
+    }
+
+    /// The group's nodes as a popover, like [`Self::toggle_graph_popover`].
+    pub(crate) fn toggle_group_popover(&mut self, group: NodeId) {
+        let panel =
+            crate::panel_popover::PopPanel::Kind(crate::panel_registry::PanelKind::NodeView);
+        let showing = self.panel_popover_open(panel)
+            && self.graph_window.group == Some(group)
+            && self.graph_window.graph.is_none();
+        if showing {
+            self.toggle_panel_popover(panel);
+            return;
+        }
+        self.set_group_view(group);
+        if !self.panel_popover_open(panel) {
+            self.toggle_panel_popover(panel);
+        }
     }
 
     /// The group's graph as the window shows it, made again only after an
@@ -507,6 +681,9 @@ impl Operandi {
             && let Err(e) = self.reveal_registry_panel(crate::panel_registry::PanelKind::NodeView)
         {
             self.status = e.to_string();
+        }
+        if let Some(at) = self.graph_window.tear_off.take() {
+            self.tear_off_node_view(at);
         }
     }
 
@@ -591,7 +768,7 @@ impl Operandi {
                             material: t.view(),
                             ..graph.clone()
                         },
-                        "Read-only: a tetopath graph".to_string(),
+                        "Tetopath graph · click a node to edit it".to_string(),
                     ),
                     (None, Some(Ok(g))) => (g, "Read-only in this version".to_string()),
                     (None, Some(Err(e))) => (graph, e),
@@ -621,6 +798,8 @@ impl Operandi {
                 }
                 _ => None,
             });
+        let graph_id = self.graph_window.graph;
+        let mut teto_actions: Vec<TetographEdit> = Vec::new();
         let w = &mut self.graph_window;
         egui::SidePanel::right("node-graph-values")
             .default_width(220.)
@@ -634,14 +813,31 @@ impl Operandi {
                 }
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    node_values(ui, &graph, w.selected, layer.as_ref());
+                    if graph.tetograph.is_some() {
+                        tetograph_values(ui, &graph, &mut w.selected, &mut teto_actions);
+                    } else {
+                        node_values(ui, &graph, w.selected, layer.as_ref());
+                    }
                 });
             });
         CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
-                graph_canvas(ui, &graph, w);
+                let wires = if graph.tetograph.is_some() {
+                    Some(&mut teto_actions)
+                } else {
+                    None
+                };
+                graph_canvas(ui, &graph, w, wires);
             });
+        if let Some(gid) = graph_id {
+            for edit in teto_actions {
+                self.run(Command::ShaderTree(ShaderTreeEdit::Tetograph {
+                    graph: gid,
+                    edit,
+                }));
+            }
+        }
     }
 }
 
@@ -852,6 +1048,250 @@ fn node_values(
     }
 }
 
+/// The tetopath editor (the Node View side panel for a teto graph):
+/// add a texture node, edit the selected node's channels (typed fields
+/// per channel kind), disconnect wires, connect an unlinked channel to
+/// another node's output, delete a node. Edits collect into `actions`
+/// and the caller runs them after the panels draw (the board pattern).
+/// Canvas drag-wiring is future work; the panel's Connect picker does
+/// the same job by name.
+fn tetograph_values(
+    ui: &mut Ui,
+    graph: &StoredGraph,
+    selected: &mut Option<usize>,
+    actions: &mut Vec<TetographEdit>,
+) {
+    let Some(teto) = &graph.tetograph else {
+        return;
+    };
+    ui.menu_button("Add node ▾", |ui| {
+        // The catalog's texture and auxiliary entries add feeder nodes to
+        // this graph. Materials stay out: changing the root Material is
+        // the group board's Tetopath menu (ConvertToTetograph).
+        let entries: Vec<&operandi_core::tetograph_catalog::CatalogEntry> =
+            operandi_core::tetograph_catalog::CATALOG
+                .iter()
+                .filter(|e| e.groups.first() == Some(&"Textures"))
+                .collect();
+        crate::node_edit_ui::tetopath_menu(ui, &entries, 0, &mut |entry| {
+            let id = teto.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+            let (items, links) = teto.catalog_additions(entry, id);
+            if items.is_empty() {
+                return;
+            }
+            *selected = Some(teto.items.len());
+            actions.push(TetographEdit::AddItems { items, links });
+        });
+    })
+    .response
+    .on_hover_text("Add a tetopath texture node to this graph");
+    ui.separator();
+    let Some(item) = selected.and_then(|i| teto.items.get(i)).cloned() else {
+        ui.weak("Click a node to edit it");
+        if !graph.material.exposed.is_empty() {
+            ui.add_space(6.);
+            ui.strong("Exposed inputs");
+            for e in &graph.material.exposed {
+                ui.label(format!(
+                    "{} → {} · {}: {}",
+                    e.name,
+                    e.to.node(),
+                    e.to.name(),
+                    numbers_text(&e.default_value())
+                ));
+            }
+        }
+        return;
+    };
+    let item_id = item.id;
+    ui.strong(&item.name);
+    ui.weak(format!("Tetopath {}", item.kind));
+    if item_id != teto.root
+        && ui
+            .button("Delete node")
+            .on_hover_text("Remove this node and its wires")
+            .clicked()
+    {
+        actions.push(TetographEdit::RemoveItem { item: item_id });
+        *selected = None;
+        return;
+    }
+    ui.separator();
+    for (name, channel) in &item.channels {
+        teto_channel_field(ui, item_id, name, channel, actions);
+    }
+    let name_of = |id: u64| {
+        teto.items
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| i.name.clone())
+            .unwrap_or_default()
+    };
+    let incoming: Vec<&TetographLink> =
+        teto.links.iter().filter(|l| l.to.id() == item_id).collect();
+    if !incoming.is_empty() {
+        ui.separator();
+        ui.strong("Inputs");
+        for link in &incoming {
+            ui.horizontal(|ui| {
+                ui.label(format!("{} ← {}", link.to.channel, name_of(link.from.id())));
+                if ui.small_button("✕").on_hover_text("Disconnect").clicked() {
+                    actions.push(TetographEdit::Disconnect {
+                        link: (*link).clone(),
+                    });
+                }
+            });
+        }
+    }
+    let unlinked: Vec<&String> = item
+        .channels
+        .keys()
+        .filter(|name| !incoming.iter().any(|l| &l.to.channel == *name))
+        .collect();
+    if !unlinked.is_empty() {
+        ui.separator();
+        ui.strong("Connect to");
+        for name in unlinked {
+            ui.horizontal(|ui| {
+                ui.label(name);
+                let key = Id::new(("teto-connect", graph.id, item_id, name.clone()));
+                let mut source: Option<u64> = ui.data(|d| d.get_temp(key));
+                let shown = source
+                    .and_then(|id| teto.items.iter().find(|i| i.id == id))
+                    .map_or("(none)".to_owned(), |i| i.name.clone());
+                ComboBox::from_id_salt(key)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut source, None, "(none)");
+                        for other in teto.items.iter().filter(|i| i.id != item_id) {
+                            ui.selectable_value(&mut source, Some(other.id), &other.name);
+                        }
+                    });
+                ui.data_mut(|d| d.insert_temp(key, source));
+                if let Some(from_id) = source
+                    && ui
+                        .button("Link")
+                        .on_hover_text("Wire this node's output in")
+                        .clicked()
+                {
+                    actions.push(TetographEdit::Connect {
+                        link: TetographLink {
+                            from: TetographRef {
+                                node: from_id,
+                                item: 0,
+                                channel: "output".into(),
+                            },
+                            to: TetographRef {
+                                node: 0,
+                                item: item_id,
+                                channel: name.clone(),
+                            },
+                        },
+                    });
+                }
+            });
+        }
+    }
+}
+
+/// One teto channel's editor in the side panel, by channel kind;
+/// committing pushes a SetChannel edit.
+fn teto_channel_field(
+    ui: &mut Ui,
+    item_id: u64,
+    name: &str,
+    channel: &TetographChannel,
+    actions: &mut Vec<TetographEdit>,
+) {
+    let set = |actions: &mut Vec<TetographEdit>, value: serde_json::Value| {
+        actions.push(TetographEdit::SetChannel {
+            item: item_id,
+            channel: name.to_owned(),
+            value: TetographChannel {
+                kind: channel.kind.clone(),
+                value,
+            },
+        });
+    };
+    match channel.kind.as_str() {
+        "float" | "percent" | "int" => {
+            let integer = channel.kind == "int";
+            let mut v = channel.value.as_f64().unwrap_or(0.);
+            let before = v;
+            ui.label(name);
+            let r = ui.add(
+                crate::numeric_tab::DragValue::new(&mut v).max_decimals(if integer {
+                    0
+                } else {
+                    4
+                }),
+            );
+            if v != before {
+                let value = if integer {
+                    serde_json::json!(v.round() as i64)
+                } else {
+                    serde_json::json!(v)
+                };
+                set(actions, value);
+            }
+            let _ = r;
+        }
+        "color" | "vec3" | "angle3" | "distance3" => {
+            let mut values = operandi_core::node_graph::numbers(&channel.value);
+            values.resize(3, 0.);
+            let before = values.clone();
+            ui.label(name);
+            ui.horizontal(|ui| {
+                for v in values.iter_mut().take(3) {
+                    ui.add(crate::numeric_tab::DragValue::new(v).max_decimals(3));
+                }
+            });
+            if values != before {
+                set(actions, serde_json::json!(values));
+            }
+        }
+        "bool" => {
+            let mut on = channel.value.as_bool().unwrap_or(false);
+            if ui.checkbox(&mut on, name).changed() {
+                set(actions, serde_json::json!(on));
+            }
+        }
+        "string" | "enum" => {
+            let current = channel.value.as_str().unwrap_or("").to_owned();
+            let options: &[&str] = match name {
+                "model" => &["Diffuse", "Metal", "Specular"],
+                "diffuseModel" => &["Lambert", "OrenNayar"],
+                _ => &[],
+            };
+            if options.is_empty() {
+                let mut text = current.clone();
+                ui.label(name);
+                if ui.text_edit_singleline(&mut text).lost_focus() && text != current {
+                    set(actions, serde_json::json!(text));
+                }
+            } else {
+                let mut picked: Option<String> = None;
+                ui.label(name);
+                ComboBox::from_id_salt(("teto-enum", item_id, name))
+                    .selected_text(&current)
+                    .show_ui(ui, |ui| {
+                        for option in options {
+                            if ui.selectable_label(current == *option, *option).clicked() {
+                                picked = Some((*option).to_owned());
+                            }
+                        }
+                    });
+                if let Some(picked) = picked {
+                    set(actions, serde_json::json!(picked));
+                }
+            }
+        }
+        other => {
+            ui.label(format!("{name}: {} ({other})", channel.value));
+        }
+    }
+}
+
 /// A MaterialX graph layer's graph as the window draws it; `None` for a
 /// Cycles-node graph.
 fn materialx_view(g: &StoredGraph) -> Option<std::result::Result<StoredGraph, String>> {
@@ -997,7 +1437,30 @@ fn node_height(n: &GraphNode, g: &StoredGraph) -> f32 {
 }
 
 /// The input sockets a node shows: linked ones and those with values.
+/// A tetopath node shows its item's numeric/colour channels (the pins
+/// wires can land on), plus any linked channel it lacks inline.
 fn sockets_in(n: &GraphNode, g: &StoredGraph) -> Vec<String> {
+    if let Some(teto) = &g.tetograph
+        && let Some(item) = teto.items.iter().find(|i| i.name == n.name)
+    {
+        let mut out: Vec<String> = item
+            .channels
+            .iter()
+            .filter(|(_, c)| {
+                matches!(
+                    c.kind.as_str(),
+                    "float" | "int" | "percent" | "color" | "vec3" | "angle3" | "distance3"
+                )
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for l in g.material.links.iter().filter(|l| l.to.node() == n.name) {
+            if !out.iter().any(|s| s == l.to.key()) {
+                out.push(l.to.key().to_string());
+            }
+        }
+        return out;
+    }
     let mut out: Vec<String> = Vec::new();
     for l in g.material.links.iter().filter(|l| l.to.node() == n.name) {
         if !out.iter().any(|s| s == l.to.key()) {
@@ -1013,6 +1476,19 @@ fn sockets_in(n: &GraphNode, g: &StoredGraph) -> Vec<String> {
 }
 
 fn sockets_out(n: &GraphNode, g: &StoredGraph) -> Vec<String> {
+    // Every tetopath item owns a synthetic `output` channel (its pin to
+    // drag from), linked or not.
+    if let Some(teto) = &g.tetograph
+        && teto.items.iter().any(|i| i.name == n.name)
+    {
+        let mut out: Vec<String> = vec!["output".into()];
+        for l in g.material.links.iter().filter(|l| l.from.node() == n.name) {
+            if !out.iter().any(|s| s == l.from.key()) {
+                out.push(l.from.key().to_string());
+            }
+        }
+        return out;
+    }
     let mut out: Vec<String> = Vec::new();
     for l in g.material.links.iter().filter(|l| l.from.node() == n.name) {
         if !out.iter().any(|s| s == l.from.key()) {
@@ -1022,8 +1498,72 @@ fn sockets_out(n: &GraphNode, g: &StoredGraph) -> Vec<String> {
     out
 }
 
-/// The canvas: boxes, socket rows and links; pan, zoom and select.
-fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
+/// A socket's centre on screen (boxes from the layout, as painted).
+fn socket_pos(
+    g: &StoredGraph,
+    boxes: &[Rect],
+    i: usize,
+    key: &str,
+    output: bool,
+    zoom: f32,
+) -> Option<Pos2> {
+    let n = &g.material.nodes[i];
+    let list = if output {
+        sockets_out(n, g)
+    } else {
+        sockets_in(n, g)
+    };
+    let k = list.iter().position(|s| s == key)?;
+    let b = boxes[i];
+    let y = b.top() + (28. + 16. * k as f32 + 8.) * zoom;
+    Some(pos2(if output { b.right() } else { b.left() }, y))
+}
+
+/// The socket nearest `p` (within a generous radius at small zooms),
+/// optionally excluding one node (a wire's own source).
+fn socket_near(
+    g: &StoredGraph,
+    boxes: &[Rect],
+    zoom: f32,
+    p: Pos2,
+    output: bool,
+    exclude: Option<usize>,
+) -> Option<(usize, String)> {
+    let radius = (10. * zoom).max(7.);
+    let mut best: Option<(f32, usize, String)> = None;
+    for i in 0..g.material.nodes.len() {
+        if Some(i) == exclude {
+            continue;
+        }
+        let n = &g.material.nodes[i];
+        let list = if output {
+            sockets_out(n, g)
+        } else {
+            sockets_in(n, g)
+        };
+        for key in list {
+            let Some(at) = socket_pos(g, boxes, i, &key, output, zoom) else {
+                continue;
+            };
+            let d = at.distance(p);
+            if d <= radius && best.as_ref().is_none_or(|(bd, _, _)| d < *bd) {
+                best = Some((d, i, key));
+            }
+        }
+    }
+    best.map(|(_, i, key)| (i, key))
+}
+
+/// The canvas: boxes, socket rows and links; pan, zoom and select. With
+/// `wires` (a tetopath graph), press on an output socket and release on
+/// an input socket to connect them (the editions collect for the caller
+/// to run after the panels draw).
+fn graph_canvas(
+    ui: &mut Ui,
+    g: &StoredGraph,
+    w: &mut GraphWindow,
+    mut wires: Option<&mut Vec<TetographEdit>>,
+) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0., theme::workspace::list());
@@ -1040,7 +1580,7 @@ fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
             .clamp(0.2, 1.5);
         w.pan = rect.center().to_vec2() - ((lo.to_vec2() + hi.to_vec2()) * 0.5) * w.zoom;
     }
-    if response.dragged() {
+    if response.dragged() && w.wire_from.is_none() {
         w.pan += response.drag_delta();
     }
     if response.hovered() {
@@ -1067,19 +1607,96 @@ fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
         .zip(&g.material.nodes)
         .map(|(p, n)| Rect::from_min_size(to_screen(*p), vec2(NODE_W, node_height(n, g)) * w.zoom))
         .collect();
-    let socket_at = |i: usize, key: &str, output: bool| -> Option<Pos2> {
-        let n = &g.material.nodes[i];
-        let list = if output {
-            sockets_out(n, g)
-        } else {
-            sockets_in(n, g)
-        };
-        let k = list.iter().position(|s| s == key)?;
-        let b = boxes[i];
-        let y = b.top() + (28. + 16. * k as f32 + 8.) * w.zoom;
-        Some(pos2(if output { b.right() } else { b.left() }, y))
-    };
-    // Links under the boxes.
+    // Tetopath wire drag: press on an output socket, release on an input
+    // socket to connect (the canvas gesture the panel's Connect picker
+    // mirrors).
+    if wires.is_some() {
+        let pointer = response.interact_pointer_pos();
+        if response.drag_started()
+            && let Some(p) = pointer
+        {
+            w.wire_from = socket_near(g, &boxes, w.zoom, p, true, None).map(|(i, _)| i);
+        }
+        if response.drag_stopped() {
+            if let (Some(src), Some(p), Some(actions)) = (w.wire_from, pointer, wires.as_mut())
+                && let Some(teto) = &g.tetograph
+                && let Some((tgt, channel)) = socket_near(g, &boxes, w.zoom, p, false, Some(src))
+                && let (Some(src_item), Some(tgt_item)) = (teto.items.get(src), teto.items.get(tgt))
+            {
+                actions.push(TetographEdit::Connect {
+                    link: TetographLink {
+                        from: TetographRef {
+                            node: src_item.id,
+                            item: 0,
+                            channel: "output".into(),
+                        },
+                        to: TetographRef {
+                            node: 0,
+                            item: tgt_item.id,
+                            channel,
+                        },
+                    },
+                });
+            }
+            w.wire_from = None;
+        }
+    } else {
+        w.wire_from = None;
+    }
+    paint_graph_links(&painter, g, &boxes, w.zoom);
+    let mut clicked = None;
+    for (i, b) in boxes.iter().enumerate() {
+        if paint_graph_node(&painter, g, i, *b, w.zoom, w.selected == Some(i), &response) {
+            clicked = Some(i);
+        }
+    }
+    // The wire being dragged follows the pointer from its output socket.
+    if let Some(src) = w.wire_from
+        && let Some(from) = socket_pos(g, &boxes, src, "output", true, w.zoom)
+        && let Some(p) = response
+            .interact_pointer_pos()
+            .or_else(|| ui.input(|i| i.pointer.hover_pos()))
+    {
+        let dx = ((p.x - from.x).abs() * 0.5).max(30. * w.zoom);
+        painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+            [from, from + vec2(dx, 0.), p - vec2(dx, 0.), p],
+            false,
+            Color32::TRANSPARENT,
+            Stroke::new(2_f32, theme::orange()),
+        ));
+    }
+    if response.clicked() {
+        w.selected = clicked;
+    }
+    // Right-click adds a catalog texture node (the side panel's Add node
+    // menu, at the pointer).
+    if let Some(actions) = wires {
+        response.context_menu(|ui| {
+            ui.menu_button("Add", |ui| {
+                ui.menu_button("Tetopath", |ui| {
+                    let Some(teto) = &g.tetograph else {
+                        return;
+                    };
+                    let entries: Vec<&operandi_core::tetograph_catalog::CatalogEntry> =
+                        operandi_core::tetograph_catalog::CATALOG
+                            .iter()
+                            .filter(|e| e.groups.first() == Some(&"Textures"))
+                            .collect();
+                    crate::node_edit_ui::tetopath_menu(ui, &entries, 0, &mut |entry| {
+                        let id = teto.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                        let (items, links) = teto.catalog_additions(entry, id);
+                        if !items.is_empty() {
+                            actions.push(TetographEdit::AddItems { items, links });
+                        }
+                    });
+                });
+            });
+        });
+    }
+}
+
+/// The links under the boxes.
+fn paint_graph_links(painter: &Painter, g: &StoredGraph, boxes: &[Rect], zoom: f32) {
     for l in &g.material.links {
         let (Some(a), Some(b)) = (
             g.material
@@ -1091,12 +1708,12 @@ fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
             continue;
         };
         let (Some(p), Some(q)) = (
-            socket_at(a, l.from.key(), true),
-            socket_at(b, l.to.key(), false),
+            socket_pos(g, boxes, a, l.from.key(), true, zoom),
+            socket_pos(g, boxes, b, l.to.key(), false, zoom),
         ) else {
             continue;
         };
-        let dx = ((q.x - p.x).abs() * 0.5).max(30. * w.zoom);
+        let dx = ((q.x - p.x).abs() * 0.5).max(30. * zoom);
         let curve = egui::epaint::CubicBezierShape::from_points_stroke(
             [p, p + vec2(dx, 0.), q - vec2(dx, 0.), q],
             false,
@@ -1105,76 +1722,80 @@ fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
         );
         painter.add(curve);
     }
-    let font = FontId::proportional((11. * w.zoom).clamp(6., 16.));
-    let small = FontId::proportional((10. * w.zoom).clamp(5., 14.));
-    let mut clicked = None;
-    for (i, (n, b)) in g.material.nodes.iter().zip(&boxes).enumerate() {
-        // A MaterialX node renders through the MaterialX translation.
-        let supported = operandi_core::node_graph::is_supported(&n.idname)
-            || operandi_core::materialx::view::category(&n.idname).is_some();
-        let selected = w.selected == Some(i);
-        painter.rect_filled(*b, 4. * w.zoom, theme::panel());
-        let header = Rect::from_min_size(b.min, vec2(b.width(), 22. * w.zoom));
-        painter.rect_filled(
-            header,
-            4. * w.zoom,
-            if supported {
-                theme::orange().gamma_multiply(0.35)
+}
+
+/// One node box: header, socket circles and labels. True when the press
+/// that just clicked lands in it.
+fn paint_graph_node(
+    painter: &Painter,
+    g: &StoredGraph,
+    i: usize,
+    b: Rect,
+    zoom: f32,
+    selected: bool,
+    response: &Response,
+) -> bool {
+    let n = &g.material.nodes[i];
+    let font = FontId::proportional((11. * zoom).clamp(6., 16.));
+    let small = FontId::proportional((10. * zoom).clamp(5., 14.));
+    // A MaterialX node renders through the MaterialX translation.
+    let supported = operandi_core::node_graph::is_supported(&n.idname)
+        || operandi_core::materialx::view::category(&n.idname).is_some();
+    painter.rect_filled(b, 4. * zoom, theme::panel());
+    let header = Rect::from_min_size(b.min, vec2(b.width(), 22. * zoom));
+    painter.rect_filled(
+        header,
+        4. * zoom,
+        if supported {
+            theme::orange().gamma_multiply(0.35)
+        } else {
+            theme::error().gamma_multiply(0.5)
+        },
+    );
+    painter.rect_stroke(
+        b,
+        4. * zoom,
+        Stroke::new(
+            if selected { 2_f32 } else { 1_f32 },
+            if selected {
+                theme::orange()
             } else {
-                theme::error().gamma_multiply(0.5)
+                theme::text().gamma_multiply(0.3)
             },
-        );
-        painter.rect_stroke(
-            *b,
-            4. * w.zoom,
-            Stroke::new(
-                if selected { 2_f32 } else { 1_f32 },
-                if selected {
-                    theme::orange()
-                } else {
-                    theme::text().gamma_multiply(0.3)
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
+        ),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        header.left_center() + vec2(6. * zoom, 0.),
+        Align2::LEFT_CENTER,
+        &n.name,
+        font,
+        theme::text(),
+    );
+    for (k, s) in sockets_in(n, g).iter().enumerate() {
+        let y = b.top() + (28. + 16. * k as f32 + 8.) * zoom;
+        painter.circle_filled(pos2(b.left(), y), 3. * zoom, theme::text());
         painter.text(
-            header.left_center() + vec2(6. * w.zoom, 0.),
+            pos2(b.left() + 6. * zoom, y),
             Align2::LEFT_CENTER,
-            &n.name,
-            font.clone(),
-            theme::text(),
+            s,
+            small.clone(),
+            theme::text().gamma_multiply(0.8),
         );
-        for (k, s) in sockets_in(n, g).iter().enumerate() {
-            let y = b.top() + (28. + 16. * k as f32 + 8.) * w.zoom;
-            painter.circle_filled(pos2(b.left(), y), 3. * w.zoom, theme::text());
-            painter.text(
-                pos2(b.left() + 6. * w.zoom, y),
-                Align2::LEFT_CENTER,
-                s,
-                small.clone(),
-                theme::text().gamma_multiply(0.8),
-            );
-        }
-        for (k, s) in sockets_out(n, g).iter().enumerate() {
-            let y = b.top() + (28. + 16. * k as f32 + 8.) * w.zoom;
-            painter.circle_filled(pos2(b.right(), y), 3. * w.zoom, theme::text());
-            painter.text(
-                pos2(b.right() - 6. * w.zoom, y),
-                Align2::RIGHT_CENTER,
-                s,
-                small.clone(),
-                theme::text().gamma_multiply(0.8),
-            );
-        }
-        if response.clicked()
-            && response
-                .interact_pointer_pos()
-                .is_some_and(|p| b.contains(p))
-        {
-            clicked = Some(i);
-        }
     }
-    if response.clicked() {
-        w.selected = clicked;
+    for (k, s) in sockets_out(n, g).iter().enumerate() {
+        let y = b.top() + (28. + 16. * k as f32 + 8.) * zoom;
+        painter.circle_filled(pos2(b.right(), y), 3. * zoom, theme::text());
+        painter.text(
+            pos2(b.right() - 6. * zoom, y),
+            Align2::RIGHT_CENTER,
+            s,
+            small.clone(),
+            theme::text().gamma_multiply(0.8),
+        );
     }
+    response.clicked()
+        && response
+            .interact_pointer_pos()
+            .is_some_and(|p| b.contains(p))
 }

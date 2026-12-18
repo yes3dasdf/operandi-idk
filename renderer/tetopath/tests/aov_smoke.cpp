@@ -98,6 +98,10 @@ int main() {
   ok(aov_channel_from_name("beauty") == kAovBeauty, "beauty is channel 0");
   ok(std::strcmp(aov_channel_name(kAovMotion), "motion") == 0, "motion name");
   ok(aov_channel_from_name("MOTION") == kAovMotion, "motion channel name");
+  ok(std::strcmp(aov_channel_name(kAovPosition), "position") == 0,
+     "position name");
+  ok(aov_channel_from_name("POSITION") == kAovPosition,
+     "position channel name");
   ok(aov_channel_from_name("velocity") == -1, "unknown channel rejected");
 
   std::string err;
@@ -130,6 +134,12 @@ int main() {
     ok(plan.mask == kAovBitMotion, "motion plan mask");
     ok(has_pass(plan, kAovMotion, "build/beauty_motion.exr"),
        "motion default path");
+
+    ok(build_aov_plan(s, "build/beauty.tga", "position", "", &plan, &err),
+       "position plan");
+    ok(plan.mask == kAovBitPosition, "position plan mask");
+    ok(has_pass(plan, kAovPosition, "build/beauty_position.exr"),
+       "position default path");
   }
 
   // 4 — --aov-dir changes the default directory, not the stem.
@@ -285,6 +295,39 @@ int main() {
     ok(motion[0] == 0.0f && motion[1] == 0.0f, "background motion is zero");
   }
 
+  // 8c — position guide resolve: world-space primary hit from depth.
+  {
+    AovCamera cam;
+    cam.position = Vec3{0, 0, 0};
+    cam.forward = Vec3{0, 0, -1};
+    cam.right = Vec3{1, 0, 0};
+    cam.up = Vec3{0, 1, 0};
+    cam.half_h = 0.5;
+    cam.film_aspect = 1.0;
+    const int pw = 101, ph = 101;
+    std::vector<float> depth(size_t(pw) * ph, 10.0f);
+    std::vector<float> position;
+    resolve_position_aov(pw, ph, depth, cam, &position);
+    ok(position.size() == size_t(pw) * ph * 3, "position plane sized");
+    const size_t centre = (size_t(50) * pw + 50) * 3;
+    ok(near(position[centre + 0], 0.0, 1e-5) &&
+           near(position[centre + 1], 0.0, 1e-5) &&
+           near(position[centre + 2], -10.0, 1e-5),
+       "position centre hit on the camera axis");
+    // A point off-centre has the pixel-centre film offset * depth.
+    const size_t right_px = (size_t(50) * pw + 80) * 3;
+    const double u = (80.0 + 0.5) / double(pw) * 2.0 - 1.0;
+    const double sx = u * cam.film_aspect * cam.half_h;
+    const double norm = std::sqrt(1.0 + sx * sx);
+    ok(near(position[right_px + 0], (sx / norm) * 10.0, 1e-4) &&
+           near(position[right_px + 2], (-1.0 / norm) * 10.0, 1e-4),
+       "position x follows the camera basis");
+    depth[0] = 0.0f;
+    resolve_position_aov(pw, ph, depth, cam, &position);
+    ok(position[0] == 0.0f && position[1] == 0.0f && position[2] == 0.0f,
+       "background position is zero");
+  }
+
   // 9 — CPU AOV render and beauty identity.
   AovBuffers aovs;
   {
@@ -396,6 +439,41 @@ int main() {
     }
     ok(finite, "motion finite");
     ok(any, "motion non-zero with a translated previous camera");
+  }
+
+  // 9c — CPU position guide: host-resolved from depth, exact at the centre.
+  {
+    Scene s = make_demo_scene();
+    EnginePlan ep;
+    err.clear();
+    build_engine_plan(s, "", &ep, &err);
+    ok(err.empty() && ep.error.empty(), "position engine plan");
+    RenderOptions opt;
+    opt.spp = 1;
+    opt.resolution_over = "32x24";
+    opt.aov_mask = kAovBitPosition;
+    AovBuffers position_aovs;
+    std::vector<float> img;
+    RenderStats st;
+    ok(render_core(s, opt, &img, &st, &err, &position_aovs),
+       "position cpu render");
+    ok(position_aovs.position.size() == size_t(32) * 24 * 3,
+       "position cpu size");
+    // Requesting only position must still write the depth plane internally;
+    // the guide has hits and background zeros.
+    bool finite = true, any = false, has_zero = false;
+    for (size_t i = 0; i + 2 < position_aovs.position.size(); i += 3) {
+      const float x = position_aovs.position[i + 0];
+      const float y = position_aovs.position[i + 1];
+      const float z = position_aovs.position[i + 2];
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        finite = false;
+      if (x != 0.0f || y != 0.0f || z != 0.0f) any = true;
+      if (x == 0.0f && y == 0.0f && z == 0.0f) has_zero = true;
+    }
+    ok(finite, "position finite");
+    ok(any, "position has primary hits");
+    ok(has_zero, "position background encoding is zero");
   }
 
   // 10 — data passes are immune to display/post knobs.

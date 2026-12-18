@@ -28,7 +28,8 @@ pub(crate) enum ModeBarPart {
     WorkPlane,
     /// DA-1.
     DropAction,
-    /// Render (F9) and Preview (F8).
+    /// Render (F9). (Preview moved to the viewport header, next to
+    /// Shader Nodes, 2026-12-10.)
     Render,
     /// TK-70: the timeline's clock button.
     Timeline,
@@ -61,7 +62,7 @@ impl ModeBarPart {
             ModeBarPart::Snapping => "Snapping",
             ModeBarPart::WorkPlane => "Work Plane",
             ModeBarPart::DropAction => "Drop Action",
-            ModeBarPart::Render => "Render and Preview",
+            ModeBarPart::Render => "Render",
             ModeBarPart::Timeline => "Timeline",
         }
     }
@@ -176,9 +177,8 @@ impl Operandi {
                         ui.separator();
                     }
                     // UIC-323: one column. A part with several buttons
-                    // (Render and Preview, the selection modes) stacks
-                    // them too, instead of putting them side by side on
-                    // its line (#445).
+                    // (the selection modes) stacks them too, instead of
+                    // putting them side by side on its line (#445).
                     let drawn = ui.vertical(|ui| self.mode_bar_part(ui, part));
                     #[cfg(test)]
                     self.layouts

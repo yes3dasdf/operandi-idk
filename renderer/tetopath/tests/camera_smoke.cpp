@@ -816,6 +816,15 @@ int main() {
        "reset restores the Seidel flag to off");
     ok(form.read("sphericalAberration", &v) && near(v.f, 0.0),
        "reset restores the aberration coefficients to neutral");
+    ok(form.read("realisticLens", &v) && !v.b,
+       "reset restores the realistic-lens switch to off");
+    ok(form.read("lensPreset", &v) && v.s == "Petzval 100mm",
+       "reset restores the Petzval preset default");
+    ok(form.write_string("lensPreset", "petzval 85mm") == KnobEdit::kOk &&
+           form.read("lensPreset", &v) && v.s == "Petzval 85mm",
+       "lens preset spellings are canonicalized");
+    ok(form.write_string("lensPreset", "NoSuchGlass") == KnobEdit::kOutOfRange,
+       "the form rejects an unknown lens preset");
   }
 
   // ── selector round-trips through the document ─────────────────────────
@@ -832,6 +841,168 @@ int main() {
     const Item* ks = parsed.find_first("KernelSettings");
     ok(ks && parsed.eval_string(*ks, "camera", "") == "A",
        "selector survives a text round-trip");
+  }
+
+  // ── realistic lens (design 25 §6g) ─────────────────────────────────────
+  {
+    LensPrescription lens, off, p85;
+    std::string err;
+    ok(lens_preset("Petzval 100mm", &lens, &err) && lens.surfaces.size() == 9,
+       "Petzval 100mm resolves its nine surfaces");
+    ok(std::fabs(lens.efl_mm - 100.1011) < 0.01, "Petzval 100mm EFL ≈ 100.1");
+    ok(lens.stop_index == 3, "Petzval 100mm stop index");
+    ok(lens_preset("Off", &off, &err) && off.surfaces.empty(),
+       "Off is the inert preset");
+    ok(lens_preset("Petzval 85mm", &p85, &err) &&
+           std::fabs(p85.efl_mm - 85.086) < 0.05,
+       "Petzval 85mm scales the prescription");
+    ok(!lens_preset("NoSuchGlass", &off, &err), "unknown preset fails loudly");
+    ok(err.find("unknown lens preset") != std::string::npos,
+       "unknown preset names the channel");
+
+    LensSetup setup;
+    ok(lens_setup(lens, 2.4, 4.5, &setup, &err) && setup.active,
+       "Petzval 100mm focuses at 4.5 m");
+    ok(std::fabs(setup.film_from_front_mm - 165.2645) < 0.02,
+       "focus extension matches the paraxial solve");
+    ok(setup.k_chief < 0.0 && setup.k_pupil > 0.0,
+       "pupil map signs follow the inverted film trace");
+    ok(std::fabs(setup.stop_radius_m - 0.016631) < 1e-9,
+       "the f/2.4 stop radius is the prescription stop");
+    LensSetup bad_setup;
+    ok(!lens_setup(lens, 2.4, 0.3, &bad_setup, &err),
+       "a request inside the minimum focus fails loudly");
+
+    // The fixed-Jacobian solve drives an iris sample onto the stop.
+    double sx = 0.0, sy = 0.0;
+    ok(lens_stop_point(lens, 165.2645, Vec3{-0.015, 0.0, 0.0},
+                       setup.k_chief * -0.015, 0.0, &sx, &sy),
+       "stop-plane trace reaches the stop");
+    double ux = setup.k_chief * -0.015;
+    for (int it = 0; it < 3; ++it) {
+      if (!lens_stop_point(lens, 165.2645, Vec3{-0.015, 0.0, 0.0}, ux, 0.0,
+                           &sx, &sy))
+        break;
+      ux -= sx * setup.k_pupil;
+    }
+    ok(std::fabs(sx) < 1e-5, "fixed-Jacobian solve lands on the stop axis");
+
+    LensTrace center = lens_trace(lens, setup.film_from_front_mm, Vec3{0, 0, 0},
+                                  0.0, 0.0, setup.stop_radius_m, false);
+    ok(center.valid && std::fabs(center.dir.x) < 1e-9 &&
+           std::fabs(center.dir.y) < 1e-9 && center.dir.z > 0.999999,
+       "the optical-axis ray leaves along +z");
+    LensTrace edge = lens_trace(lens, setup.film_from_front_mm, Vec3{0, 0, 0},
+                                setup.k_pupil * setup.stop_radius_m, 0.0,
+                                setup.stop_radius_m, false);
+    ok(edge.valid && std::fabs(edge.dir.x) > 1e-3,
+       "a stop-edge sample tilts the exit ray");
+    LensTrace corner = lens_trace(lens, setup.film_from_front_mm,
+                                  Vec3{-0.015, 0.0, 0.0}, ux, 0.0,
+                                  setup.stop_radius_m, true);
+    ok(corner.valid && corner.dir.x > 0.01,
+       "film +x exits toward world +x");
+  }
+
+  // ── realistic lens plan contract ───────────────────────────────────────
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    EnginePlan p;
+    ok(plan_ok(s, &p), "realistic lens plans with defaults");
+    ok(p.realistic_lens && p.lens_name == "Petzval 100mm",
+       "the plan carries the resolved preset");
+    ok(p.lens_stop_radius_m > 0.0 && p.lens_pinhole,
+       "fStop 0 is a pinhole through the prescription stop");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("projection") = str("Orthographic");
+    ok(plan_fails(s, "orthographic projection does not support a realistic lens"),
+       "realistic lens rejects orthographic projection");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("lensDistortion") = flt(0.2);
+    ok(plan_fails(s, "must be 0 with a realistic lens"),
+       "realistic lens rejects synthetic distortion");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("fStop") = flt(2.8);
+    cam.channel("seidelAberrations") = boolean(true);
+    cam.channel("sphericalAberration") = flt(0.2);
+    ok(plan_fails(s, "Seidel aberrations must be disabled"),
+       "realistic lens rejects the Seidel set");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("fStop") = flt(2.8);
+    cam.channel("opticalVignetteDistance") = flt(0.1);
+    ok(plan_fails(s, "optical vignette must be disabled"),
+       "realistic lens rejects the optical vignette");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("focusDistance") = flt(0.3);
+    ok(plan_fails(s, "cannot focus that close"),
+       "realistic lens rejects a too-close focus");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("lensPreset") = str("Off");
+    ok(plan_fails(s, "requires a lens preset other than Off"),
+       "realistic lens rejects the Off preset");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(true);
+    cam.channel("lensPreset") = str("NoSuchGlass");
+    ok(plan_fails(s, "unknown lens preset"),
+       "realistic lens reports an unknown preset");
+  }
+  {
+    Scene s;
+    add_kernel(s);
+    add_shape(s);
+    Item& cam = add_camera(s, 2, "A");
+    cam.channel("realisticLens") = boolean(false);
+    cam.channel("lensDistortion") = flt(0.2);
+    EnginePlan p;
+    std::string err;
+    build_engine_plan(s, "", &p, &err);
+    ok(p.error.empty() && !p.realistic_lens,
+       "realisticLens off keeps the thin-lens path");
   }
 
   std::printf("camera_smoke: PASS (%d checks)\n", checks);

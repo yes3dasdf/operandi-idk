@@ -23,6 +23,8 @@ pub(crate) enum Choose {
     Image { folder: PathBuf },
     /// An IES photometry file for a photometric light (LP-PH-01).
     Photometry { folder: PathBuf },
+    /// A `.cube` colour lookup table for the post-process LUT layer (PFX-5).
+    LutFile { folder: PathBuf },
     /// A latitude-longitude picture for an environment (HDR, EXR, PNG,
     /// JPEG or TIFF).
     EnvironmentImage { folder: PathBuf },
@@ -159,6 +161,8 @@ pub(crate) enum Purpose {
     ExportColorScheme,
     /// The photometry file for light item `0`.
     Photometry(u64),
+    /// The `.cube` lookup table for the scene's post-process LUT layer.
+    LutFile,
     /// A new light-material image layer for light item `0`.
     LightLayerImage(u64),
     /// The active view's Reflection matcap image (matcap.rs).
@@ -412,6 +416,13 @@ pub(crate) fn start(request: Choose, purpose: Purpose) -> Pending {
                 .set_title("Load Photometry File")
                 .set_directory(folder)
                 .add_filter("IES photometry", &["ies", "IES"]),
+            None,
+        ),
+        Choose::LutFile { folder } => save_or_pick(
+            D::new()
+                .set_title("Load LUT File")
+                .set_directory(folder)
+                .add_filter("Cube LUT", &["cube", "CUBE"]),
             None,
         ),
         Choose::PieFile { folder, name } => {
@@ -817,6 +828,7 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.photometry_chosen(item, path)
             }
+            Purpose::LutFile => self.lut_file_chosen(path),
             Purpose::LightLayerImage(item) => {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.light_layer_chosen(item, path)

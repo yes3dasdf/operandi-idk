@@ -24,7 +24,7 @@ pub mod scene;
 pub mod still;
 
 /// Version of the C interface this crate speaks (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: i32 = 4;
+pub const OT_ABI_VERSION: i32 = 6;
 
 /// What a build without the renderer says.
 pub const NOT_INCLUDED: &str = "This build of Operandi doesn't include the tetopath renderer. Run \
@@ -80,6 +80,15 @@ pub struct Status {
     /// words ("off", "metalfx", "oidn ...", "bilateral fallback: ...", or a
     /// named deferral). Empty before the first publish.
     pub denoise: String,
+    /// The last depth-fog result, in tetopath's own words ("off",
+    /// "identity (density 0)", "identity (depth guide unavailable)" or
+    /// "depth"). Empty before the first publish.
+    pub fog: String,
+    /// The finished generation's light-vote summary (S1): "ai: N
+    /// updates, M observations" (plus a dropped count when the
+    /// observation ring overflowed). Empty for uniform sampling and
+    /// before the first finished generation.
+    pub light_votes: String,
 }
 
 /// How a generation runs.
@@ -698,6 +707,8 @@ unsafe extern "C" fn on_status(user: *mut std::ffi::c_void, status: *const nativ
         scene_reused: raw.scene_reused != 0,
         plan_reused: raw.plan_reused != 0,
         denoise: c_string(raw.denoise),
+        fog: c_string(raw.fog),
+        light_votes: c_string(raw.light_votes),
     }));
 }
 

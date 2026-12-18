@@ -99,7 +99,8 @@ the denoiser never smooths clamped-out pixels. This order is a recorded
 decision — test-gated in Phase 4.)
 
 **Phase 4 realization:** `src/core/post.cpp` applies that exact order to the
-beauty buffer; the display enum is `Linear`/`sRGB`/`ACES` on
+beauty buffer; the display enum is `Linear`/`sRGB`/`ACES` (device `display_film`
+indices 0/1/2) plus the PC5 host-only `sRGB709`/`Filmic`/`AgX` on
 `KernelSettings.display`, and the optional OIDN backend (bilateral fallback)
 resolves the denoiser question above. Pass data bypasses this stack. The full
 channel table and identity gates live in `../design/05-kernel-post.md`; the pass
@@ -136,12 +137,20 @@ clamp plus the PC1/PC2/PC3 layers stay on the host.
   the recorded tooltip fixes only the intent.
 - Whether display/tonemap ever needs per-AOV variants (the reference exposes
   per-pass tonemapping; tetopath v1 deliberately does not).
-- Depth-aware fog (Phase C) still needs an optional depth input; Blur and
-  Sharpen are landed on the host path in the spots recorded above, and
-  WhiteBalance/Curve/Lut follow them. Bloom / glare / flare / CA / Vignette
+- Depth-aware fog (Phase C) is **landed as PC4 (2026-12-08)**: it consumes the
+  same optional depth guide as the display-stage denoiser, is host-only, and
+  is the identity when disabled, at density 0, or without a depth plane. PC7
+  (2026-12-08) added height falloff from a host-resolved `position` guide
+  (primary hit world space reconstructed from depth and the camera basis); a
+  missing position plane is a named identity, not a screen-space guess. Blur
+  and Sharpen are landed on the host path in the spots recorded above, and
+  WhiteBalance/Curve/Lut/Fog follow. Bloom / glare / flare / CA / Vignette
   placement is landed
-  (`Blur → Bloom → LensFlare → Glare → CA → Vignette → Sharpen → WhiteBalance → Curve → Lut`,
-  PF0/PF2–PF8, PC1/PC2/PC3), but the host-only layers do not yet run inside the
-  device chain. Auto white balance and the viewport picker are still open.
-  Phase C is paused after PC3 (2026-11-09) for OSL/MSL work; resume at
-  depth-aware fog with the order above unchanged.
+  (`Blur → Bloom → LensFlare → Glare → CA → Vignette → Sharpen → WhiteBalance → Curve → Lut → Fog`,
+  PF0/PF2–PF8, PC1/PC2/PC3/PC4/PC7), but the host-only layers do not yet run
+  inside the device chain. PC8 (2026-12-09) landed the imager authoring
+  surface on the host path: WhiteBalance auto (grey-world, strength) with a
+  core picker helper, and Curve control-point/hue curves. The viewport
+  picker app wiring is still open. Phase C resumed 2026-12-08 with PC4
+  depth-aware distance fog and PC7 height falloff (host path, depth plus
+  world-position guides).

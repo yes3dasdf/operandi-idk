@@ -111,6 +111,103 @@ fn lens_value(
     value
 }
 
+/// The realistic-lens gate (tetopath design 25 §6g): the glass supplies
+/// distortion, aberrations and mechanical vignetting, so tetopath refuses
+/// a build with the synthetic Lens Distortion, Seidel set or optical
+/// vignette switched on beside it, and it needs a preset, a perspective
+/// camera and a focus distance. Like the Depth of Field gating above,
+/// turn the offending parts off with a note rather than failing the
+/// whole render. `lens_distortion` is the packet's sanitized value.
+fn gate_realistic_lens(
+    lens: &mut operandi_render::LensShape,
+    lens_distortion: &mut f64,
+    view: &operandi_render::View,
+    report: &mut Report,
+) {
+    use operandi_core::camera_light::LensPreset;
+    if !lens.realistic_lens {
+        return;
+    }
+    let off = |report: &mut Report, lens: &mut operandi_render::LensShape, why: &str| {
+        report.note(format!(
+            "Realistic Lens {why}; it is off (the thin lens renders)"
+        ));
+        lens.realistic_lens = false;
+    };
+    if lens.lens_preset == LensPreset::Off {
+        off(report, lens, "needs a glass preset but Lens Preset is Off");
+        return;
+    }
+    if view.orthographic.is_some() {
+        off(report, lens, "does not support orthographic projection");
+        return;
+    }
+    match view.dof {
+        None => off(report, lens, "needs Depth of Field (a focus distance)"),
+        Some(dof) if dof.focus_distance <= 0.0 || !dof.focus_distance.is_finite() => {
+            off(report, lens, "needs a focus distance above 0")
+        }
+        _ => {}
+    }
+    if !lens.realistic_lens {
+        return;
+    }
+    let mut dropped = false;
+    if *lens_distortion != 0.0 {
+        *lens_distortion = 0.0;
+        dropped = true;
+    }
+    if lens.optical_vignette_distance != 0.0 {
+        lens.optical_vignette_distance = 0.0;
+        dropped = true;
+    }
+    if lens.optical_vignette_scale != 1.0 {
+        lens.optical_vignette_scale = 1.0;
+        dropped = true;
+    }
+    if lens.seidel_aberrations
+        || lens.spherical_aberration != 0.0
+        || lens.coma != 0.0
+        || lens.astigmatism != 0.0
+        || lens.field_curvature != 0.0
+    {
+        lens.seidel_aberrations = false;
+        lens.spherical_aberration = 0.0;
+        lens.coma = 0.0;
+        lens.astigmatism = 0.0;
+        lens.field_curvature = 0.0;
+        dropped = true;
+    }
+    if dropped {
+        report.note(
+            "Realistic Lens supplies distortion, aberrations and vignetting; \
+             the synthetic Lens Distortion, Seidel set and optical vignette are off",
+        );
+    }
+}
+
+/// Tetopath-native depth-aware fog (PC4/PC7) as a post item, or none at
+/// density 0 (tetopath's layer is then the exact identity, like the
+/// chromatic aberration and vignette items at zero). The ranges mirror
+/// tetopath's reader caps; the scene's values were validated when set.
+fn fog_post_item(settings: &Settings) -> Option<Value> {
+    if settings.fog_density <= 0.0 {
+        return None;
+    }
+    Some(json!({
+        "id": 1_000_103,
+        "name": "fog",
+        "type": "Fog",
+        "channels": {
+            "color": color(settings.fog_color),
+            "density": channel("float", json!(settings.fog_density.clamp(0.0, 1000.0))),
+            "start": channel("float", json!(settings.fog_start.clamp(0.0, 1.0e6))),
+            "height": channel("float", json!(settings.fog_height.clamp(-1.0e6, 1.0e6))),
+            "heightFalloff": channel("float", json!(settings.fog_height_falloff.clamp(0.0, 1.0e6))),
+        },
+    }))
+}
+
 fn channel(kind: &str, value: Value) -> Value {
     json!({ "type": kind, "v": value })
 }
@@ -232,7 +329,7 @@ pub fn build_packet(
     };
     // Lens Distortion is stored as -1..1 but a hand-edited scene may carry
     // more; tetopath fails loudly outside its range, so clamp and report.
-    let lens_distortion = if settings.lens_distortion.is_finite() {
+    let mut lens_distortion = if settings.lens_distortion.is_finite() {
         settings.lens_distortion.clamp(-1.0, 1.0)
     } else {
         0.0
@@ -339,6 +436,7 @@ pub fn build_packet(
             .note("Seidel Aberrations need a perspective camera with Depth of Field; they are off");
         lens.seidel_aberrations = false;
     }
+    gate_realistic_lens(&mut lens, &mut lens_distortion, &settings.view, &mut report);
     let spec = CameraSpec {
         view: &settings.view,
         aspect,
@@ -600,6 +698,28 @@ pub fn build_packet(
             "rayConeFiltering": channel("bool", json!(settings.rays.ray_cone_filtering)),
         },
     }));
+    // Light votes (design/43 §4 S1) and the firefly clamp: written only
+    // when they leave tetopath's defaults (uniform sampling, 0.25
+    // strength, updates on, clamp off), so a plain scene's packet is
+    // unchanged. The strength is clamped into tetopath's (0, 1] so a
+    // hand-edited scene cannot make the reader refuse the render.
+    if settings.light_sampling.is_ai() {
+        let strength = if settings.light_ai_update_strength.is_finite() {
+            settings.light_ai_update_strength.clamp(0.01, 1.0)
+        } else {
+            0.25
+        };
+        let channels = &mut items.last_mut().expect("kernel settings")["channels"];
+        channels["light.sampling"] =
+            channel("string", json!(settings.light_sampling.tetopath_name()));
+        channels["light.ai_update"] = channel("bool", json!(settings.light_ai_update));
+        channels["light.ai_update_strength"] = channel("float", json!(strength));
+    }
+    if settings.clamp_firefly.is_finite() && settings.clamp_firefly > 0.0 {
+        let channels = &mut items.last_mut().expect("kernel settings")["channels"];
+        channels["clampFirefly"] =
+            channel("float", json!(settings.clamp_firefly.clamp(0.0, 1000.0)));
+    }
 
     if settings.transparent {
         report.note("transparent film has no alpha in tetopath yet".to_string());
@@ -619,13 +739,35 @@ pub fn build_packet(
             "metalfx" | "oidn" | "atrous" => settings.denoise_method.as_str(),
             _ => "auto",
         };
+        let mut channels = json!({
+            "method": channel("string", json!(method)),
+        });
+        // PFX-2: only non-default knobs are written, so default scenes keep
+        // the old packet and tetopath's own defaults apply. Clamp to the
+        // reader's ranges so a hand-built Settings cannot fail the build.
+        if settings.denoise_strength.is_finite() {
+            let strength = settings.denoise_strength.clamp(0.0, 1.0);
+            if strength != 0.5 {
+                channels["strength"] = channel("float", json!(strength));
+            }
+        }
+        let quality = settings.denoise_quality.as_str();
+        if matches!(quality, "balanced" | "high") {
+            channels["quality"] = channel("string", json!(quality));
+        }
+        let device = settings.denoise_device.as_str();
+        if matches!(device, "cpu" | "metal") {
+            channels["device"] = channel("string", json!(device));
+        }
+        let guides = settings.denoise_guides.as_str();
+        if matches!(guides, "on" | "off") {
+            channels["guides"] = channel("string", json!(guides));
+        }
         items.push(json!({
             "id": 1_000_100,
             "name": "denoise",
             "type": "Denoise",
-            "channels": {
-                "method": channel("string", json!(method)),
-            },
+            "channels": channels,
         }));
     } else if matches!(
         settings.denoise_method.as_str(),
@@ -635,6 +777,308 @@ pub fn build_packet(
             "{} denoise is off because Denoise is off",
             settings.denoise_method
         ));
+    }
+    // Tetopath-native post layers (the Render item's chromatic aberration
+    // and vignette): applied in tetopath's post chain on beauty only.
+    if settings.chroma_amount > 0.0 {
+        items.push(json!({
+            "id": 1_000_101,
+            "name": "chromaAberration",
+            "type": "ChromaAberration",
+            "channels": {
+                "amount": channel("float", json!(settings.chroma_amount.clamp(0.0, 1.0))),
+                "mask": channel("float", json!(1.0)),
+            },
+        }));
+    }
+    if settings.vignette_strength > 0.0 {
+        items.push(json!({
+            "id": 1_000_102,
+            "name": "vignette",
+            "type": "Vignette",
+            "channels": {
+                "strength": channel("float", json!(settings.vignette_strength.clamp(0.0, 1.0))),
+            },
+        }));
+    }
+    // Tetopath Bloom/Glare (PF2/PF3), translated from the Render item's
+    // Bloom/Glare rows: intensity is tetopath's normalized power (the
+    // reader's cap is 1, so authoring above 100 % saturates there),
+    // threshold is the post-exposure minBrightness floor, and the host's
+    // single radius/length becomes the spread pair at tetopath's default
+    // 1024:1 start:end ratio. Tints have no tetopath channel (the
+    // spectral knobs are a rainbow shift, not a tint) and are not sent.
+    if settings.bloom_enabled && settings.bloom_intensity > 0.0 {
+        // PFX-6: explicit spread overrides replace the old Radius mapping;
+        // 0 keeps the mapping for older scenes. The remaining tetopath knobs
+        // are written only when they leave the reader defaults.
+        let spread_end = if settings.bloom_spread_end > 0.0 && settings.bloom_spread_end.is_finite()
+        {
+            settings.bloom_spread_end
+        } else {
+            settings.bloom_radius.clamp(0.001, 1.0)
+        };
+        let spread_start =
+            if settings.bloom_spread_start > 0.0 && settings.bloom_spread_start.is_finite() {
+                settings.bloom_spread_start
+            } else {
+                spread_end / 1024.0
+            };
+        let mut channels = json!({
+            "power": channel("float", json!(settings.bloom_intensity.clamp(0.0, 1.0))),
+            "minBrightness": channel("float", json!(settings.bloom_threshold.clamp(0.0, 1.0e6))),
+            "spreadStart": channel("float", json!(spread_start)),
+            "spreadEnd": channel("float", json!(spread_end)),
+        });
+        if settings.bloom_spectral_intensity.is_finite() && settings.bloom_spectral_intensity != 0.0
+        {
+            channels["spectralIntensity"] = channel(
+                "float",
+                json!(settings.bloom_spectral_intensity.clamp(0.0, 1.0)),
+            );
+        }
+        if settings.bloom_spectral_shift.is_finite() && settings.bloom_spectral_shift != 0.0 {
+            channels["spectralShift"] = channel(
+                "float",
+                json!(settings.bloom_spectral_shift.clamp(-1.0e6, 1.0e6)),
+            );
+        }
+        if !settings.bloom_scale_with_film_size {
+            channels["scaleWithFilmSize"] = channel("bool", json!(false));
+        }
+        if settings.bloom_tint != [1.0; 3] {
+            channels["tint"] = color(settings.bloom_tint.map(|c| c.clamp(0.0, 1.0e6)));
+        }
+        items.push(json!({
+            "id": 1_000_108,
+            "name": "bloom",
+            "type": "Bloom",
+            "channels": channels,
+        }));
+    }
+    if settings.glare_enabled && settings.glare_intensity > 0.0 {
+        let spread_end = if settings.glare_spread_end > 0.0 && settings.glare_spread_end.is_finite()
+        {
+            settings.glare_spread_end
+        } else {
+            settings.glare_length.clamp(0.005, 2.0)
+        };
+        let spread_start =
+            if settings.glare_spread_start > 0.0 && settings.glare_spread_start.is_finite() {
+                settings.glare_spread_start
+            } else {
+                spread_end / 1024.0
+            };
+        let mut channels = json!({
+            "power": channel("float", json!(settings.glare_intensity.clamp(0.0, 1.0))),
+            "minBrightness": channel("float", json!(settings.glare_threshold.clamp(0.0, 1.0e6))),
+            "rayAmount": channel("int", json!(settings.glare_streaks.clamp(1, 64))),
+            "angle": channel("float", json!(settings.glare_angle.clamp(-1.0e6, 1.0e6))),
+            "spreadStart": channel("float", json!(spread_start)),
+            "spreadEnd": channel("float", json!(spread_end)),
+        });
+        if settings.glare_angle_blur.is_finite() && settings.glare_angle_blur != 4.0 {
+            channels["angleBlur"] =
+                channel("float", json!(settings.glare_angle_blur.clamp(0.0, 180.0)));
+        }
+        if settings.glare_spectral_intensity.is_finite() && settings.glare_spectral_intensity != 0.0
+        {
+            channels["spectralIntensity"] = channel(
+                "float",
+                json!(settings.glare_spectral_intensity.clamp(0.0, 1.0)),
+            );
+        }
+        if settings.glare_spectral_shift.is_finite() && settings.glare_spectral_shift != 0.0 {
+            channels["spectralShift"] = channel(
+                "float",
+                json!(settings.glare_spectral_shift.clamp(-1.0e6, 1.0e6)),
+            );
+        }
+        if !settings.glare_scale_with_film_size {
+            channels["scaleWithFilmSize"] = channel("bool", json!(false));
+        }
+        if settings.glare_tint != [1.0; 3] {
+            channels["tint"] = color(settings.glare_tint.map(|c| c.clamp(0.0, 1.0e6)));
+        }
+        items.push(json!({
+            "id": 1_000_109,
+            "name": "glare",
+            "type": "Glare",
+            "channels": channels,
+        }));
+    }
+    // PFX-6: HotPixels and Clamp are tetopath layers already; both are
+    // written only when enabled so a plain scene's packet is unchanged.
+    if settings.hot_pixels {
+        items.push(json!({
+            "id": 1_000_111,
+            "name": "hotPixels",
+            "type": "HotPixels",
+            "channels": {
+                "threshold": channel(
+                    "float",
+                    json!(settings.hot_pixel_threshold.clamp(1.0e-6, 1.0e6)),
+                ),
+            },
+        }));
+    }
+    if settings.clamp {
+        items.push(json!({
+            "id": 1_000_112,
+            "name": "clamp",
+            "type": "Clamp",
+            "channels": {
+                "max": channel("float", json!(settings.clamp_max.clamp(1.0e-6, 1.0e6))),
+            },
+        }));
+    }
+    // PFX-3: provisional Warp RGB layer. Off, amount 0, or all channel
+    // weights 0 is the exact identity and omitted.
+    let warp_weights = settings.warp_weights;
+    if settings.warp_rgb && settings.warp_amount > 0.0 && warp_weights.iter().any(|w| *w != 0.0) {
+        items.push(json!({
+            "id": 1_000_113,
+            "name": "warpRgb",
+            "type": "WarpRgb",
+            "channels": {
+                "amount": channel("float", json!(settings.warp_amount.clamp(0.0, 1.0))),
+                "warpRed": channel("float", json!(warp_weights[0].clamp(0.0, 4.0))),
+                "warpGreen": channel("float", json!(warp_weights[1].clamp(0.0, 4.0))),
+                "warpBlue": channel("float", json!(warp_weights[2].clamp(0.0, 4.0))),
+                "direction": channel(
+                    "float",
+                    json!(settings.warp_direction.clamp(-360.0, 360.0)),
+                ),
+                "smoothing": channel(
+                    "float",
+                    json!(settings.warp_smoothing.clamp(0.0, 64.0)),
+                ),
+                "wrap": channel("string", json!(settings.warp_wrap.as_str())),
+            },
+        }));
+    }
+    // PFX-5: `.cube` LUT layer; off or amount 0 is omitted. An enabled
+    // layer with a path is sent even if the file is missing so tetopath's
+    // reader fails with its named error instead of silently disabling it.
+    if settings.lut && settings.lut_amount > 0.0 && !settings.lut_file.trim().is_empty() {
+        items.push(json!({
+            "id": 1_000_114,
+            "name": "lut",
+            "type": "Lut",
+            "channels": {
+                "amount": channel("float", json!(settings.lut_amount.clamp(0.0, 1.0))),
+                "file": channel("string", json!(settings.lut_file)),
+            },
+        }));
+    }
+    if let Some(fog) = fog_post_item(settings) {
+        items.push(fog);
+    }
+    // Tetopath Lens Flare (PF4): strength is the normalized 0..1 energy
+    // share, threshold the post-exposure minBrightness floor, and extent
+    // the single length/spacing scalar. Written only when it is on and
+    // adds light; tint has no channel (the primary takes the camera
+    // aperture's shape and the source's colour).
+    if settings.flare_enabled && settings.flare_strength > 0.0 {
+        items.push(json!({
+            "id": 1_000_110,
+            "name": "lensFlare",
+            "type": "LensFlare",
+            "channels": {
+                "strength": channel("float", json!(settings.flare_strength.clamp(0.0, 1.0))),
+                "extent": channel("float", json!(settings.flare_extent.clamp(0.25, 4.0))),
+                "minBrightness": channel(
+                    "float",
+                    json!(settings.flare_threshold.clamp(0.0, 1.0e6)),
+                ),
+            },
+        }));
+    }
+    // Tetopath grading post (PC1/PC2): blur, sharpen, white balance and
+    // curve, each written only when it leaves tetopath's exact identity.
+    // Ranges mirror the reader caps; the scene's values were validated.
+    if settings.blur_sigma.is_finite() && settings.blur_sigma > 0.0 {
+        items.push(json!({
+            "id": 1_000_104,
+            "name": "blur",
+            "type": "Blur",
+            "channels": {
+                "sigma": channel("float", json!(settings.blur_sigma.clamp(0.0, 64.0))),
+                "maxRadius": channel("int", json!(settings.blur_max_radius.min(128))),
+            },
+        }));
+    }
+    if settings.sharpen_amount.is_finite() && settings.sharpen_amount > 0.0 {
+        items.push(json!({
+            "id": 1_000_105,
+            "name": "sharpen",
+            "type": "Sharpen",
+            "channels": {
+                "amount": channel("float", json!(settings.sharpen_amount.clamp(0.0, 1.0))),
+                "sigma": channel("float", json!(settings.sharpen_sigma.clamp(0.01, 64.0))),
+                "threshold": channel("float", json!(settings.sharpen_threshold.clamp(0.0, 1.0e6))),
+            },
+        }));
+    }
+    let white_balance_identity = if settings.white_balance_auto {
+        settings.white_balance_strength == 0.0
+    } else {
+        settings.white_balance_color == [1.0; 3]
+    };
+    if !white_balance_identity {
+        let mut channels = json!({
+            "mode": channel("string", json!(if settings.white_balance_auto { "auto" } else { "manual" })),
+        });
+        if settings.white_balance_auto {
+            channels["strength"] = channel(
+                "float",
+                json!(settings.white_balance_strength.clamp(0.0, 1.0)),
+            );
+        } else {
+            channels["color"] = color(settings.white_balance_color.map(|c| c.clamp(0.001, 1000.0)));
+        }
+        items.push(json!({
+            "id": 1_000_106,
+            "name": "whiteBalance",
+            "type": "WhiteBalance",
+            "channels": channels,
+        }));
+    }
+    let curve_identity = settings.curve_exposure == 0.0
+        && settings.curve_contrast == 0.0
+        && settings.curve_saturation == 1.0
+        && settings.curve_rgb == [1.0; 3]
+        && settings.curve_points.is_empty()
+        && settings.curve_red.is_empty()
+        && settings.curve_green.is_empty()
+        && settings.curve_blue.is_empty()
+        && settings.curve_hue.is_empty();
+    if !curve_identity {
+        let mut channels = json!({
+            "exposure": channel("float", json!(settings.curve_exposure.clamp(-8.0, 8.0))),
+            "contrast": channel("float", json!(settings.curve_contrast.clamp(-1.0, 1.0))),
+            "saturation": channel("float", json!(settings.curve_saturation.clamp(0.0, 2.0))),
+            "rgbCurve": color(settings.curve_rgb.map(|c| c.clamp(0.1, 10.0))),
+        });
+        // PFX-4: non-empty control-point lists become tetopath's
+        // `"x,y x,y ..."` string channels; empty lists are omitted.
+        for (name, points) in [
+            ("points", &settings.curve_points),
+            ("redPoints", &settings.curve_red),
+            ("greenPoints", &settings.curve_green),
+            ("bluePoints", &settings.curve_blue),
+            ("huePoints", &settings.curve_hue),
+        ] {
+            if !points.is_empty() {
+                channels[name] = channel("string", json!(points.format_text()));
+            }
+        }
+        items.push(json!({
+            "id": 1_000_107,
+            "name": "curve",
+            "type": "Curve",
+            "channels": channels,
+        }));
     }
     let aov_mask = aov_mask(settings, &mut report);
     if !settings.light_groups.is_empty() {
@@ -862,9 +1306,11 @@ fn material_channels(
     if shader.osl.is_none() {
         // tetopath links texture nodes into albedo, roughness and specular
         // (material.cpp's port table), but its specular value is dielectric
-        // F0, not Operandi's 0..1 amount. A texture could carry any amount and
-        // tetopath's links have no remap, so only albedo and roughness map a
-        // texture; a Specular texture keeps the constant F0 and is reported
+        // F0, not Operandi's 0..1 amount, and its links have no remap. A
+        // Checker or Noise texture carries only two zone amounts, so the
+        // packet folds each zone through `specular_reflectance` itself and
+        // the linked texture already reads as F0. An image texture cannot
+        // be remapped that way; it keeps the constant F0 and is reported
         // below rather than drawing a wrong reflection.
         for (input, material_channel) in [
             (Input::BaseColor, "albedo"),
@@ -878,12 +1324,31 @@ fn material_channels(
                 });
             }
         }
-        if shader.inputs[Input::SpecularIorLevel as usize] >= 0
-            && shader.constant(Input::SpecularIorLevel).is_none()
-        {
-            report.note(format!(
-                "material {owner}: Specular Ior Level is driven by a texture or node; tetopath's specular is F0 and its texture links cannot remap an amount, so the channel's constant F0 is used"
-            ));
+        let specular_node = shader.inputs[Input::SpecularIorLevel as usize];
+        if specular_node >= 0 && shader.constant(Input::SpecularIorLevel).is_none() {
+            match procedural_texture(
+                shader,
+                specular_node,
+                "Specular Ior Level",
+                owner,
+                report,
+            ) {
+                Translated::Found(kind, mut channels) => {
+                    if fold_specular_zones(&mut channels, kind, owner, report) {
+                        textures.push(MaterialTexture {
+                            kind,
+                            channel: "specular",
+                            channels,
+                        });
+                    }
+                }
+                // The refusal already states its reason (a mix, a bias, a
+                // locator tetopath cannot follow); the constant stays.
+                Translated::Refused => {}
+                Translated::NotOurs => report.note(format!(
+                    "material {owner}: Specular Ior Level is driven by an image or node; tetopath's specular is F0 and its texture links cannot remap an amount, so the channel's constant F0 is used"
+                )),
+            }
         }
         for input in [
             Input::Metallic,
@@ -967,7 +1432,7 @@ fn material_channels(
                 Displacement::Texture { node, distance } => {
                     match texture_node(shader, node, "Displacement", owner, report) {
                         Some(("TexImage", _)) => report.note(format!(
-                            "material {owner}: image displacement is not supported; tetopath loads plan images after dicing the mesh, so use a Checker or Noise height"
+                            "material {owner}: image displacement through a procedural layer mix is not supported; use a single image, Checker or Noise height layer"
                         )),
                         Some((kind, mut channels)) => {
                             if fold_displacement_zones(&mut channels, owner, report) {
@@ -996,11 +1461,45 @@ fn material_channels(
                         None => {}
                     }
                 }
-                Displacement::Image => report.note(format!(
-                    "material {owner}: image displacement is not supported; tetopath loads plan images after dicing the mesh, so use a Checker or Noise height"
-                )),
+                Displacement::Image { node, distance } => {
+                    // The tree folds a scalar image height through LUMA,
+                    // then clamp(., −1, 1) × distance. tetopath loads the
+                    // displacement image before its plan-time bake and
+                    // reads the image's red channel as the height, so a
+                    // plain image (a Low/High remap or a gamma between it
+                    // and the clamp is refused by `image_texture` with its
+                    // reason) bakes like a procedural height. Image values
+                    // lie in 0..1, so the clamp itself is a no-op here.
+                    let mut image_node = node;
+                    if let Some(op) = usize::try_from(image_node)
+                        .ok()
+                        .and_then(|i| shader.ops.get(i))
+                        .filter(|o| o.op == ShaderOp::LUMA)
+                    {
+                        image_node = op.a;
+                    }
+                    if let Some(channels) =
+                        image_texture(shader, image_node, "Displacement", owner, report)
+                    {
+                        report.note(format!(
+                            "material {owner}: image displacement reads the image's red channel in tetopath (the tree reads its brightness); a greyscale height map is exact"
+                        ));
+                        ch.insert(
+                            "displacementAmount".into(),
+                            channel("float", json!(distance)),
+                        );
+                        ch.insert("displacementZero".into(), channel("float", json!(0.0)));
+                        textures.push(MaterialTexture {
+                            kind: "TexImage",
+                            channel: "displacement",
+                            channels,
+                        });
+                    }
+                    // Refused with its reason: the surface keeps its flat
+                    // geometry.
+                }
                 Displacement::Other => report.note(format!(
-                    "material {owner}: displacement is driven by a layer stack, a constant or a node; tetopath takes one Checker or Noise height layer at full opacity, so the surface stays flat"
+                    "material {owner}: displacement is driven by a layer stack, a constant or a node; tetopath takes one Checker, Noise or image height at full opacity, so the surface stays flat"
                 )),
             }
         }
@@ -1931,8 +2430,8 @@ enum Displacement {
     /// One Checker or Noise height layer, and the metres one unit of folded
     /// height moves the surface.
     Texture { node: i32, distance: f64 },
-    /// An image height; tetopath loads plan images after dicing the mesh.
-    Image,
+    /// One image height (under the ±1 clamp), and its distance.
+    Image { node: i32, distance: f64 },
     /// A constant, a layer stack or a node.
     Other,
 }
@@ -1994,7 +2493,10 @@ fn displacement_height(shader: &RenderShader) -> Displacement {
             node: low.a,
             distance,
         },
-        Some(HeightLookup::Image) => Displacement::Image,
+        Some(HeightLookup::Image) => Displacement::Image {
+            node: low.a,
+            distance,
+        },
         None => Displacement::Other,
     }
 }
@@ -2030,6 +2532,53 @@ fn height_lookup(op: &ShaderOp, ops: &[ShaderOp], depth: u32) -> Option<HeightLo
     child(op.fac)
         .or_else(|| child(op.a))
         .or_else(|| child(op.b))
+}
+
+/// Rewrites a Checker/Noise item's zone colours from Specular Ior Level
+/// amounts to the dielectric F0 values tetopath's specular texture reads
+/// (its red channel), through `specular_reflectance` — the same curve the
+/// constant path uses. A checker's two zones are exact. A noise blends its
+/// zones, and folding first then blending differs from blending amounts
+/// then folding wherever the curve bends (amounts over 50 %); that is
+/// stated rather than hidden.
+fn fold_specular_zones(channels: &mut Value, kind: &str, owner: &str, report: &mut Report) -> bool {
+    let mut bends = false;
+    for key in ["colorA", "colorB"] {
+        let Some(zone) = channels
+            .get_mut(key)
+            .and_then(|c| c.get_mut("v"))
+            .and_then(Value::as_array_mut)
+        else {
+            report.note(format!(
+                "material {owner}: Specular Ior Level's texture has no {key} zone; the channel's constant F0 is used"
+            ));
+            return false;
+        };
+        let Some(colour) = zone
+            .iter()
+            .map(Value::as_f64)
+            .collect::<Option<Vec<_>>>()
+            .and_then(|c| <[f64; 3]>::try_from(c).ok())
+        else {
+            report.note(format!(
+                "material {owner}: Specular Ior Level's {key} zone is not a colour; the channel's constant F0 is used"
+            ));
+            return false;
+        };
+        // The tree's luminance weights, as with displacement heights.
+        let amount = 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
+        bends |= amount > 0.5;
+        let f0 = specular_reflectance(amount);
+        for component in zone.iter_mut() {
+            *component = json!(f0);
+        }
+    }
+    if kind == "TexNoise" && bends {
+        report.note(format!(
+            "material {owner}: Specular Ior Level noise amounts over 50 % blend in F0 rather than in amount; the curve bends there, so mid-tones differ slightly from Cycles"
+        ));
+    }
+    true
 }
 
 /// Rewrites a Checker/Noise item's zone colours to the heights tetopath's
@@ -2757,6 +3306,70 @@ mod tests {
             film_width_m: 0.036,
             lens_distortion: 0.0,
             lens: operandi_render::LensShape::default(),
+            chroma_amount: 0.0,
+            vignette_strength: 0.0,
+            bloom_enabled: false,
+            bloom_threshold: 1.0,
+            bloom_intensity: 0.5,
+            bloom_radius: 0.05,
+            bloom_spread_start: 0.0,
+            bloom_spread_end: 0.0,
+            bloom_spectral_intensity: 0.0,
+            bloom_spectral_shift: 0.0,
+            bloom_scale_with_film_size: true,
+            bloom_tint: [1.0; 3],
+            glare_enabled: false,
+            glare_threshold: 2.0,
+            glare_intensity: 0.3,
+            glare_streaks: 4,
+            glare_angle: 45.0,
+            glare_length: 0.2,
+            glare_spread_start: 0.0,
+            glare_spread_end: 0.0,
+            glare_spectral_intensity: 0.0,
+            glare_spectral_shift: 0.0,
+            glare_scale_with_film_size: true,
+            glare_angle_blur: 4.0,
+            glare_tint: [1.0; 3],
+            hot_pixels: false,
+            hot_pixel_threshold: 4.0,
+            clamp: false,
+            clamp_max: 8.0,
+            warp_rgb: false,
+            warp_amount: 0.0,
+            warp_weights: [1.0; 3],
+            warp_direction: 0.0,
+            warp_smoothing: 1.0,
+            warp_wrap: "clamp".into(),
+            lut: false,
+            lut_amount: 1.0,
+            lut_file: String::new(),
+            flare_enabled: false,
+            flare_strength: 0.2,
+            flare_threshold: 1.0,
+            flare_extent: 1.0,
+            fog_density: 0.0,
+            fog_start: 0.0,
+            fog_color: [0.5, 0.5, 0.5],
+            fog_height: 0.0,
+            fog_height_falloff: 0.0,
+            blur_sigma: 0.0,
+            blur_max_radius: 0,
+            sharpen_amount: 0.0,
+            sharpen_sigma: 1.0,
+            sharpen_threshold: 0.0,
+            white_balance_auto: false,
+            white_balance_color: [1.0; 3],
+            white_balance_strength: 1.0,
+            curve_exposure: 0.0,
+            curve_contrast: 0.0,
+            curve_saturation: 1.0,
+            curve_rgb: [1.0; 3],
+            curve_points: Default::default(),
+            curve_red: Default::default(),
+            curve_green: Default::default(),
+            curve_blue: Default::default(),
+            curve_hue: Default::default(),
             sun_direction: glam::DVec3::NEG_Y,
             sun_strength: 2.0,
             world: Vec::new(),
@@ -2765,6 +3378,10 @@ mod tests {
             gpu: false,
             denoise: false,
             denoise_method: "auto".into(),
+            denoise_strength: 0.5,
+            denoise_quality: "fast".into(),
+            denoise_device: "auto".into(),
+            denoise_guides: "auto".into(),
             lights: Some(Vec::new()),
             sdfs: Vec::new(),
             dome: [0.0; 3],
@@ -2784,6 +3401,10 @@ mod tests {
             world_lightgroup: None,
             lamps_only: false,
             film_scale: 1,
+            light_sampling: operandi_core::render_settings::LightSampling::Uniform,
+            light_ai_update: true,
+            light_ai_update_strength: 0.25,
+            clamp_firefly: 0.0,
         }
     }
 
@@ -3091,6 +3712,58 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    /// S1 light votes and the firefly clamp reach KernelSettings only
+    /// when they leave tetopath's defaults; an out-of-range strength is
+    /// clamped into tetopath's (0, 1] instead of failing the render.
+    #[test]
+    fn kernel_carries_light_votes_and_the_firefly_clamp() {
+        use operandi_core::render_settings::LightSampling;
+        let dir = temp_dir("kernel-lights");
+        let kernel_of = |cfg: &Settings| {
+            let packet = build_packet(&[cube()], cfg, &dir).expect("build");
+            let scene: Value = serde_json::from_str(&packet.json).expect("json");
+            scene["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .find(|i| i["type"] == "KernelSettings")
+                .expect("kernel")
+                .clone()
+        };
+
+        // Defaults: no light channels at all (tetopath's own defaults).
+        let kernel = kernel_of(&settings());
+        for key in [
+            "light.sampling",
+            "light.ai_update",
+            "light.ai_update_strength",
+            "clampFirefly",
+        ] {
+            assert!(kernel["channels"].get(key).is_none(), "{key}");
+        }
+
+        let mut on = settings();
+        on.light_sampling = LightSampling::Ai;
+        on.light_ai_update = false;
+        on.light_ai_update_strength = 0.5;
+        on.clamp_firefly = 25.0;
+        let kernel = kernel_of(&on);
+        assert_eq!(kernel["channels"]["light.sampling"]["v"], "ai");
+        assert_eq!(kernel["channels"]["light.ai_update"]["v"], false);
+        assert_eq!(kernel["channels"]["light.ai_update_strength"]["v"], 0.5);
+        assert_eq!(kernel["channels"]["clampFirefly"]["v"], 25.0);
+
+        // A hand-edited strength outside (0, 1] is clamped, never sent
+        // raw for tetopath to refuse.
+        on.light_ai_update_strength = 0.0;
+        let kernel = kernel_of(&on);
+        assert_eq!(kernel["channels"]["light.ai_update_strength"]["v"], 0.01);
+        on.light_ai_update_strength = f64::NAN;
+        let kernel = kernel_of(&on);
+        assert_eq!(kernel["channels"]["light.ai_update_strength"]["v"], 0.25);
+        fs::remove_dir_all(&dir).ok();
+    }
+
     /// Q2: the Render Outputs' passes become tetopath's AOV mask; passes it
     /// has no channel for are reported by name, and material values are
     /// reported once.
@@ -3186,6 +3859,8 @@ mod tests {
             coma: -0.3,
             astigmatism: 0.4,
             field_curvature: -0.5,
+            realistic_lens: false,
+            lens_preset: operandi_core::camera_light::LensPreset::Petzval100mm,
         };
         let camera_channels = |settings: &Settings| {
             let packet = build_packet(&[cube()], settings, &dir).expect("build");
@@ -3731,7 +4406,9 @@ mod tests {
     }
 
     /// tetopath's specular texture is sampled as F0; it has no remap from an
-    /// amount, so a Specular texture is reported and the constant F0 stays.
+    /// amount, so an image on Specular Ior Level is reported and the
+    /// constant F0 stays. (A Checker/Noise amount folds zone by zone; see
+    /// `a_checker_specular_amount_folds_to_f0`.)
     #[test]
     fn a_specular_texture_is_reported_and_not_linked() {
         let dir = temp_dir("specular-texture");
@@ -3766,6 +4443,89 @@ mod tests {
                 .iter()
                 .all(|i| i["type"] != "TexImage"),
             "{scene}"
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A Checker on Specular Ior Level: each zone amount folds through
+    /// `specular_reflectance` (the constant path's curve) and the texture
+    /// links into tetopath's `specular` channel as F0.
+    #[test]
+    fn a_checker_specular_amount_folds_to_f0() {
+        let dir = temp_dir("specular-checker");
+        // Square, axis Z, no transition; zones 0.25 and 0.5 as amounts.
+        let params = [0., 2., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+        let mut mesh = procedural_mesh(pattern_op(0, params, -1), [0.25; 3], [0.5; 3]);
+        let shader = mesh.shader.as_mut().expect("shader");
+        shader.inputs[Input::BaseColor as usize] = -1;
+        shader.inputs[Input::SpecularIorLevel as usize] = 4;
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let checker = item_of(&scene, "TexChecker");
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        // tetopath's even cells take colorA, which is Operandi's zone 2
+        // (amount 0.5 → F0 0.04); colorB is zone 1 (0.25 → 0.02).
+        assert!(near(colour_of(checker, "colorA"), [0.04; 3]), "{checker}");
+        assert!(near(colour_of(checker, "colorB"), [0.02; 3]), "{checker}");
+        let link = scene["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["to"]["channel"] == "specular")
+            .expect("specular link");
+        assert_eq!(link["from"]["node"], checker["id"]);
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("constant F0 is used")),
+            "{:?}",
+            packet.report
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A Noise on Specular Ior Level folds its zones the same way; amounts
+    /// over 50 % blend in F0 in tetopath (the curve bends), which the report
+    /// states.
+    #[test]
+    fn a_noise_specular_amount_folds_to_f0_with_the_bend_noted() {
+        let dir = temp_dir("specular-noise");
+        let params = [0., 0., 4., 2., 0.5, 0., 0., 0., 0., 0., 0., 0.];
+        let mut mesh = procedural_mesh(pattern_op(3, params, -1), [0.1; 3], [0.9; 3]);
+        let shader = mesh.shader.as_mut().expect("shader");
+        shader.inputs[Input::BaseColor as usize] = -1;
+        shader.inputs[Input::SpecularIorLevel as usize] = 4;
+        let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let noise = item_of(&scene, "TexNoise");
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert!(near(
+            colour_of(noise, "colorA"),
+            [specular_reflectance(0.1); 3]
+        ));
+        assert!(
+            near(colour_of(noise, "colorB"), [specular_reflectance(0.9); 3]),
+            "colorB {:?} want {}",
+            colour_of(noise, "colorB"),
+            specular_reflectance(0.9)
+        );
+        let link = scene["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["to"]["channel"] == "specular")
+            .expect("specular link");
+        assert_eq!(link["from"]["node"], noise["id"]);
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("blend in F0")),
+            "{:?}",
+            packet.report
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -4924,10 +5684,11 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    /// D1: an image height cannot reach tetopath's plan-time bake, so it is
-    /// named and the mesh keeps its geometry.
+    /// D1: an image height reaches tetopath's plan-time bake as a `TexImage`
+    /// on `displacement` (the plan loads displacement images before the
+    /// bake); the red-channel reading is stated in the report.
     #[test]
-    fn an_image_displacement_height_is_reported_not_drawn() {
+    fn an_image_displacement_height_becomes_a_tex_image() {
         let dir = temp_dir("displacement-image");
         let mut mesh = cube();
         let mut shader = plain_shader();
@@ -4946,24 +5707,35 @@ mod tests {
         shader.displacement = push_mix(&mut shader, Mix::Multiply, one, darken, distance);
         mesh.shader = Some(shader);
         let packet = build_packet(&[mesh], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let material = item_of(&scene, "Material");
+        let amount = material["channels"]["displacementAmount"]["v"]
+            .as_f64()
+            .expect("displacementAmount");
+        assert!((amount - 0.02).abs() < 1e-9, "{amount}");
+        assert_eq!(
+            material["channels"]["displacementZero"]["v"].as_f64(),
+            Some(0.0)
+        );
+        let texture = item_of(&scene, "TexImage");
+        assert_eq!(texture["channels"]["file"]["v"], "/textures/height.png");
+        // A height map is raw data, so it stays linear.
+        assert_eq!(texture["channels"]["colorSpace"]["v"], "Linear");
+        let link = scene["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["to"]["channel"] == "displacement")
+            .expect("displacement link");
+        assert_eq!(link["from"]["node"], texture["id"]);
         assert!(
             packet
                 .report
                 .unsupported
                 .iter()
-                .any(|s| s.contains("image displacement is not supported")),
+                .any(|s| s.contains("red channel")),
             "{:?}",
             packet.report
-        );
-        let scene = scene_json(&packet);
-        let material = item_of(&scene, "Material");
-        assert!(material["channels"].get("displacementAmount").is_none());
-        assert!(
-            scene["links"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|l| l["to"]["channel"] != "displacement")
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -5078,6 +5850,535 @@ mod tests {
         let point = item_of(&scene, "PointLight");
         assert_eq!(point["channels"]["include"]["v"], "sdf0");
         fs::remove_dir_all(dir).ok();
+    }
+
+    /// The Render item's chromatic aberration and vignette become
+    /// tetopath post layers; at zero they are absent (identity).
+    #[test]
+    fn chroma_and_vignette_become_post_layers() {
+        let dir = temp_dir("post-layers");
+        let mut cfg = settings();
+        cfg.chroma_amount = 0.4;
+        cfg.vignette_strength = 0.6;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let ca = item_of(&scene, "ChromaAberration");
+        assert_eq!(ca["channels"]["amount"]["v"], 0.4);
+        assert_eq!(ca["channels"]["mask"]["v"], 1.0);
+        let vig = item_of(&scene, "Vignette");
+        assert_eq!(vig["channels"]["strength"]["v"], 0.6);
+        fs::remove_dir_all(&dir).ok();
+
+        let dir = temp_dir("post-layers-off");
+        let packet = build_packet(&[cube()], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        assert!(!types.contains(&"ChromaAberration"), "{types:?}");
+        assert!(!types.contains(&"Vignette"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The Render item's depth-aware fog becomes tetopath's Fog post
+    /// layer (PC4/PC7 channels verbatim); at density 0 it is absent,
+    /// which is tetopath's exact identity.
+    #[test]
+    fn fog_becomes_a_post_layer() {
+        let dir = temp_dir("fog-layer");
+        let mut cfg = settings();
+        cfg.fog_density = 0.02;
+        cfg.fog_start = 5.0;
+        cfg.fog_color = [0.4, 0.5, 0.9];
+        cfg.fog_height = 1.0;
+        cfg.fog_height_falloff = 2.5;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let fog = item_of(&scene, "Fog");
+        assert_eq!(fog["channels"]["color"]["v"], json!([0.4, 0.5, 0.9]));
+        assert_eq!(fog["channels"]["density"]["v"], 0.02);
+        assert_eq!(fog["channels"]["start"]["v"], 5.0);
+        assert_eq!(fog["channels"]["height"]["v"], 1.0);
+        assert_eq!(fog["channels"]["heightFalloff"]["v"], 2.5);
+        fs::remove_dir_all(&dir).ok();
+
+        let dir = temp_dir("fog-layer-off");
+        let packet = build_packet(&[cube()], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        assert!(!types.contains(&"Fog"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The grading rows (blur, sharpen, white balance, curve) become
+    /// tetopath post items with their channel names and values; at
+    /// their identity defaults none of them is written.
+    #[test]
+    fn grading_rows_become_post_layers() {
+        let dir = temp_dir("grading-layers");
+        let mut cfg = settings();
+        cfg.blur_sigma = 2.5;
+        cfg.blur_max_radius = 8;
+        cfg.sharpen_amount = 0.5;
+        cfg.sharpen_sigma = 2.0;
+        cfg.sharpen_threshold = 0.1;
+        cfg.white_balance_color = [1.2, 1.0, 0.8];
+        cfg.curve_exposure = 1.0;
+        cfg.curve_contrast = 0.25;
+        cfg.curve_saturation = 1.5;
+        cfg.curve_rgb = [1.1, 1.0, 0.9];
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let blur = item_of(&scene, "Blur");
+        assert_eq!(blur["channels"]["sigma"]["v"], 2.5);
+        assert_eq!(blur["channels"]["maxRadius"]["v"], 8);
+        let sharpen = item_of(&scene, "Sharpen");
+        assert_eq!(sharpen["channels"]["amount"]["v"], 0.5);
+        assert_eq!(sharpen["channels"]["sigma"]["v"], 2.0);
+        assert_eq!(sharpen["channels"]["threshold"]["v"], 0.1);
+        let wb = item_of(&scene, "WhiteBalance");
+        assert_eq!(wb["channels"]["mode"]["v"], "manual");
+        assert_eq!(wb["channels"]["color"]["v"], json!([1.2, 1.0, 0.8]));
+        assert!(
+            wb["channels"].get("strength").is_none(),
+            "manual sends no strength"
+        );
+        let curve = item_of(&scene, "Curve");
+        assert_eq!(curve["channels"]["exposure"]["v"], 1.0);
+        assert_eq!(curve["channels"]["contrast"]["v"], 0.25);
+        assert_eq!(curve["channels"]["saturation"]["v"], 1.5);
+        assert_eq!(curve["channels"]["rgbCurve"]["v"], json!([1.1, 1.0, 0.9]));
+        fs::remove_dir_all(&dir).ok();
+
+        // Auto white balance sends mode+strength and no colour; off
+        // (strength 0) sends nothing.
+        let dir = temp_dir("grading-layers-auto");
+        let mut cfg = settings();
+        cfg.white_balance_auto = true;
+        cfg.white_balance_strength = 0.75;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let wb = item_of(&scene, "WhiteBalance");
+        assert_eq!(wb["channels"]["mode"]["v"], "auto");
+        assert_eq!(wb["channels"]["strength"]["v"], 0.75);
+        assert!(
+            wb["channels"].get("color").is_none(),
+            "auto sends no colour"
+        );
+        fs::remove_dir_all(&dir).ok();
+
+        let dir = temp_dir("grading-layers-off");
+        let packet = build_packet(&[cube()], &settings(), &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        for t in ["Blur", "Sharpen", "WhiteBalance", "Curve"] {
+            assert!(!types.contains(&t), "{t} in {types:?}");
+        }
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// PFX-3..6: HotPixels, Clamp, WarpRgb, LUT, Curve control points and
+    /// the extra Bloom/Glare knobs (including tint) reach tetopath with
+    /// their exact channel names; every identity form omits the layer.
+    #[test]
+    fn pfx_post_layers_reach_tetopath_and_omit_at_identity() {
+        use operandi_core::post_effects::CurvePoints;
+        let dir = temp_dir("pfx-layers");
+        let mut cfg = settings();
+        cfg.hot_pixels = true;
+        cfg.hot_pixel_threshold = 12.0;
+        cfg.clamp = true;
+        cfg.clamp_max = 16.0;
+        cfg.warp_rgb = true;
+        cfg.warp_amount = 0.4;
+        cfg.warp_weights = [1.0, 0.5, 2.0];
+        cfg.warp_direction = 30.0;
+        cfg.warp_smoothing = 4.0;
+        cfg.warp_wrap = "repeat".into();
+        cfg.lut = true;
+        cfg.lut_amount = 0.5;
+        cfg.lut_file = "looks/film.cube".into();
+        cfg.curve_points = CurvePoints::parse("0,0 0.5,0.8 1,1").unwrap();
+        cfg.curve_hue = CurvePoints::parse("0,10 180,-20").unwrap();
+        cfg.bloom_enabled = true;
+        cfg.bloom_intensity = 0.5;
+        cfg.bloom_radius = 0.2;
+        cfg.bloom_spread_start = 0.001;
+        cfg.bloom_spread_end = 0.5;
+        cfg.bloom_spectral_intensity = 0.25;
+        cfg.bloom_spectral_shift = 2.0;
+        cfg.bloom_scale_with_film_size = false;
+        cfg.bloom_tint = [0.8, 0.9, 1.0];
+        cfg.glare_enabled = true;
+        cfg.glare_intensity = 0.3;
+        cfg.glare_length = 0.4;
+        cfg.glare_spread_start = 0.002;
+        cfg.glare_spread_end = 0.6;
+        cfg.glare_spectral_intensity = 0.5;
+        cfg.glare_spectral_shift = -1.0;
+        cfg.glare_scale_with_film_size = false;
+        cfg.glare_angle_blur = 12.0;
+        cfg.glare_tint = [1.0, 0.7, 0.6];
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let hot = item_of(&scene, "HotPixels");
+        assert_eq!(hot["channels"]["threshold"]["v"], 12.0);
+        let clamp = item_of(&scene, "Clamp");
+        assert_eq!(clamp["channels"]["max"]["v"], 16.0);
+        let warp = item_of(&scene, "WarpRgb");
+        assert_eq!(warp["channels"]["amount"]["v"], 0.4);
+        assert_eq!(warp["channels"]["warpRed"]["v"], 1.0);
+        assert_eq!(warp["channels"]["warpGreen"]["v"], 0.5);
+        assert_eq!(warp["channels"]["warpBlue"]["v"], 2.0);
+        assert_eq!(warp["channels"]["direction"]["v"], 30.0);
+        assert_eq!(warp["channels"]["smoothing"]["v"], 4.0);
+        assert_eq!(warp["channels"]["wrap"]["v"], "repeat");
+        let lut = item_of(&scene, "Lut");
+        assert_eq!(lut["channels"]["amount"]["v"], 0.5);
+        assert_eq!(lut["channels"]["file"]["v"], "looks/film.cube");
+        let curve = item_of(&scene, "Curve");
+        assert_eq!(curve["channels"]["points"]["v"], "0,0 0.5,0.8 1,1");
+        assert_eq!(curve["channels"]["huePoints"]["v"], "0,10 180,-20");
+        assert!(curve["channels"].get("redPoints").is_none());
+        let bloom = item_of(&scene, "Bloom");
+        assert_eq!(bloom["channels"]["spreadStart"]["v"], 0.001);
+        assert_eq!(bloom["channels"]["spreadEnd"]["v"], 0.5);
+        assert_eq!(bloom["channels"]["spectralIntensity"]["v"], 0.25);
+        assert_eq!(bloom["channels"]["spectralShift"]["v"], 2.0);
+        assert_eq!(bloom["channels"]["scaleWithFilmSize"]["v"], false);
+        assert_eq!(bloom["channels"]["tint"]["v"], json!([0.8, 0.9, 1.0]));
+        let glare = item_of(&scene, "Glare");
+        assert_eq!(glare["channels"]["spreadStart"]["v"], 0.002);
+        assert_eq!(glare["channels"]["spreadEnd"]["v"], 0.6);
+        assert_eq!(glare["channels"]["angleBlur"]["v"], 12.0);
+        assert_eq!(glare["channels"]["spectralIntensity"]["v"], 0.5);
+        assert_eq!(glare["channels"]["spectralShift"]["v"], -1.0);
+        assert_eq!(glare["channels"]["scaleWithFilmSize"]["v"], false);
+        assert_eq!(glare["channels"]["tint"]["v"], json!([1.0, 0.7, 0.6]));
+        fs::remove_dir_all(&dir).ok();
+
+        // Identity forms write no item: off layers, Warp amount 0 or all
+        // weights 0, LUT amount 0 or empty path, default tint and knobs.
+        let mut off = settings();
+        off.hot_pixels = false;
+        off.clamp = false;
+        off.warp_rgb = true;
+        off.warp_amount = 0.0;
+        off.lut = true;
+        off.lut_amount = 0.0;
+        off.lut_file = "looks/film.cube".into();
+        let dir = temp_dir("pfx-layers-off");
+        let packet = build_packet(&[cube()], &off, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        for t in ["HotPixels", "Clamp", "WarpRgb", "Lut"] {
+            assert!(!types.contains(&t), "{t} in {types:?}");
+        }
+        fs::remove_dir_all(&dir).ok();
+
+        let mut zero = settings();
+        zero.warp_rgb = true;
+        zero.warp_amount = 0.5;
+        zero.warp_weights = [0.0; 3];
+        let dir = temp_dir("pfx-warp-zero");
+        let packet = build_packet(&[cube()], &zero, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        assert!(!types.contains(&"WarpRgb"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// PFX-2: non-default denoise knobs reach the Denoise item's channels
+    /// and clamp to tetopath's accepted ranges; defaults keep the old
+    /// packet (method only), and a method request with Denoise off is
+    /// named in the report.
+    #[test]
+    fn denoise_knobs_reach_the_packet_only_when_non_default() {
+        let dir = temp_dir("denoise-knobs");
+        let mut cfg = settings();
+        cfg.denoise = true;
+        cfg.denoise_method = "atrous".into();
+        cfg.denoise_strength = 0.75;
+        cfg.denoise_quality = "high".into();
+        cfg.denoise_device = "metal".into();
+        cfg.denoise_guides = "off".into();
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let denoise = item_of(&scene, "Denoise");
+        assert_eq!(denoise["channels"]["method"]["v"], "atrous");
+        assert_eq!(denoise["channels"]["strength"]["v"], 0.75);
+        assert_eq!(denoise["channels"]["quality"]["v"], "high");
+        assert_eq!(denoise["channels"]["device"]["v"], "metal");
+        assert_eq!(denoise["channels"]["guides"]["v"], "off");
+        fs::remove_dir_all(&dir).ok();
+
+        // Defaults keep the old single-channel packet.
+        let dir = temp_dir("denoise-defaults");
+        let mut cfg = settings();
+        cfg.denoise = true;
+        cfg.denoise_method = "auto".into();
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let denoise = item_of(&scene, "Denoise");
+        assert_eq!(denoise["channels"].as_object().unwrap().len(), 1);
+        assert_eq!(denoise["channels"]["method"]["v"], "auto");
+        fs::remove_dir_all(&dir).ok();
+
+        // Hand-built out-of-range values clamp to the reader's ranges.
+        let dir = temp_dir("denoise-clamps");
+        let mut cfg = settings();
+        cfg.denoise = true;
+        cfg.denoise_method = "weird".into();
+        cfg.denoise_strength = 9.0;
+        cfg.denoise_quality = "imaginary".into();
+        cfg.denoise_device = "quantum".into();
+        cfg.denoise_guides = "maybe".into();
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let denoise = item_of(&scene, "Denoise");
+        assert_eq!(denoise["channels"]["method"]["v"], "auto");
+        assert_eq!(denoise["channels"]["strength"]["v"], 1.0);
+        assert!(denoise["channels"].get("quality").is_none());
+        assert!(denoise["channels"].get("device").is_none());
+        assert!(denoise["channels"].get("guides").is_none());
+        fs::remove_dir_all(&dir).ok();
+
+        // Method requested while the master switch is off: no item, named note.
+        let dir = temp_dir("denoise-off-note");
+        let mut cfg = settings();
+        cfg.denoise = false;
+        cfg.denoise_method = "atrous".into();
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        assert!(
+            scene["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["type"] != "Denoise")
+        );
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|s| s.contains("atrous denoise is off")),
+            "{:?}",
+            packet.report.unsupported
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The host Bloom/Glare rows become tetopath's PF2/PF3 layers: power
+    /// is the normalized intensity (capped at 1), threshold is
+    /// minBrightness, radius/length becomes the spread pair at the
+    /// 1024:1 ratio, and a non-white tint reaches tetopath's tint channel.
+    #[test]
+    fn bloom_and_glare_become_tetopath_layers() {
+        let dir = temp_dir("bloom-glare-layers");
+        let mut cfg = settings();
+        cfg.bloom_enabled = true;
+        cfg.bloom_threshold = 2.5;
+        cfg.bloom_intensity = 0.5;
+        cfg.bloom_radius = 0.2;
+        cfg.glare_enabled = true;
+        cfg.glare_threshold = 3.0;
+        cfg.glare_intensity = 2.5; // above tetopath's cap: saturates at 1
+        cfg.glare_streaks = 6;
+        cfg.glare_angle = 30.0;
+        cfg.glare_length = 0.4;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let bloom = item_of(&scene, "Bloom");
+        assert_eq!(bloom["channels"]["power"]["v"], 0.5);
+        assert_eq!(bloom["channels"]["minBrightness"]["v"], 2.5);
+        assert_eq!(bloom["channels"]["spreadEnd"]["v"], 0.2);
+        let start = bloom["channels"]["spreadStart"]["v"].as_f64().unwrap();
+        assert!((start - 0.2 / 1024.0).abs() < 1e-12, "spreadStart {start}");
+        let glare = item_of(&scene, "Glare");
+        assert_eq!(glare["channels"]["power"]["v"], 1.0);
+        assert_eq!(glare["channels"]["minBrightness"]["v"], 3.0);
+        assert_eq!(glare["channels"]["rayAmount"]["v"], 6);
+        assert_eq!(glare["channels"]["angle"]["v"], 30.0);
+        assert_eq!(glare["channels"]["spreadEnd"]["v"], 0.4);
+        fs::remove_dir_all(&dir).ok();
+
+        // Off (or zero intensity) writes neither layer.
+        let dir = temp_dir("bloom-glare-off");
+        let mut cfg = settings();
+        cfg.bloom_enabled = true;
+        cfg.bloom_intensity = 0.0;
+        cfg.glare_enabled = true;
+        cfg.glare_intensity = 0.0;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        assert!(!types.contains(&"Bloom"), "{types:?}");
+        assert!(!types.contains(&"Glare"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The host Lens Flare rows become tetopath's PF4 layer: strength is
+    /// the normalized 0..1 energy share, threshold the minBrightness floor
+    /// and extent the single length/spacing scalar.
+    #[test]
+    fn lens_flare_becomes_a_tetopath_layer() {
+        let dir = temp_dir("lens-flare-layer");
+        let mut cfg = settings();
+        cfg.flare_enabled = true;
+        cfg.flare_strength = 0.6;
+        cfg.flare_threshold = 2.5;
+        cfg.flare_extent = 2.0;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let flare = item_of(&scene, "LensFlare");
+        assert_eq!(flare["channels"]["strength"]["v"], 0.6);
+        assert_eq!(flare["channels"]["minBrightness"]["v"], 2.5);
+        assert_eq!(flare["channels"]["extent"]["v"], 2.0);
+        fs::remove_dir_all(&dir).ok();
+
+        // Off (or zero strength) writes no layer.
+        let dir = temp_dir("lens-flare-off");
+        let mut cfg = settings();
+        cfg.flare_enabled = true;
+        cfg.flare_strength = 0.0;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let types: Vec<&str> = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["type"].as_str())
+            .collect();
+        assert!(!types.contains(&"LensFlare"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The realistic lens reaches tetopath as its glass channels and
+    /// turns the synthetic distortion/Seidel/vignette off with a note
+    /// (tetopath refuses them together); without a preset or Depth of
+    /// Field it is off with a note, never a failed render.
+    #[test]
+    fn the_realistic_lens_replaces_the_synthetic_lens() {
+        use operandi_core::camera_light::LensPreset;
+        let dir = temp_dir("realistic-lens");
+        let mut cfg = settings();
+        cfg.lens_distortion = 0.3;
+        cfg.lens = operandi_render::LensShape {
+            optical_vignette_distance: 0.1,
+            seidel_aberrations: true,
+            spherical_aberration: 0.2,
+            realistic_lens: true,
+            lens_preset: LensPreset::Petzval85mm,
+            ..operandi_render::LensShape::default()
+        };
+        cfg.view.dof = Some(operandi_render::Dof {
+            aperture_radius: 0.01,
+            focus_distance: 4.0,
+            blades: 0,
+            blades_rotation: 0.0,
+        });
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let camera = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "Camera")
+            .expect("camera");
+        let channels = &camera["channels"];
+        assert_eq!(channels["realisticLens"]["v"], true);
+        assert_eq!(channels["lensPreset"]["v"], "Petzval 85mm");
+        for gone in [
+            "lensDistortion",
+            "seidelAberrations",
+            "sphericalAberration",
+            "opticalVignetteDistance",
+            "opticalVignetteScale",
+        ] {
+            assert!(channels.get(gone).is_none(), "{gone} reaches tetopath");
+        }
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|r| r.contains("Realistic Lens supplies")),
+            "{:?}",
+            packet.report.unsupported
+        );
+
+        // Preset Off: the realistic lens is off with a note.
+        cfg.lens.lens_preset = LensPreset::Off;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let camera = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "Camera")
+            .expect("camera");
+        assert!(camera["channels"].get("realisticLens").is_none());
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|r| r.contains("needs a glass preset")),
+            "{:?}",
+            packet.report.unsupported
+        );
+
+        // No Depth of Field: off with a note (no focus distance).
+        cfg.lens.lens_preset = LensPreset::Petzval100mm;
+        cfg.view.dof = None;
+        let packet = build_packet(&[cube()], &cfg, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let camera = scene["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["type"] == "Camera")
+            .expect("camera");
+        assert!(camera["channels"].get("realisticLens").is_none());
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|r| r.contains("needs Depth of Field")),
+            "{:?}",
+            packet.report.unsupported
+        );
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -6031,6 +7332,37 @@ mod tests {
             "{:?}",
             packet.report.unsupported
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_scaled_mandelbulb_packet_carries_the_effective_field_values() {
+        // SDF-SC-1: the host computes `field_scale = Field Scale × item
+        // scale` (here 2 × 3 = 6) and sends the resulting world-unit bounds,
+        // center, epsilon and reach unchanged; the packet must not rescale.
+        let mut settings = settings();
+        settings.sdfs = vec![operandi_render::RenderSdf {
+            name: "Scaled".into(),
+            center: [1.0, 0.0, 0.0],
+            scale: 6.0,
+            bounds_min: [-8.0, -9.0, -9.0],
+            bounds_max: [10.0, 9.0, 9.0],
+            epsilon: 0.006,
+            max_distance: 600.0,
+            ..bulb()
+        }];
+        let dir = temp_dir("sdf-scaled");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(packet.report.unsupported.is_empty());
+        let scene = scene_json(&packet);
+        let sdf = item_of(&scene, "OslSdf");
+        let channels = &sdf["channels"];
+        assert_eq!(channels["center"]["v"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(channels["boundsMin"]["v"], json!([-8.0, -9.0, -9.0]));
+        assert_eq!(channels["boundsMax"]["v"], json!([10.0, 9.0, 9.0]));
+        assert_eq!(channels["scale"]["v"], json!(6.0));
+        assert_eq!(channels["epsilon"]["v"], json!(0.006));
+        assert_eq!(channels["maxDistance"]["v"], json!(600.0));
         fs::remove_dir_all(dir).ok();
     }
 

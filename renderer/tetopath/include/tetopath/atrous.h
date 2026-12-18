@@ -74,6 +74,7 @@ struct AtrousGuides {
   const float* depth = nullptr;     // w*h primary distance; 0 = background
   const float* material = nullptr;  // w*h categorical; -1 = background
   const float* albedo = nullptr;    // w*h*3 linear (optional)
+  const float* position = nullptr;  // w*h*3 primary hit world space (optional)
   const float* variance = nullptr;  // w*h relative noise scale (optional; 0 = unknown per pixel)
   const int* samples = nullptr;     // w*h per-pixel counts (optional)
   int width = 0, height = 0;

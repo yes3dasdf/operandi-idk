@@ -756,6 +756,7 @@ fn render_preview_with_backend(
         framing.half_height_tan,
     );
     let mut settings = operandi_render::Settings::studio(RENDER_PIXELS, RENDER_PIXELS, view);
+    settings.sdfs = operandi_render::scene_sdfs(&scene);
     settings.samples = RENDER_SAMPLES;
     // tetopath's film is opaque (no transparent alpha yet): the subject is
     // rendered over the flat world, and the Depth pass below says which

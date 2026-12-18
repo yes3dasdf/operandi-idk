@@ -1380,6 +1380,13 @@ class LiveSession {
         send_error(request, "save_failed", err);
         return true;
       }
+      if (post_requires_depth(post)) {
+        send_error(request, "save_failed",
+                   "Fog requires the depth pass, which the control-socket "
+                   "snapshot does not retain; save through the render "
+                   "supervisor or disable Fog");
+        return true;
+      }
       std::vector<unsigned char> bytes(size_t(w) * size_t(h) * 3);
       apply_post(linear.data(), w, h, post, bytes.data());
       if (wants("png")) {

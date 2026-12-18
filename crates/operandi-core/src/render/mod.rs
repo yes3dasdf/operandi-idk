@@ -6,6 +6,8 @@ pub mod backdrop;
 pub mod camera_light;
 pub mod camera_light_defaults;
 pub mod camera_props;
+pub mod curve_points;
+pub mod denoise_settings;
 pub mod environment;
 pub(crate) mod environment_channels;
 pub mod light_path_expressions;

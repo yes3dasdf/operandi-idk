@@ -253,8 +253,10 @@ where
     // The last status handed to the caller, so a status that repeats it
     // (every publish does) is not sent again. Pass counts matter too: the
     // progress bar reads them, and they change while the denoise line
-    // doesn't.
-    let mut last_report: Option<(i32, i32, String)> = None;
+    // doesn't. The finished generation adds its denoise, fog and
+    // light-vote lines without necessarily moving the pass count, so
+    // those are part of the key as well.
+    let mut last_report: Option<(i32, i32, String, String, String)> = None;
     // The first film is published immediately; later ones respect the gap.
     let mut last_frame = Instant::now() - MIN_FRAME_GAP;
     let mut final_film = None;
@@ -302,7 +304,13 @@ where
                             control.report_paused(true);
                         }
                     }
-                    let report = (status.pass, status.passes, status.denoise.clone());
+                    let report = (
+                        status.pass,
+                        status.passes,
+                        status.denoise.clone(),
+                        status.fog.clone(),
+                        status.light_votes.clone(),
+                    );
                     if last_report.as_ref() != Some(&report) {
                         last_report = Some(report);
                         on_status(&status);

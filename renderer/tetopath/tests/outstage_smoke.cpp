@@ -61,6 +61,20 @@ Channel cstr(const std::string& v) {
   return c;
 }
 
+Channel cflt(double v) {
+  Channel c;
+  c.type = Channel::kFloat;
+  c.f = v;
+  return c;
+}
+
+Channel cvec3(double x, double y, double z) {
+  Channel c;
+  c.type = Channel::kVec3;
+  c.v = {x, y, z};
+  return c;
+}
+
 const unsigned char kExrMagic[4] = {0x76, 0x2f, 0x31, 0x01};
 
 AovPlan plan_for(const Scene& scene, const std::string& beauty,
@@ -161,6 +175,90 @@ int main() {
         pixels_ok = false;
     }
     ok(pixels_ok, "tga pixels are display bytes in BGR order");
+  }
+
+  // 2b — PC4 fog: the TGA stage consumes the depth pass and names its absence.
+  {
+    Scene fog_scene = make_demo_scene();
+    auto& fog = fog_scene.add(9001, "Fog", "fog");
+    fog.channel("color") = cvec3(1.0, 0.0, 0.0);
+    fog.channel("density") = cflt(0.2);
+    fog_scene.rebuild_index();
+    const AovPlan plan = plan_for(fog_scene, "build/outstage_fog.tga", "", "build");
+
+    std::string display, err;
+    std::remove("build/outstage_fog.tga");  // a prior gate run may have left it
+    RenderFrame no_depth{linear.data(), w, h, nullptr};
+    ok(!write_render_files(fog_scene, plan, no_depth, &display, &err),
+       "PC4: fog refuses a frame without depth");
+    ok(err.find("depth pass") != std::string::npos,
+       "PC4: the refusal names the depth pass");
+    ok(!file_exists("build/outstage_fog.tga"), "no fogged file without depth");
+
+    AovBuffers aovs = make_aovs(w, h, kAovBitDepth);
+    RenderFrame with_depth{linear.data(), w, h, &aovs};
+    ok(write_render_files(fog_scene, plan, with_depth, &display, &err),
+       "PC4: fog writes with the depth pass");
+
+    PostSettings post;
+    std::string post_err;
+    ok(build_post_settings(fog_scene, &post, &post_err), "PC4: fog post builds");
+    AtrousGuides guides;
+    guides.depth = aovs.depth.data();
+    guides.width = w;
+    guides.height = h;
+    std::vector<unsigned char> expected(size_t(w) * h * 3);
+    apply_post(linear.data(), w, h, post, &guides, expected.data());
+    const std::vector<unsigned char> blob = read_file("build/outstage_fog.tga");
+    bool pixels_ok = blob.size() == 18 + size_t(w) * h * 3;
+    for (size_t i = 0; pixels_ok && i < size_t(w) * h; ++i) {
+      if (blob[18 + i * 3 + 0] != expected[i * 3 + 2] ||
+          blob[18 + i * 3 + 1] != expected[i * 3 + 1] ||
+          blob[18 + i * 3 + 2] != expected[i * 3 + 0])
+        pixels_ok = false;
+    }
+    ok(pixels_ok, "PC4: the TGA carries the fogged pixels");
+
+    std::vector<unsigned char> unfogged(size_t(w) * h * 3);
+    PostSettings plain = post;
+    plain.fog = false;
+    apply_post(linear.data(), w, h, plain, unfogged.data());
+    ok(unfogged != expected, "PC4: the depth pass changes the output");
+  }
+
+  // 2c — PC7 height falloff: the TGA stage also requires the world-position
+  // guide and names its absence.
+  {
+    Scene fog_scene = make_demo_scene();
+    auto& fog = fog_scene.add(9002, "Fog", "fog");
+    fog.channel("color") = cvec3(0.5, 0.6, 0.8);
+    fog.channel("density") = cflt(0.2);
+    fog.channel("height") = cflt(0.0);
+    fog.channel("heightFalloff") = cflt(5.0);
+    fog_scene.rebuild_index();
+    const AovPlan plan =
+        plan_for(fog_scene, "build/outstage_fog_height.tga", "", "build");
+
+    std::string display, err;
+    std::remove("build/outstage_fog_height.tga");
+    AovBuffers depth_only = make_aovs(w, h, kAovBitDepth);
+    RenderFrame depth_frame{linear.data(), w, h, &depth_only};
+    ok(!write_render_files(fog_scene, plan, depth_frame, &display, &err),
+       "PC7: height fog refuses a frame without position");
+    ok(err.find("world-position") != std::string::npos,
+       "PC7: the refusal names the world-position pass");
+
+    AovBuffers both = make_aovs(w, h, kAovBitDepth | kAovBitPosition);
+    for (size_t i = 0; i < size_t(w) * h; ++i) {
+      both.position[i * 3 + 0] = float(i % w) * 0.25f;
+      both.position[i * 3 + 1] = float(i / w) * 0.5f;
+      both.position[i * 3 + 2] = 0.0f;
+    }
+    RenderFrame both_frame{linear.data(), w, h, &both};
+    ok(write_render_files(fog_scene, plan, both_frame, &display, &err),
+       "PC7: height fog writes with depth and position");
+    ok(file_exists("build/outstage_fog_height.tga"),
+       "PC7: the height-fogged TGA exists");
   }
 
   // 3 — EXR beauty is the raw linear frame (post is not applied).

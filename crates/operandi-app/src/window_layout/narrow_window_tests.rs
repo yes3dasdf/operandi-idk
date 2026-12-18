@@ -69,9 +69,8 @@ fn a_narrow_window_moves_the_mode_bars_last_parts_into_its_menu() {
     );
     draw(&mut a, &ctx, NARROW, vec![]);
     assert!(egui::Popup::is_any_open(&ctx), "the » menu didn't open");
-    // UIC-323: one column. Render and Preview share a part; in the menu
-    // each has its own line, so the part is two buttons tall and no part
-    // sits beside another.
+    // UIC-323: one column, no part beside another. Render is one button
+    // tall now (Preview moved to the viewport header, 2026-12-10).
     let parts = a.layouts.mode_bar_menu_parts.clone();
     assert_eq!(
         parts.iter().map(|(part, _)| *part).collect::<Vec<_>>(),
@@ -83,8 +82,8 @@ fn a_narrow_window_moves_the_mode_bars_last_parts_into_its_menu() {
         .find(|(part, _)| *part == ModeBarPart::Render)
         .expect("Render is in the menu");
     assert!(
-        render.height() >= 2. * line,
-        "Render and Preview side by side: {render:?}"
+        render.height() >= line && render.height() < 2. * line,
+        "Render alone on its line: {render:?}"
     );
     for pair in parts.windows(2) {
         assert!(

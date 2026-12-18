@@ -249,6 +249,9 @@ struct SupervisorStatus {
   std::string error;    // non-empty when state == kFailed
   std::string warning;  // kAuto fallback reason (test-only policy)
   std::string denoise;  // last post-denoise status ("off", "oidn ...")
+  // Last PC4 fog status: "off", "identity (density 0)", "identity (depth
+  // guide unavailable)", or "depth". A missing guide is named, never silent.
+  std::string fog;
   // Environment sampling strategy for this generation: "luminance CDF" when
   // environment importance sampling is on, otherwise "uniform sphere". Named
   // so a live status strip never silently switches estimators (doc 66).

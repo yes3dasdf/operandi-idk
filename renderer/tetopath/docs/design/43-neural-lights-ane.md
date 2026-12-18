@@ -1,8 +1,9 @@
 # 43 -- Neural lights on the coprocessor (ANE) -- agent execution brief
 
-**Status:** in progress 2026-10-30. The NRC knob contract and CPU-oracle MLP
+**Status:** in progress 2026-12-12. The NRC knob contract and CPU-oracle MLP
 (S2a) have landed with the cache off by default; the light-sampling vote
-backend (S1) and the ANE inference slice (S3) are not started.
+backend (S1, S1a+S1b) has landed with `uniform` still the default; the ANE
+inference slice (S3) is not started.
 **Owner of the feature:** light sampling and the indirect-radiance cache
 (`the external observation archive (ai-lights)/README.md` section 2-section 5 is the evidence base).
 **Sources:** `the external observation archive (ai-lights)/README.md` (+
@@ -153,6 +154,67 @@ knob that silently changes every golden image is not acceptable.
   on the same scene at equal spp, within the existing parity tolerance.
 - Golden scenes with < 16 lights are byte-identical between the two modes.
 - No change to any existing golden image with the default knob value.
+
+> **2026-12-08 implementation note — binding ceiling.** This section predates
+> O4: the transport's direct buffer table is now full (31 indices, 0..30),
+> with `OslResources` at 30 already consolidating resources for the same
+> reason. S1 therefore cannot append `LightVotes`/`LightPickCdf`/`LightVoteObs`
+> as direct bindings without moving an existing index. The slice packs its
+> state into the existing consolidated argument buffer (new ids 71+), keeping
+> `kTransportBindingCount = 31`, and ships in two gates:
+>
+> - **S1a** — portable vote core (bounded integer-binned observation ring,
+>   float EMA, prefix-sum CDF rebuild), the three knobs, the CPU oracle, and
+>   the `lighting_smoke` unit gate. The Metal backend names `ai` as
+>   unsupported in this stage rather than ignoring it.
+> - **S1b** — the Metal transport path (ring writes after NEE, the small
+>   `light_update_votes` kernel, CDF-based `select_light`) and the
+>   `gpu_parity` ai gate above.
+>
+> Default `uniform` stays bit-identical in both stages. The observation ring
+> is bounded; the CPU keeps exact per-light sums, and the Metal transport
+> (S1b) records ring overflow in stats rather than hiding it.
+
+#### S1a landed (2026-12-08)
+
+`include/tetopath/light_votes.h` is the portable vote core: exact per-light
+integer sums plus a bounded `(light id, qlum)` ring (capacity 65,536, counted
+pressure), luminance quantized at 1/1024, a float EMA, and a normalized
+prefix-sum CDF rebuild with a "keep the power CDF when every vote is dark"
+fallback. The CPU transport votes on the
+geometry/visibility-weighted NEE contribution before the pdf division, updates
+after a four-sample warm-up batch, and reports `light.sampling`,
+`light_vote_updates`, `light_vote_observations`, and `light_vote_dropped` in
+`RenderStats`. `settings.cpp` registers the three knobs and `render.cpp`
+validates them; `lighting_smoke` covers the deterministic EMA/CDF unit cases,
+the 16-light threshold, a byte-identical <16-light render, and a 16-light
+render that reports one update. `settings_smoke` grew to 24 knobs / 23 writable
+/ 22 linked-aware. The Metal backend rejects `light.sampling = ai` by name
+until S1b, and the CLI routes `ai` to the CPU oracle like `nrc.enabled`.
+Default `uniform` changes no existing image.
+
+#### S1b landed (2026-12-12)
+
+The Metal transport fills the same bounded vote ring: after NEE the kernel
+appends quantized `(light, qlum)` pairs through the consolidated argument
+buffer (`OslResources` ids 71/72, because the direct binding table is full),
+gated by `Frame.sdf.y`. The host folds each completed batch's ring into the
+shared EMA (`light_votes.h`) and rebuilds the CDF in place in the resident
+light buffer between batches. This replaces section 4.2's separate
+`light_update_votes` kernel and double-buffered CDF: an `ai` render already
+serializes every pass (commit + wait, so the ring is host-visible), which
+makes the host fold the synchronization point — no dispatch can race the
+rebuild, and no extra kernel launch is spent. If `ai` batches ever pipeline,
+the fold moves into a kernel behind the same boundary. Repeated updates
+landed with S1b: the first rebuild is the shared 4-spp warm-up boundary on
+both transports, then each `kLightVoteBatchSpp` (4) batch rebuilds again
+while `light.ai_update` is on; with it off the CDF freezes after the first
+rebuild (collection stops, stats still name `ai`). The CLI `bench` and
+`render` verbs no longer force `ai` onto the CPU oracle. Gates:
+`gpu_parity` runs `ai` at 8 spp (one rebuild), at 16 spp (three rebuilds,
+CPU/GPU agreement) and frozen (one rebuild), and `lighting_smoke` pins the
+repeated-update count (3 at 16 spp) and the frozen semantics on the CPU
+oracle. Default `uniform` changes no existing image.
 
 ---
 
@@ -319,6 +381,18 @@ lie; a failed gate that is recorded is a design decision with evidence.
   S1 as written ships flat per-light votes (simpler, no host tree builder).
   The tree earns its keep only above a few hundred lights -- measure the scene
   sizes Teto actually renders before building it.
+- **Binding ceiling for S1 (resolved 2026-12-08).** The direct transport table
+  is full, so the vote state rides the existing consolidated argument buffer
+  (ids 71+) instead of three new bindings; see the note in §4.4. S1 is staged
+  S1a (portable core + CPU) → S1b (Metal transport) because the kernel path
+  cannot be gated without both.
+- **Vote metric (S1a decision).** Votes are the per-light mean of the observed
+  NEE contribution luminance (throughput × Le × geometry / pdf), not the
+  light's emitted luminance. Emitted luminance would equal the existing power
+  table and make the feature a placebo; the contribution mean reacts to
+  occlusion and material response. Observations are quantized into a bounded
+  `(light id, qlum)` ring so the EMA inputs are integer and the CPU/Metal
+  vote inputs stay comparable.
 - **Where the vote update runs** relative to the adaptive-sampling gate: one
   extra full dispatch per pass may be cheaper than folding it into resolve.
 - **NRC warm-up ordering (resolved 2026-10-30).** The camera pass now runs two

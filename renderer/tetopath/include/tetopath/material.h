@@ -475,8 +475,8 @@ double eval_texture_scalar(const PlanTexture& texture, const Vec3& object_p,
 // instead of UVs keeps a UV seam watertight instead of sampling a coordinate
 // that exists on neither side of the seam.
 //
-// Image displacement is rejected before this call because plan images are
-// loaded after mesh construction.
+// Image heights are loaded into the plan's image table before the bake
+// (render.cpp), so image displacement bakes like a procedural height.
 //
 // Adaptive displacement tessellation (docs/architecture/12 §1, §6). A
 // displaced surface needs vertices between the Catmull-Clark samples to carry

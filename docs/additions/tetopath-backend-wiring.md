@@ -14,7 +14,7 @@ reports these).
 
 | Feature | Operandi source | tetopath target | Notes |
 |---|---|---|---|
-| Specular F0 | `Input::SpecularIorLevel` | `Material.specular` | **Fixed 2026-12-03:** constants now use `operandi_core::material::specular_reflectance` (0.5 → 0.04, default material included). A texture on the input is reported and the constant F0 stays, because tetopath samples a `specular` texture directly as F0 and its links cannot remap the amount. For a transmissive surface tetopath derives F0 from `ior` instead. |
+| Specular F0 | `Input::SpecularIorLevel` | `Material.specular` | **Fixed 2026-12-03:** constants now use `operandi_core::material::specular_reflectance` (0.5 → 0.04, default material included). **2026-12-13:** a Checker/Noise amount folds zone by zone through the same curve and links into tetopath's `specular` texture (a noise blending amounts over 50 % interpolates in F0, which the report states). An image on the input is still reported and the constant F0 stays, because tetopath samples a `specular` texture directly as F0 and its links cannot remap an amount. For a transmissive surface tetopath derives F0 from `ior` instead. |
 | Ray depth budgets | `Settings.rays.depths` | `maxDiffuseDepth`, `maxGlossyDepth`, `maxSpecularDepth` | **Fixed 2026-12-03:** each budget is written and capped by `maxDepth` (as Cycles never takes more bounces than the total); tetopath inherits `maxDepth` for an absent per-lobe value. |
 | Maximum Radiance | `Settings.rays.max_radiance` | `giClamp`, `giClampValue` | **Fixed 2026-12-03:** a value above 0 turns the clamp on; 0 turns it off. Both clamp indirect radiance, not direct light. |
 | World Lights Diffuse | `Settings.world_lights_diffuse` | clear the Indirect bit of every `SkyLight.aspects` | **Fixed 2026-12-03:** off clears bit 1 (indirect) on every sky item, which is what Cycles' `world_hidden_from_diffuse` does; an aspect no layer claims is black. |
@@ -31,7 +31,7 @@ reports these).
 | Denoise | `Settings.denoise`, `Settings.denoise_method` | `Denoise` post layer + `SupervisorStatus.denoise` | **Fixed 2026-12-05:** the packet emits one `Denoise` post layer with `auto`/`oidn`/`atrous`/`metalfx`; `auto`/`oidn` use OIDN when built and the bilateral floor otherwise. `OtStatus.denoise` (ABI v3) names what ran or the fallback, and the bridge asks tetopath for the post stack's linear film (`post_linear_film`), so the Preview draws the denoised result with its own tone map. Raw AOVs and file output stay un-denoised. |
 | Light groups | `Settings.light_groups`, `SceneLight.lightgroup` | `PlanLight.collection` + group AOVs | **Partly fixed 2026-12-05 (Q4):** a light's LP-22 group name (`lpe_label`) reaches tetopath's `group` channel, which a Light Group item matches to scale or switch it. tetopath has no per-group AOV channel, so `Settings.light_groups` is still reported rather than silently dropped. |
 | Light linking | `SceneLight.light_membership`, `RenderMesh.light_set`, `RenderSdf.light_set` | `PlanLight.include`/`exclude` (object names) | **Fixed 2026-12-05 (Q5):** each light's receiver-set mask becomes the shorter of the include/exclude comma lists of packet object names (`meshN`, `sdfN`); a mask that lights nothing excludes every receiver. tetopath's Metal transport refuses linked lights, so a Metal preview renders the packet on the CPU and the report says so. Per-object Receive Shadows has no channel and is reported. |
-| Displacement | `RenderShader.displacement` | `PlanMaterial.displacement_*` | **Fixed 2026-12-04:** a Checker/Noise height writes `displacementAmount` (the Displacement Distance) and `displacementZero` 0, with each zone folded to its height so the plan-time bake reads the same offset. Image displacement, stacked layers and nodes are reported (tetopath loads plan images after mesh construction), and a zone outside −1..1 is reported because the bake has no clamp. |
+| Displacement | `RenderShader.displacement` | `PlanMaterial.displacement_*` | **Fixed 2026-12-04:** a Checker/Noise height writes `displacementAmount` (the Displacement Distance) and `displacementZero` 0, with each zone folded to its height so the plan-time bake reads the same offset. **2026-12-13:** a plain image height (through `LUMA`, no remap) does the same — tetopath loads the displacement image into the plan table before the bake (deduped by path on the full load) and reads its red channel, which the report states; a greyscale height map is exact. Stacked layers, nodes and remapped images are reported, and a zone outside −1..1 is reported because the bake has no clamp. |
 | Film scale | `RenderSettings.film_scale` | `Config.film_scale` | **Fixed 2026-12-04:** the Render item stores 1, 2 or 4 (the Kernel palette edits it) and the app sends it; the output stays the picture size and the CPU-oracle test pins a 2× render. Cycles renders at 1. |
 | Adaptive gate | `Settings.adaptive_threshold` (the Preview's Noise Threshold) | `adaptive`, `adaptiveStrength`, `adaptiveMinSamples` | **Fixed 2026-12-04:** decided that both thresholds are a relative standard error of the pixel mean, so the Preview's value is sent 1:1; 0 turns the gate off and keeps tetopath's own 0.33 strength. The Render item's `adaptive_min_samples` (new) is sent as `adaptiveMinSamples`. |
 | Lamps only | `Settings.lamps_only` | `Material.emissionWeight` | **Fixed 2026-12-05 (Q6):** tetopath has no separate light-sampling switch, so the plan filter zeroes the emission weight of every emissive surface (it would otherwise light the scene through NEE, which lamps-only rules out) and the report says so. The unshadowed helper render itself is still Cycles-only. |
@@ -74,15 +74,41 @@ building `RenderMesh`, so tetopath receives final triangles.
 ## C. Operandi has it; tetopath cannot draw it
 
 - Materials: thin film, subsurface, anisotropy, specular tint, a metallic
-  mix, arbitrary shader node graphs.
-- Geometry: image displacement (procedural only), displacement of a stacked
-  or blended layer.
-- Lights: portal, IES/photometric, dome, cylinder and mesh lights.
-- Cameras: Spherical/Cylindrical panorama.
+  mix, arbitrary shader node graphs (a tetopath-native graph imports and
+  writes back verbatim; a Cycles node graph has no equivalent translation),
+  an image on Specular Ior Level (Checker/Noise amounts fold to F0 since
+  2026-12-13), OSL `pattern` programs (tetopath's plan refuses a pattern as
+  a surface until shader-group connections exist; `surface`/`closure` bind).
+- Geometry: displacement of a stacked or blended layer, and an image height
+  through a remap/gamma/mix (a plain image height bakes since 2026-12-13).
+- Lights: portal (it guides world sampling in Cycles; tetopath has no
+  portal sampling), IES/photometric profiles and light gobos (no angular
+  profile or cookie on `PlanLight`), dome, cylinder and mesh lights.
+- Cameras: Spherical/Cylindrical panorama (no panoramic projection in
+  either backend's camera ray generation).
 - Film: a transparent (alpha) film; the ABI film is RGB only.
-- Transparency modes beyond opacity; glass/refraction modes are reported.
+- Transparency: a constant Transparent/Glass layer maps to transmission;
+  a node-driven amount and frosted-glass roughness
+  (tetopath's transmission is smooth) are reported.
+- Render Outputs beyond Depth, Shading/Geometric Normal and Diffuse Color:
+  tetopath produces material/noise/motion/position/volume passes, but none
+  is the quantity an Operandi pass names (segment colour, sample count,
+  object-space coordinates), so they stay unrequested rather than mislabelled.
+  Material-value outputs have no tetopath channel at all.
+- Region rendering: removed from the Render window in the hard fork
+  (2026-12-09) because tetopath renders the whole picture; the still
+  refuses a saved region by name. Tetopath's supervisor region is a display
+  update, not a render region.
+- Light-group passes: a light's group name reaches tetopath's Light Group
+  items, but there is no per-group AOV channel.
+- Environment stacks: a single full-opacity equirectangular image, and the
+  gradient kinds, are drawn; more than one image layer, light probes and
+  blended/inverted/tilted images fall back to the gradient with a reason
+  (one HDRI slot per SkyLight; a baked composite is future work).
 
-These stay in the capability panel's "Not supported yet" list.
+These stay in the capability panel's "Not supported yet" list. Each is an
+engine (tetopath) feature, not a packet wiring gap: the packet already
+reports them by name instead of drawing them wrong.
 
 ## Suggested order
 
@@ -95,8 +121,8 @@ These stay in the capability panel's "Not supported yet" list.
    the linear post film (so the filter reaches the picture, not just the
    engine's display bytes), and the comparison probe. OIDN still needs a
    build with `third_party/oidn`.
-5. **Displacement** — procedural done 2026-12-04; image displacement still
-   needs a tetopath change (plan images load after mesh construction).
+5. **Displacement** — procedural done 2026-12-04; plain image displacement
+   done 2026-12-13 (the plan loads the displacement image before the bake).
 6. **Light groups / linking** — done 2026-12-05: group names reach
    `PlanLight.collection` (group AOVs stay unsupported and reported) and a
    light's receiver-set mask becomes object-name include/exclude lists

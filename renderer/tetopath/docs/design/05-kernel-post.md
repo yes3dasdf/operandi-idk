@@ -33,6 +33,7 @@ This page records the split that Phase 4 ships:
 | `adaptiveMinSamples` | int | `16` | 2..1,000,000 | samples before the gate may stop a pixel |
 | `giClamp` | bool | `false` | — | clamp indirect radiance per sample |
 | `giClampValue` | float | `1.0` | > 0 | clamp magnitude (linear radiance) |
+| `clampFirefly` | float | `0.0` | ≥ 0 (0 = off) | absolute Rec.709 luminance ceiling per completed path sample; scales RGB by the same factor (PC6) |
 | `exposure` | float | `1.0` | ≥ 0 | linear multiplier before display |
 | `display` | string | `"sRGB"` | `Linear`, `sRGB`, `ACES` | display transform |
 | `dither` | bool | `false` | — | kernel-side gate for the dither layer |
@@ -40,12 +41,33 @@ This page records the split that Phase 4 ships:
 | `nrc.enabled` | bool | `false` | — | CPU-oracle MLP radiance cache; Metal rejects it loudly |
 | `nrc.warmup_spp` | int | `64` | 1..1,000,000 when enabled | samples per pixel traced fully before queries |
 | `nrc.online_training` | bool | `false` | — | keep training after warm-up; requires `nrc.enabled` |
+| `light.sampling` | string | `"uniform"` | `uniform`, `ai` | per-light importance votes (`design/43` S1); CPU oracle and Metal transport |
+| `light.ai_update` | bool | `true` | — | keep rebuilding the vote CDF each batch after the warm-up; off freezes it after the first rebuild; inert unless `light.sampling = ai` |
+| `light.ai_update_strength` | percent | `0.25` | `(0, 1]` | EMA weight of one batch of observed contributions |
+
+Light importance sampling (S1) is a transport knob, not a post layer. The
+default `uniform` keeps the OV3 power CDF and every existing image. With `ai`,
+the path transport votes on the mean observed NEE contribution luminance per
+light, folds it into an EMA, and rebuilds the pick CDF after a short warm-up
+and then each batch while `light.ai_update` is on (off freezes the CDF after
+the first rebuild); scenes below 16 lights are byte-identical between the two
+modes. The update strength must be in `(0, 1]`, and an unknown mode fails the
+plan rather than silently rendering uniform.
 
 GI clamping applies only to **indirect** contributions: sky hits and sun
 samples after the first bounce (`b > 0`). Primary camera radiance is never
 clamped, so the clamp cannot darken directly lit surfaces. CPU and MSL both
 implement the same rule; MSL uses `min(c, gi_clamp_value)` only when the frame
 flag is set.
+
+The firefly clamp is a separate transport knob (PC6, `doc 14 §5`, `doc 22`).
+It runs once per completed path sample, after the volume composite and before
+the finite-sample guard: `lum = 0.2126 R + 0.7152 G + 0.0722 B`; when
+`lum > clampFirefly`, the sample is scaled by `clampFirefly / lum`. Hue is
+preserved and the direct-light path is bounded too, unlike `giClamp`. `0`
+disables it and is bit-identical. The value rides the reserved
+`Frame.transport.w` lane, so the Frame layout is unchanged. CPU and MSL mirror
+the same operation.
 
 Sampling precedence is: explicit `RenderOptions.spp` (CLI `--spp`, app
 override) → `KernelSettings.spp` → built-in `4`. Adaptive sampling can only
@@ -56,8 +78,10 @@ Validation is loud, matching the material-plan honesty contract:
 
 - `maxDepth` outside 1..8, negative `spp`, `adaptiveStrength` outside
   `(0, 1]`, `adaptiveMinSamples` outside 2..1,000,000, non-positive
-  `giClampValue`, negative `exposure`, unknown `display`, `nrc.warmup_spp`
-  outside 0..1,000,000, `nrc.online_training` without `nrc.enabled`, or an
+  `giClampValue`, negative or non-finite `clampFirefly`, negative `exposure`,
+  unknown `display`, `nrc.warmup_spp`
+  outside 0..1,000,000, `nrc.online_training` without `nrc.enabled`, an unknown
+  `light.sampling` value, `light.ai_update_strength` outside `(0, 1]`, or an
   unsupported/reserved `mode` → plan/post build fails with an error;
 - no silent fallback to a different display transform or depth.
 
@@ -69,14 +93,16 @@ Validation is loud, matching the material-plan honesty contract:
 | `HotPixels` | `enabled`, `threshold` | on, 4.0 | > 0 | 3×3 median replacement above `median × threshold` |
 | `Clamp` | `enabled`, `max` | on, 8.0 | > 0 | clamp linear values into `[0, max]` |
 | `Blur` | `enabled`, `sigma`, `maxRadius` | on, 0.0 / 0 | 0..64 / 0..128 | separable Gaussian on linear light, fixed 3·sigma support, `0` radius = auto (PC1) |
-| `Bloom` | `enabled`, `power`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize` | on, 0.0 / pair below | 0..1 / > 0 / 0..1 / any / ≥ 0 / bool | quarter-res mip pyramid, power-normalized accumulate, optional rainbow tint (PF2) |
-| `Glare` | `enabled`, `power`, `rayAmount`, `angle`, `angleBlur`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize` | on, 0.0 / 5 / 0° / 4° / pair below | 0..1 / 1..64 / any / 0..180 / > 0 / 0..1 / any / ≥ 0 / bool | half-circle streak rays on the shared mip ladder, fan width, power-normalized accumulate (PF3) |
+| `Bloom` | `enabled`, `power`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / pair below / (1,1,1) | 0..1 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | quarter-res mip pyramid, power-normalized accumulate, optional rainbow tint (PF2); `tint` multiplies the glow colour (white is neutral, PFX-6) |
+| `Glare` | `enabled`, `power`, `rayAmount`, `angle`, `angleBlur`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / 5 / 0° / 4° / pair below / (1,1,1) | 0..1 / 1..64 / any / 0..180 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | half-circle streak rays on the shared mip ladder, fan width, power-normalized accumulate (PF3); `tint` multiplies the streak colour (PFX-6) |
+| `WarpRgb` | `enabled`, `amount`, `warpRed`, `warpGreen`, `warpBlue`, `direction`, `smoothing`, `wrap` | on, 0.0 / 1,1,1 / 0° / 1.0 / `clamp` | 0..1 / each 0..4 / -360..360 / 0..64 / clamp\|repeat\|reflect | provisional clean-room channel warp after Clamp before Blur; luminance-gradient displacement, bilinear sample (§10, PFX-3) |
 | `ChromaAberration` | `enabled`, `amount`, `mask` | on, 0.10 / 1.0 | 0..1 / 0..1 | radial R/B separation, bilinear; normalized split (PF1), per-pixel mask input with a uniform fallback (PF5) |
 | `Vignette` | `enabled`, `strength` | on, 0.0 | 0..1 | radial gain after CA, before tonemap; smoothstep falloff, gain floored at 1/255 (PF7) |
 | `Sharpen` | `enabled`, `amount`, `sigma`, `threshold` | on, 0.0 / 1.0 / 0.0 | 0..1 / 0.01..64 / ≥ 0 | unsharp mask after Vignette, threshold gates the detail term (PC1) |
-| `WhiteBalance` | `enabled`, `color` | on, (1,1,1) | each 0.001..1000 | manual white point on linear light; `color` maps exactly to white, (1,1,1) is the identity (PC2) |
-| `Curve` | `enabled`, `exposure`, `contrast`, `saturation`, `rgbCurve` | on, 0 / 0 / 1 / (1,1,1) | -8..8 stops / -1..1 / 0..2 / each 0.1..10 | grading curve after WhiteBalance: exposure → contrast → saturation → per-channel power; defaults are the identity (PC2) |
+| `WhiteBalance` | `enabled`, `color`, `mode`, `strength` | on, (1,1,1) / manual / 1.0 | each 0.001..1000 / manual\|auto / 0..1 | manual white point on linear light (`color` maps exactly to white, (1,1,1) is the identity, PC2); PC8 `mode=auto` is a luminance-preserving grey-world estimate over the film at this slot, raised to `strength` (0 = identity), still range-checking `color` when authored |
+| `Curve` | `enabled`, `exposure`, `contrast`, `saturation`, `rgbCurve`, `points`, `redPoints`, `greenPoints`, `bluePoints`, `huePoints` | on, 0 / 0 / 1 / (1,1,1) / empty | -8..8 stops / -1..1 / 0..2 / each 0.1..10 / point lists below | grading curve after WhiteBalance: exposure → contrast → saturation → master/per-channel control points → hue shift → per-channel power; defaults are the identity (PC2 + PC8) |
 | `Lut` | `enabled`, `file`, `amount` | on, "" / 1.0 | non-empty path / 0..1 | `.cube` 1D/3D LUT after Curve; `amount = 0` is the identity and the file is parsed at plan time (PC3) |
+| `Fog` | `enabled`, `color`, `density`, `start`, `height`, `heightFalloff` | on, (0.5, 0.5, 0.5) / 0.0 / 0.0 / 0.0 / 0.0 | each ≥ 0 / 0..1000 / 0..1e6 / -1e6..1e6 / 0..1e6 | depth-aware fog after Lut: distance `T = exp(-density · max(0, depth - start))`, with optional PC7 height scale `exp(-(hitY - height) / heightFalloff)` from the world-position guide; film blended toward linear `color`; background (depth 0) unfogged; host-only and identity at density 0 or heightFalloff 0 (PC4/PC7) |
 | `LensFlare` | `enabled`, `strength`, `extent`, `minBrightness` | on, 0.2 / 1.0 / 1.0 | 0..1 / 0.25..4.0 / ≥ 0 | quarter-res bright pass, capped source list, extent-warped ghosts, blade-shaped aperture primary; strength bounds source energy (PF4) |
 | `Dither` | `enabled`, `strength` | on, 1.0 | 0..1 | 8×8 Bayer quantization noise |
 
@@ -84,11 +110,18 @@ Validation is loud, matching the material-plan honesty contract:
 layer items of the same type are an error rather than "last one wins".
 `Bloom` landed with PF2, `Glare` with PF3, the `LensFlare` rebuild with PF4,
 and `Vignette` with PF7. `Blur` and `Sharpen` landed with PC1, `WhiteBalance`
-and `Curve` with PC2, and `Lut` with PC3 (`design/14 §5`). Bloom/glare default
+and `Curve` with PC2, `Lut` with PC3, and `Fog` with PC4 (`design/14 §5`).
+PC8 adds WhiteBalance auto mode and Curve control-point/hue curves.
+Bloom/glare default
 `power` to `0`, Vignette/Blur/Sharpen default their effect knob to `0`, the PC2
 grading layers default to exposure 0 / contrast 0 / saturation 1 / white
-(1,1,1) / rgbCurve (1,1,1), and a `Lut` item requires a non-empty `file`; its
-`amount = 0` is the identity and `amount = 1` is the full table. A present item
+(1,1,1) / rgbCurve (1,1,1) / mode manual / strength 1.0 / empty point lists,
+and a `Lut` item requires a non-empty `file`; its
+`amount = 0` is the identity and `amount = 1` is the full table. `Fog` defaults
+its `density` to `0` (identity), reads the depth guide, and is unfogged on
+background pixels. PC7 height falloff is off at `heightFalloff = 0` (the exact
+PC4 distance form) and needs the world-position guide only when enabled. A
+present item
 is therefore the identity until its effect knob is raised; flare defaults to
 `strength` 0.2 and is the identity when disabled or at strength 0.
 
@@ -125,6 +158,7 @@ linear beauty HDR
   → Denoise
   → HotPixels
   → Clamp
+  → WarpRgb            (PFX-3, §10; provisional)
   → Blur               (PC1, design/14 §5)
   → Bloom              (PF2, design/64)
   → LensFlare
@@ -135,6 +169,7 @@ linear beauty HDR
   → WhiteBalance       (PC2, design/14 §5)
   → Curve              (PC2, design/14 §5)
   → Lut                (PC3, design/14 §5)
+  → Fog                (PC4, design/14 §5; depth guide; host-only)
   → exposure × tonemap(display)
   → Dither
   → 8-bit quantize
@@ -258,15 +293,38 @@ families and knobs, not the kernel body).
 land after `Sharpen`, still on linear light and before exposure/display; the
 math is ours (`design/14 §5` names the families and knobs only).
 
-- `WhiteBalance` is manual in this slice: `color` is the linear-light color
+- `WhiteBalance` manual mode (PC2): `color` is the linear-light color
   that becomes white, applied as a per-channel reciprocal, so the chosen color
-  maps exactly to `(1,1,1)` and `(1,1,1)` is the identity. Auto white point and
-  the viewport picker are recorded follow-ups.
+  maps exactly to `(1,1,1)` and `(1,1,1)` is the identity.
 - `Curve` is the grading-primary subset: exposure in stops, a linear-light
   contrast slope around middle grey `0.18`, a Rec.709 luma saturation lerp, and
   a per-channel power curve (`rgbCurve`). Operations run in that order; every
   default is an exact identity, and negative radiance is clamped at each stage.
-  A control-point spline and the hue curve are recorded follow-ups.
+
+**Imager authoring (2026-12-09, PC8).** The recorded PC2 follow-ups land on
+the same two layers, still host-only and identity by default:
+
+- `WhiteBalance.mode = auto` estimates the white point from the film itself
+  (grey-world, ours): per-channel means over finite samples map to their
+  Rec.709 luma, so brightness is preserved, and `strength` (0..1) raises the
+  gains toward 1. A neutral or all-zero frame is the identity and is named
+  in `PostWorkspace::white_balance_status` (`auto`, `manual`, or a named
+  identity), never a silent no-op. The core picker seam is
+  `pick_white_point(rgb, w, h, x, y, radius)`: the neighbourhood average a
+  viewport picker will write into the manual `color` channel. No app
+  control ships it yet, so there is no placebo UI.
+- `Curve` gains control-point string channels — `points` (master, applied
+  to each channel value), `redPoints`/`greenPoints`/`bluePoints`, and
+  `huePoints` (hue degrees → shift degrees). The text form is
+  `"x,y x,y ..."`; at most `kCurveMaxPoints` (32) points, strictly
+  increasing `x`, piecewise-linear between points and flat past both ends.
+  Master/per-channel coordinates are non-negative linear-light values
+  (cap `1e6`); hue `x` is 0..360 and `y` is −360..360. The hue shift goes
+  through a scale-free HSL walk (normalise by channel max, rotate, scale
+  back), so HDR scale and achromatic pixels are preserved. Order inside
+  the layer: exposure → contrast → saturation → master → per-channel →
+  hue → `rgbCurve` power. Malformed lists fail `build_post_settings` by
+  channel name.
 - Both layers are host-only: `gpu_display_eligible` rejects them, so the PF8
   device chain is byte-identical when either item is absent. They are in-place
   and need no workspace storage.
@@ -343,6 +401,9 @@ All transforms are applied after `exposure`, on values clamped at zero:
 | `Linear` | `x` | values may exceed 1; quantize clamps |
 | `sRGB` | `x^(1/2.2)` | legacy Phase 1–3 encode, kept for output stability |
 | `ACES` | Narkowicz ACES fit | tetopath's own implementation of a public fit |
+| `sRGB709` | `x ≤ 0.0031308 ? 12.92x : 1.055x^(1/2.4) − 0.055` | exact IEC 61966-2-1 curve (PC5); host-only |
+| `Filmic` | Hable fit normalized to W = 11.2 | published filmic S-curve (PC5); host-only |
+| `AgX` | Rec.2020 → inset → log2 range → contrast polynomial → outset → `x^2.2` → Rec.2020 | published AgX transform (PC5); RGB-coupled and host-only |
 
 ACES fit:
 
@@ -356,8 +417,15 @@ Anchors asserted in `post_smoke`: `f(0) = 0`, `f(0.18) ≈ 0.267`, monotonic
 on `[0, 10]`, bounded to `[0, 1]` at large input.
 
 `sRGB` is deliberately the legacy `pow(x, 1/2.2)` rather than the piecewise
-IEC 61966-2-1 curve. Switching would change every existing image; the exact
-curve is recorded as an open question rather than changed silently.
+IEC 61966-2-1 curve: switching would change every existing image. PC5 answers
+the recorded open question by adding the exact curve under the **new name**
+`sRGB709`; the legacy name and its pixels are untouched. `Filmic` and `AgX`
+are likewise additive and host-only — the supervisor refuses the device
+handoff for them, because `display_film` only knows indices 0/1/2 and would
+otherwise silently substitute sRGB. `post_smoke` anchors: `sRGB709(0.18) ≈
+0.4614`, `Filmic(0.18) ≈ 0.0671`, `AgX(0.18 grey) ≈ 0.459`. The scalar curves
+are monotonic on `[0, 10]`; AgX is bounded to `[0, 1]` and monotonic through
+the display range, then deliberately rolls highlights off beyond white.
 
 ## 5. Dither
 
@@ -393,7 +461,8 @@ possibly >1 for `Linear`) for the live view and tests. `apply_post` quantizes.
 
 ```
 tetopath render|demo|materials <scene> [-o out.tga|out.exr] [--spp N] [--res WxH]
-     [--depth N] [--exposure X] [--display Linear|sRGB|ACES] [--dither]
+     [--depth N] [--exposure X]
+     [--display Linear|sRGB|ACES|sRGB709|Filmic|AgX] [--dither]
      [--adaptive] [--adaptive-strength X] [--adaptive-min N]
      [--aovs beauty,normal,depth,material,albedo,noise] [--aov-dir DIR]
 ```
@@ -469,9 +538,66 @@ values, and post never leaks into raw pass data.
 - CLI smoke:
   `./build/tetopath demo --res 64x48 --spp 2 --exposure 1.5 --display ACES --dither -o build/post.tga`.
 
+## 10. Warp RGB (PFX-3, provisional, 2026-12-16)
+
+This layer is Operandi's own clean-room addition, shaped by a parameter
+vocabulary after a lens-distortion effect in a supplied effects list. It is
+not a parity port of any vendor effect: the field derivation, ranges and
+sampling below are our decision, recorded in
+`docs/SPECIFICATION_QUESTIONS.md` (PFX-Q1..PFX-Q3), and stay provisional
+until reviewed in a Preview.
+
+**Slot.** Fixed after `Clamp` and before `Blur`, so the spatial filter, the
+energy family and grading layers all see the warped film.
+
+**Item.** Type `WarpRgb`, duplicate items are an error, `enabled` defaults
+to true. Channels:
+
+| Channel | Default | Accepted | Meaning |
+|---|---|---|---|
+| `amount` | 0.0 | 0..1 (`kWarpMaxAmount`) | Overall warp scale. 0 is the identity. |
+| `warpRed`, `warpGreen`, `warpBlue` | 1.0 each | 0..4 (`kWarpMaxChannelWeight`) | Per-channel displacement multiplier. All three 0 is the identity; 0 leaves that channel unwarped. |
+| `direction` | 0° | -360..360 (`kWarpMaxDirectionDegrees`) | Turns the gradient push, degrees counter-clockwise from +x. |
+| `smoothing` | 1.0 px | 0..64 (`kWarpMaxSmoothingPx`) | Square box-smoothing radius on the luminance plane; 0 uses the raw luminance. A positive value rounds to at least 1 px. |
+| `wrap` | `"clamp"` | `clamp`, `repeat`, `reflect` | Sampling rule outside the film. |
+
+**Field derivation.** There is one film in our post stack (no second lens
+input), so the warp field is derived from the film itself:
+
+1. Take the linear Rec.709 luminance of every pixel (before any change).
+2. Optionally box-smooth it over a `2·radius+1` square clamped at the
+   edges (`radius = max(1, round(smoothing))`; 0 skips the smoothing).
+3. Per pixel, the raw gradient is the central difference of the smoothed
+   luma with clamped 1-pixel borders:
+   `gx = 0.5·(L[x+1] − L[x−1])`, `gy = 0.5·(L[y+1] − L[y−1])`.
+4. The displacement for channel `c` is along `atan2(gy, gx) + direction`:
+   `dist = min(kWarpMaxDisplacementPx, kWarpGradientScalePx · |grad|) · amount · weight[c]`,
+   with `kWarpGradientScalePx = 32` and `kWarpMaxDisplacementPx = 64`.
+   `dx = cos(angle)·dist`, `dy = sin(angle)·dist`; non-finite inputs give no
+   displacement, and a zero distance copies the source pixel exactly.
+5. Each channel is sampled at `(x + dx, y + dy)` from the unmodified source
+   film with bilinear interpolation and the wrap rule: `clamp` clamps to the
+   edge, `repeat` wraps modulo the span `limit − 1`, `reflect` mirrors over a
+   `2·(limit − 1)` period. The unmodified RGB source lives in
+   `PostWorkspace::scratch`; the luma planes live in `warp_luma` and
+   `spatial_tmp`, all reserved before the frame so a steady-state publish
+   allocates nothing.
+
+**Identity.** Off, `amount = 0`, all three channel weights 0, or a frame
+smaller than 2×2 leaves the film bit-identical. The host omits the item in
+all identity cases, so an old scene's packet is unchanged.
+
+**Status and delivery.** WarpRgb is a host-only CPU layer in the post stack
+(like HotPixels and Clamp); the device path reads the post-processed host
+film, so there is no GPU mirror to diverge. `warp_rgb_offset`,
+`warp_wrap_coordinate`, `warp_sample_channel` and `parse_warp_wrap` are
+exposed in `post.h` so `post_smoke` can test the contract apart from pixels.
+
 ## Open questions
 
 - Use the exact piecewise sRGB transfer curve, or keep the legacy 2.2 power?
+  **Answered (PC5, 2026-12-08):** both, under distinct names. `sRGB` stays the
+  legacy 1/2.2 power; `sRGB709` is the exact IEC curve.
 - Honor scene-item order for post layers (true user-arrangeable stack), and
   what happens to layers whose order is undefined?
 - Implement post on Metal for 4K/HDR output, or keep the host stage and only

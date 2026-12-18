@@ -19,7 +19,8 @@ const FilmSlot* FilmLayout::find(const char* name) const {
 // depth/material 1; all fp32. The R3 `noise` plane is host-derived from the
 // adaptive state, so it is not a transport film slot and is not budgeted here.
 // The P4 `motion` plane is likewise host-resolved from the depth plane, so it
-// is excluded for the same reason.
+// is excluded for the same reason. The PC7 `position` plane is also
+// host-resolved from depth plus the camera basis and is excluded likewise.
 // The TV1 `volumeDepth`/`density` masks are likewise host buffers filled by the
 // CPU march, not Metal transport film slots; TV2 adds film slots when the
 // kernel writes them. `compute_film_layout` drops those bits via kAovBitAll

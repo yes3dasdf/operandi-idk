@@ -219,9 +219,18 @@ impl ShaderTree {
                     .get(id)
                     .ok_or_else(|| format!("{}: its node graph is missing", n.name))?;
                 for (name, v) in &m.overrides {
-                    let e = g
-                        .exposed(name)
-                        .ok_or_else(|| format!("{}: the graph has no input “{name}”", n.name))?;
+                    // A tetograph keeps its exposed channels on the graph
+                    // itself (`material.exposed` stays empty for one), so
+                    // its overrides check against those, not the flat list.
+                    let tetograph_exposed;
+                    let e = match &g.tetograph {
+                        Some(t) => {
+                            tetograph_exposed = t.exposed();
+                            tetograph_exposed.iter().find(|e| &e.name == name)
+                        }
+                        None => g.exposed(name),
+                    }
+                    .ok_or_else(|| format!("{}: the graph has no input “{name}”", n.name))?;
                     check_value(e, v).map_err(|err| format!("{}: {err}", n.name))?;
                 }
             }

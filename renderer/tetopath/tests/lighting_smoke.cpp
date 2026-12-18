@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "tetopath/demo.h"
+#include "tetopath/light_votes.h"
 #include "tetopath/lighting.h"
 #include "tetopath/plan.h"
 #include "tetopath/render.h"
@@ -677,6 +678,238 @@ int main() {
     ok(env.set_hdri("") == KnobEdit::kOk, "clear HDRI");
     ok(scene.eval_string(*sky, "environment", "x").empty(),
        "cleared HDRI is empty");
+  }
+
+  // ── S1a per-light importance votes (deterministic, no GPU) ──────────────
+  {
+    ok(!light_votes_enabled(kLightVoteMinLights - 1) &&
+           light_votes_enabled(kLightVoteMinLights),
+       "vote path starts at the documented light threshold");
+    ok(light_vote_quantize(-1.0) == 0 &&
+           light_vote_quantize(0.0) == 0,
+       "dark samples carry no vote");
+    ok(light_vote_quantize(std::nan("")) == 0 &&
+           light_vote_quantize(INFINITY) == 0,
+       "non-finite samples carry no vote");
+    ok(light_vote_quantize(2.5) ==
+           uint32_t(2.5 * kLightVoteQuantScale),
+       "luminance is quantized at the shared scale");
+    ok(light_vote_quantize(1e30) == 4294967295u,
+       "quantization saturates instead of overflowing");
+
+    LightVoteState votes;
+    light_votes_reset(&votes, 3);
+    ok(votes.votes.size() == 3 && votes.cdf.size() == 3 &&
+           votes.cursor == 0,
+       "reset sizes the vote and CDF arrays");
+    ok(!light_votes_update(&votes, 0.5f),
+       "an empty ring cannot update the votes");
+
+    ok(light_vote_observe(&votes, 0, 4.0) &&
+           light_vote_observe(&votes, 1, 2.0) &&
+           light_vote_observe(&votes, 1, 2.0) &&
+           light_vote_observe(&votes, 2, 0.5),
+       "valid observations enter the ring");
+    ok(!light_vote_observe(&votes, 2, 0.0) &&
+           !light_vote_observe(&votes, 99, 1.0),
+       "dark and out-of-range observations are refused");
+    ok(votes.cursor == 4, "refused observations are not appended");
+    ok(light_votes_update(&votes, 0.5f), "the first batch builds the CDF");
+    ok(std::fabs(votes.votes[0] - 2.0f) < 1e-5f &&
+           std::fabs(votes.votes[1] - 1.0f) < 1e-5f &&
+           std::fabs(votes.votes[2] - 0.25f) < 1e-5f,
+       "EMA blends the observed mean luminance");
+    ok(std::fabs(votes.cdf[0] - 2.0f / 3.25f) < 1e-5f &&
+           std::fabs(votes.cdf[1] - 3.0f / 3.25f) < 1e-5f &&
+           votes.cdf[2] == 1.0f,
+       "the CDF is the normalized prefix sum of the votes");
+    ok(votes.cursor == 0, "a successful update consumes the ring");
+
+    // A light that was dark in the first batch keeps its previous EMA until it
+    // is observed again; the second batch moves only light 1.
+    ok(light_vote_observe(&votes, 1, 5.0) &&
+           light_votes_update(&votes, 0.5f),
+       "a later batch updates the EMA");
+    ok(std::fabs(votes.votes[0] - 2.0f) < 1e-5f &&
+           std::fabs(votes.votes[1] - 3.0f) < 1e-5f &&
+           std::fabs(votes.votes[2] - 0.25f) < 1e-5f,
+       "unobserved lights keep their vote");
+    ok(std::fabs(votes.cdf[1] - 5.0f / 5.25f) < 1e-5f,
+       "the rebuilt CDF follows the new votes");
+
+    // Strength is clamped and a zero strength still rebuilds the CDF.
+    const float before0 = votes.votes[0];
+    ok(light_vote_observe(&votes, 0, 10.0) &&
+           light_votes_update(&votes, 0.0f),
+       "zero strength is a CDF rebuild, not a failure");
+    ok(votes.votes[0] == before0, "zero strength keeps every vote");
+    ok(light_vote_observe(&votes, 0, 10.0) &&
+           light_votes_update(&votes, 2.0f),
+       "strength above one is clamped");
+    ok(std::fabs(votes.votes[0] - 10.0f) < 1e-5f,
+       "strength one adopts the observed mean");
+
+    // All-dark state keeps the caller's CDF (the power table).
+    LightVoteState dark;
+    light_votes_reset(&dark, 2);
+    ok(!light_vote_observe(&dark, 0, -3.0) && !light_votes_update(&dark, 1.0f),
+       "an all-dark batch cannot replace the power CDF");
+
+    // The ring is bounded and counts what it refused, while the exact host
+    // sum still counts every vote.
+    LightVoteState bounded;
+    light_votes_reset(&bounded, 2);
+    bool accepted = true;
+    for (uint32_t i = 0; i < kLightVoteRingCapacity; ++i)
+      accepted = light_vote_observe(&bounded, 0, 1.0) && accepted;
+    ok(accepted, "ring accepts within capacity");
+    ok(light_vote_observe(&bounded, 0, 1.0) &&
+           light_vote_observe(&bounded, 1, 1.0),
+       "a full ring still counts the host vote");
+    ok(bounded.dropped == 2, "ring pressure is counted, not hidden");
+    ok(light_votes_update(&bounded, 1.0f) &&
+           std::fabs(bounded.votes[0] - 1.0f) < 1e-5f &&
+           std::fabs(bounded.votes[1] - 1.0f) < 1e-5f,
+       "the bounded batch still produces exact votes");
+
+    // Applying a CDF never crosses light sets.
+    std::vector<LightTableEntry> table(3);
+    table[0].cdf = table[1].cdf = table[2].cdf = 0.0f;
+    ok(light_votes_apply(votes, &table) &&
+           table[0].cdf == votes.cdf[0] && table[2].cdf == 1.0f,
+       "apply copies the rebuilt CDF");
+    std::vector<LightTableEntry> wrong_size(2);
+    ok(!light_votes_apply(votes, &wrong_size),
+       "a mismatched light set is refused");
+  }
+
+  // ── S1a renders: small scenes are byte-identical, 16 lights vote ────────
+  {
+    Scene small = dark_demo();
+    Item* a = add_scene_light(&small, "PointLight", "Small A", &err);
+    set_channel(a, "position", ccolor({0.0, 3.0, 3.0}));
+    set_channel(a, "intensity", cfloat(30.0));
+    Item* b = add_scene_light(&small, "PointLight", "Small B", &err);
+    set_channel(b, "position", ccolor({2.0, 2.0, 2.0}));
+    set_channel(b, "intensity", cfloat(20.0));
+
+    std::vector<float> uniform_img;
+    ok(render_scene(small, "", 4, &uniform_img, &err),
+       "uniform small scene renders");
+    Item* kern = small.find_first("KernelSettings");
+    ok(kern != nullptr, "small scene has kernel settings");
+    set_channel(kern, "light.sampling", cstring("ai"));
+    std::vector<float> ai_small;
+    ok(render_scene(small, "", 4, &ai_small, &err),
+       "ai small scene renders");
+    ok(ai_small == uniform_img,
+       "below the vote threshold ai and uniform are byte-identical");
+
+    // 16-light vote scene (dark_demo carries a sun, so the vote table has
+    // 17 entries and clears the threshold). Built fresh per render because
+    // Scene's id index points into its own items.
+    auto make_vote_scene = [&]() {
+      Scene scene = dark_demo();
+      for (int i = 0; i < kLightVoteMinLights; ++i) {
+        Item* light = add_scene_light(&scene, "PointLight",
+                                      "Vote " + std::to_string(i), &err);
+        ok(light != nullptr, "vote scene light");
+        const double a_ring = double(i) * 0.61803398875 * 2.0 * M_PI;
+        set_channel(light, "position",
+                    ccolor({std::cos(a_ring) * 2.5, 2.5 + 0.15 * i,
+                            std::sin(a_ring) * 2.5}));
+        set_channel(light, "intensity", cfloat(20.0));
+      }
+      set_channel(scene.find_first("KernelSettings"), "light.sampling",
+                  cstring("ai"));
+      return scene;
+    };
+    Scene big = make_vote_scene();
+    RenderOptions opt;
+    opt.spp = 8;
+    opt.resolution_over = "32x24";
+    std::vector<float> ai_big;
+    RenderStats stats;
+    ok(render_core(big, opt, &ai_big, &stats, &err), "16-light vote render");
+    ok(stats.light_sampling == "ai", "stats name the vote path");
+    ok(stats.light_vote_updates == 1, "one CDF rebuild between phases");
+    ok(stats.light_vote_observations > 0, "the vote ring saw observations");
+    ok(stats.light_vote_dropped == 0, "a small batch does not overflow");
+    for (float v : ai_big) ok(std::isfinite(v), "vote pixels are finite");
+
+    // Repeated updates (S1b): a 16-spp render rebuilds the CDF at the
+    // 4-spp warm-up boundary and at each later 4-spp batch boundary that
+    // still has samples behind it (samples 8 and 12; the final batch end
+    // at 16 has no query samples left to serve).
+    {
+      Scene rep = make_vote_scene();
+      RenderOptions ropt;
+      ropt.spp = 16;
+      ropt.resolution_over = "32x24";
+      std::vector<float> rep_img;
+      RenderStats rep_stats;
+      ok(render_core(rep, ropt, &rep_img, &rep_stats, &err),
+         "16-light repeated vote render");
+      ok(err.empty(), "repeated vote render error empty");
+      ok(rep_stats.light_sampling == "ai", "repeated stats name the vote path");
+      ok(rep_stats.light_vote_updates == 3,
+         "one CDF rebuild per batch boundary");
+      ok(rep_stats.light_vote_observations > 0,
+         "repeated batches keep voting");
+      for (float v : rep_img) ok(std::isfinite(v), "repeated vote pixels finite");
+    }
+
+    // Frozen updates: `light.ai_update` off still rebuilds once at the
+    // warm-up boundary (the ai CDF is not the uniform power table), then
+    // stops collecting, so a longer render reports exactly one update.
+    {
+      Scene frozen = make_vote_scene();
+      set_channel(frozen.find_first("KernelSettings"), "light.ai_update",
+                  cbool(false));
+      RenderOptions ropt;
+      ropt.spp = 16;
+      ropt.resolution_over = "32x24";
+      std::vector<float> frozen_img;
+      RenderStats frozen_stats;
+      ok(render_core(frozen, ropt, &frozen_img, &frozen_stats, &err),
+         "16-light frozen vote render");
+      ok(err.empty(), "frozen vote render error empty");
+      ok(frozen_stats.light_sampling == "ai",
+         "frozen stats still name the vote path");
+      ok(frozen_stats.light_vote_updates == 1,
+         "frozen CDF rebuilds only at the warm-up boundary");
+      Scene uniform_big = make_vote_scene();
+      set_channel(uniform_big.find_first("KernelSettings"), "light.sampling",
+                  cstring("uniform"));
+      std::vector<float> uniform_big_img;
+      RenderStats uniform_stats;
+      ok(render_core(uniform_big, ropt, &uniform_big_img, &uniform_stats, &err),
+         "16-light uniform reference renders");
+      ok(frozen_img != uniform_big_img,
+         "the frozen ai CDF still differs from the power table");
+    }
+
+    // An unknown mode fails loudly instead of falling back.
+    Scene bad = dark_demo();
+    set_channel(bad.find_first("KernelSettings"), "light.sampling",
+                cstring("bogus"));
+    EnginePlan bad_plan;
+    std::string bad_err;
+    build_engine_plan(bad, "", &bad_plan, &bad_err);
+    ok(!bad_err.empty() &&
+           bad_err.find("light.sampling") != std::string::npos,
+       "an unknown sampling mode is a plan error");
+
+    // An out-of-range update strength fails loudly too.
+    Scene bad_strength = dark_demo();
+    set_channel(bad_strength.find_first("KernelSettings"),
+                "light.ai_update_strength", cfloat(0.0));
+    EnginePlan strength_plan;
+    std::string strength_err;
+    build_engine_plan(bad_strength, "", &strength_plan, &strength_err);
+    ok(!strength_err.empty() &&
+           strength_err.find("ai_update_strength") != std::string::npos,
+       "zero update strength is a plan error");
   }
 
   std::printf("lighting_smoke: PASS (%d checks)\n", g_checks);

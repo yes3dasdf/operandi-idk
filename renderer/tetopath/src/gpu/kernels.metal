@@ -40,6 +40,10 @@ using namespace metal::raytracing;
 // Host mirrors live in shader_contract.h; the contract gate pins the literals.
 #define TETOPATH_MAX_OSL_TEXTURES 8
 #define TETOPATH_MAX_OSL_PROGRAMS 64
+// Realistic-lens prescription cap (design 25 §6g). The Petzval presets carry
+// nine surfaces; the host mirrors this number in shader_contract.h and fails
+// loudly on a longer preset instead of truncating.
+#define TETOPATH_MAX_LENS_SURFACES 10
 // O2 `printf` debug ring (docs/design/29-osl-gpu-compiler.md O2, docs/design/29 §3). The
 // generated MSL mirrors this layout; shader `printf` appends a record of
 // compile-time site id plus raw scalar slots and the host formats it. Host
@@ -692,6 +696,13 @@ struct OslPrintRing {
   OslPrintRecord records[TETOPATH_OSL_PRINT_RING_CAPACITY];
 };
 
+// S1b vote observation (docs/design/43 §4): the same 8-byte integer record the
+// portable core uses, so the host can fold the ring without a conversion.
+struct LightVoteObs {
+  uint light;
+  uint qlum;  // observed contribution luminance * 1024
+};
+
 struct OslResources {
   device const LayerOp *layer_ops [[id(0)]];
   constant uchar *params [[id(1)]];
@@ -714,6 +725,14 @@ struct OslResources {
   device OslClosurePacket *closure_packets [[id(68)]];
   device uint *closure_status [[id(69)]];
   device OslPrintRing *print_ring [[id(70)]];
+  // S1b per-light importance votes (docs/design/43 §4). The direct binding
+  // table is full, so the vote state rides this consolidated argument buffer.
+  // `light_vote_obs` is an append-only ring of observed NEE contributions and
+  // `light_vote_cursor` is its atomic count; `Frame.sdf.y` carries the ring
+  // capacity (0 = uniform sampling, so the branch is host-selected and small
+  // scenes stay bit-identical).
+  device LightVoteObs *light_vote_obs [[id(71)]];
+  device atomic_uint *light_vote_cursor [[id(72)]];
 };
 
 struct Node {
@@ -809,7 +828,7 @@ struct Frame {
   // LT1 path budget (docs/design/58 §1). Budgets -1 inherit f.bounces.
   int4 budgets;     // x diffuse, y glossy, z specular, w reserved
   float4 transport; // x RR power, y volume-light NEE gate, z sun shadows,
-                    // w reserved
+                    // w firefly clamp (0 = off, design/14 §5)
   // M0 procedural SDF count (docs/design/29 §6.4). The records live at binding
   // 28; a zero count keeps every existing image bit-identical.
   int4 sdf;         // x count, yzw reserved
@@ -817,6 +836,17 @@ struct Frame {
   // obstruction radius fraction; zw reserved. Appended so earlier offsets
   // stay stable.
   float4 lens2;
+  // Realistic lens (design 25 §6g). `lens_surf` carries the prescription in
+  // film→object trace order (front vertex first): x radius mm (0 = plane),
+  // y vertex distance from the front vertex (mm), z index after the surface,
+  // w clear-aperture radius (mm). `lens_meta` x = surface count, y = stop
+  // index, z = active, w = pinhole. `lens_meta2` x = front vertex → film
+  // (mm), y = film height → stop height, z = launch slope per stop height,
+  // w = iris radius (m). `lens_meta3` x/y = film half-width/height (m).
+  float4 lens_surf[TETOPATH_MAX_LENS_SURFACES];
+  int4 lens_meta;
+  float4 lens_meta2;
+  float4 lens_meta3;
 };
 
 // OV3.5 caustic photon map (docs/design/36). One record per deposited photon.
@@ -868,7 +898,7 @@ static_assert(sizeof(LayerOp) == 64, "LayerOp layout");
 static_assert(sizeof(Light) == 144, "Light layout");
 static_assert(sizeof(Node) == 32, "Node layout");
 static_assert(sizeof(MeshRef) == 64, "MeshRef layout");
-static_assert(sizeof(Frame) == 496, "Frame layout");
+static_assert(sizeof(Frame) == 704, "Frame layout");
 static_assert(sizeof(Photon) == 32, "Photon layout");
 static_assert(sizeof(CausticParams) == 48, "CausticParams layout");
 static_assert(sizeof(PhotonVote) == 32, "PhotonVote layout");
@@ -1003,6 +1033,103 @@ static float2 seidel_offset(float u, float v, float2 ap, float aspect,
                                    ch * ehy - sh * ephy);
   }
   return d;
+}
+
+// ── Realistic lens trace (design 25 §6g, mirrors plan.h) ───────────────────
+// Local coordinates: film at z = 0, +z toward the object; surface vertices
+// and signed radii come from the prescription. Every routine keeps the same
+// early-out order as the CPU reference so a blocked sample is blocked on both
+// transports.
+static bool lens_intersect(float z_vertex, float radius_mm, float3 o, float3 d,
+                           thread float3 &p, thread float3 &n) {
+  if (radius_mm == 0.0f) {  // plane
+    if (fabs(d.z) < 1e-15f) return false;
+    const float t = (z_vertex - o.z) / d.z;
+    if (!(t > 1e-9f)) return false;
+    p = o + d * t;
+    n = float3(0.0f, 0.0f, -1.0f);
+    return true;
+  }
+  const float R = -radius_mm / 1000.0f;
+  const float3 c = float3(0.0f, 0.0f, z_vertex + R);
+  const float3 oc = o - c;
+  const float b = 2.0f * dot(oc, d);
+  const float cc = dot(oc, oc) - R * R;
+  const float disc = b * b - 4.0f * cc;
+  if (!(disc >= 0.0f)) return false;
+  const float sq = sqrt(disc);
+  float t = (-b - sq) * 0.5f;
+  if (!(t > 1e-9f)) t = (-b + sq) * 0.5f;
+  if (!(t > 1e-9f)) return false;
+  p = o + d * t;
+  n = (p - c) * (1.0f / R);
+  if (dot(n, d) > 0.0f) n = -n;
+  return true;
+}
+
+static bool lens_refract(float3 d, float3 n, float n1, float n2,
+                         thread float3 &out) {
+  const float cosi = -dot(d, n);
+  const float eta = n1 / n2;
+  const float k = 1.0f - eta * eta * (1.0f - cosi * cosi);
+  if (!(k >= 0.0f)) return false;
+  const float s = eta * cosi - sqrt(k);
+  out = normalize(d * eta + n * s);
+  return true;
+}
+
+// Trace only to the stop plane; the fixed-Jacobian solve in the camera block
+// calls this three times per sample.
+static bool lens_stop_point(constant const Frame &f, float3 film_point,
+                            float ux, float uy, thread float2 &hit) {
+  float3 d = normalize(float3(ux, uy, 1.0f));
+  float3 o = film_point;
+  const int stop = f.lens_meta.y;
+  for (int i = f.lens_meta.x - 1; i >= stop; --i) {
+    const float4 s = f.lens_surf[i];
+    const float zv = (f.lens_meta2.x - s.y) / 1000.0f;
+    float3 p, n;
+    if (!lens_intersect(zv, s.x, o, d, p, n)) return false;
+    if (i == stop) {
+      hit = float2(p.x, p.y);
+      return true;
+    }
+    const float n_from = s.z;
+    const float n_to = (i > 0) ? f.lens_surf[i - 1].z : 1.0f;
+    if (!lens_refract(d, n, n_from, n_to, d)) return false;
+    o = p;
+  }
+  return false;
+}
+
+// Full film→object trace. Returns false when the sample is blocked by the
+// iris or an element clear aperture, which the caller turns into black.
+static bool lens_trace(constant const Frame &f, float3 film_point, float ux,
+                       float uy, thread float3 &origin, thread float3 &dir) {
+  float3 d = normalize(float3(ux, uy, 1.0f));
+  float3 o = film_point;
+  const int stop = f.lens_meta.y;
+  const bool pinhole = f.lens_meta.w != 0;
+  const float stop_radius = f.lens_meta2.w;
+  for (int i = f.lens_meta.x - 1; i >= 0; --i) {
+    const float4 s = f.lens_surf[i];
+    const float zv = (f.lens_meta2.x - s.y) / 1000.0f;
+    float3 p, n;
+    if (!lens_intersect(zv, s.x, o, d, p, n)) return false;
+    const float r = length(p.xy);
+    if (i == stop) {
+      if (!pinhole && r > stop_radius + 1e-9f) return false;
+    } else if (s.w > 0.0f && r > s.w * 0.001f + 1e-9f) {
+      return false;
+    }
+    const float n_from = s.z;
+    const float n_to = (i > 0) ? f.lens_surf[i - 1].z : 1.0f;
+    if (!lens_refract(d, n, n_from, n_to, d)) return false;
+    o = p;
+  }
+  origin = o;
+  dir = d;
+  return true;
 }
 
 // ── intersection ────────────────────────────────────────────────────────────
@@ -2282,6 +2409,16 @@ inline float3 sky_color(const float3 dir, constant const Frame &f) {
 inline float3 clamp_gi(float3 c, constant const Frame &f) {
   if (!(f.gi_clamp & 1)) return c;
   return min(c, float3(f.gi_clamp_value));
+}
+
+// Firefly clamp (design/14 §5): bound one completed sample's Rec.709 luminance
+// and scale RGB by the same factor, preserving hue. `transport.w <= 0` is off,
+// which keeps the default image bit-identical.
+inline float3 clamp_firefly(float3 c, constant const Frame &f) {
+  if (!(f.transport.w > 0.0f)) return c;
+  const float lum = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+  if (!(lum > f.transport.w)) return c;
+  return c * (f.transport.w / lum);
 }
 
 // Non-finite transport values (an extreme HDR texel, a degenerate normal, an
@@ -3897,6 +4034,15 @@ inline int select_light(device const Light *lights, int count, float u) {
   return lo;
 }
 
+// S1b: quantize one observed contribution luminance at the shared 1/1024
+// scale. Non-positive and non-finite samples carry no vote.
+inline uint light_vote_quantize(float luminance) {
+  if (!(luminance > 0.0f) || !isfinite(luminance)) return 0u;
+  const float q = round(luminance * 1024.0f);
+  if (q >= 4294967295.0f) return 4294967295u;
+  return uint(q);
+}
+
 inline float light_select_pdf(device const Light *lights, int i) {
   const float prev = i > 0 ? lights[i - 1].sample.x : 0.0f;
   return max(1e-8f, lights[i].sample.x - prev);
@@ -4814,7 +4960,51 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
     // `ap` keeps the normalized aperture sample for the optical-vignette clip
     // below; both samplers keep their historical draw order.
     float2 ap = float2(0.0f);
-    if (f.fstop > 0.0f && !ortho) {
+    bool vignetted = false;
+    const bool lens_on = f.lens_meta.z != 0;
+    if (lens_on) {
+      // Realistic lens (design 25 §6g): sample the physical stop (or its
+      // centre for a pinhole), then trace the film point backwards through
+      // the prescription. The shaped-aperture sampler keeps blades, aspect,
+      // roundedness, softness, and the central obstruction in the bokeh.
+      if (f.fstop > 0.0f) {
+        const bool circular = f.lens.x == 1.0f && f.lens.y < 0.5f &&
+                              f.lens.w == 0.0f && f.lens2.x == 0.0f &&
+                              f.lens2.y == 0.0f;
+        if (circular) {
+          const float a = rng.unit() * 2.0f * TETOPATH_PI;
+          const float u_ap = rng.unit();
+          ap = float2(cos(a) * u_ap, sin(a) * u_ap);
+        } else {
+          ap = sample_aperture(rng, f.lens.x, int(f.lens.y), f.lens.z,
+                               f.lens.w, f.lens2.x, f.lens2.y);
+        }
+      }
+      const float2 q = ap * f.lens_meta2.w;
+      // The optics invert the image, so the reverse trace starts from the
+      // negated film coordinate; pixel +x then leaves the front element
+      // toward world +right.
+      const float3 film_point =
+          float3(-u * f.lens_meta3.x, -v * f.lens_meta3.y, 0.0f);
+      float ux = f.lens_meta2.z * q.x + f.lens_meta2.y * film_point.x;
+      float uy = f.lens_meta2.z * q.y + f.lens_meta2.y * film_point.y;
+      // Fixed-Jacobian pupil solve; three exact stop-plane traces.
+      for (int it = 0; it < 3; ++it) {
+        float2 hit;
+        if (!lens_stop_point(f, film_point, ux, uy, hit)) break;
+        ux -= (hit.x - q.x) * f.lens_meta2.z;
+        uy -= (hit.y - q.y) * f.lens_meta2.z;
+      }
+      float3 origin, dir;
+      if (!lens_trace(f, film_point, ux, uy, origin, dir)) {
+        vignetted = true;
+      } else {
+        r.o = f.cam_pos.xyz + f.cam_right.xyz * origin.x +
+              f.cam_up.xyz * origin.y + f.cam_fwd.xyz * origin.z;
+        r.d = normalize(f.cam_right.xyz * dir.x + f.cam_up.xyz * dir.y +
+                        f.cam_fwd.xyz * dir.z);
+      }
+    } else if (f.fstop > 0.0f && !ortho) {
       // C3e field curvature (design 25 §6e): per-sample focus shift by the
       // normalized field radius. The flag-off path is the historical plane.
       float focus_eff =
@@ -4857,7 +5047,6 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
     // C3d optical vignette (design 25 §6d), mirroring camera_barrel_clip in
     // plan.h. Disabled defaults return false without touching the ray; a
     // clipped sample contributes black and skips the bounce loop.
-    bool vignetted = false;
     if (f.camera4.x > 0.0f || f.camera4.y != 1.0f) {
       const float dir_fwd = dot(r.d, f.cam_fwd.xyz);
       const float aperture_radius =
@@ -4868,7 +5057,7 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
             ap.x + inv * (dot(r.d, f.cam_right.xyz) / dir_fwd);
         const float qy =
             ap.y + inv * (dot(r.d, f.cam_up.xyz) / dir_fwd);
-        vignetted = qx * qx + qy * qy > f.camera4.y * f.camera4.y;
+        vignetted = vignetted || qx * qx + qy * qy > f.camera4.y * f.camera4.y;
       }
     }
 
@@ -5652,6 +5841,7 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
               (kind == 0 && ltype != 3 && light.up_softness.w <= 0.0f))
             taps = 1;
           float3 sum = float3(0.0f);
+          float vote_lum = 0.0f;
           if (!skip_tri_nee) {
           for (int tap = 0; tap < taps; ++tap) {
             LightSample ls = sample_light_at(lights, li, tri_geom, hp, rng);
@@ -5723,6 +5913,13 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
                          : diff_part * light.weights_bias.x +
                                spec_part * light.weights_bias.y;
             }
+            // S1b vote: the geometry/visibility-weighted contribution before
+            // any Monte Carlo pdf division, exactly like the CPU oracle. Using
+            // the final `sum` instead would reward a light merely because it
+            // was picked rarely (the 1/p feedback loop).
+            if (f.sdf.y > 0)
+              vote_lum += dot(brdf * ls.le * attenuation,
+                              float3(0.2126f, 0.7152f, 0.0722f));
             if (ls.delta) {
               sum += brdf * ls.le * attenuation / ls.p_select;
             } else {
@@ -5742,6 +5939,15 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
               const float mis =
                   mis_weight ? ls.pdf_sa / (ls.pdf_sa + p_bsdf) : 1.0f;
               sum += brdf * ls.le * (mis / ls.pdf_sa);
+            }
+          }
+          if (f.sdf.y > 0 && taps > 0) {
+            const uint q = light_vote_quantize(vote_lum / float(taps));
+            if (q != 0u) {
+              const uint slot = atomic_fetch_add_explicit(
+                  osl.light_vote_cursor, 1u, memory_order_relaxed);
+              if (slot < uint(f.sdf.y))
+                osl.light_vote_obs[slot] = LightVoteObs{uint(li), q};
             }
           }
           if (taps > 1) sum *= (1.0f / float(taps));
@@ -6291,6 +6497,10 @@ kernel void render_sample(constant const Frame &f [[buffer(0)]],
       volume_temperature = vm.temperature;
       volume_flame = vm.flame;
     }
+    // The firefly clamp is the last transport operation: it bounds the sample
+    // the film actually sees, after every surface, NEE, caustic and volume
+    // contribution has been summed.
+    path = clamp_firefly(path, f);
     if (f.env1.x >= 0.0f &&
         (f.aov_mask & ((1u << 5) | (1u << 6) | (1u << 7) | (1u << 8))) != 0u) {
       float4 v = volume_aov[pixel];

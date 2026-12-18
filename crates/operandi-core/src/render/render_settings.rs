@@ -46,6 +46,12 @@ pub const MIN_ADAPTIVE_SAMPLES: u32 = 2;
 pub const DEFAULT_ADAPTIVE_MIN_SAMPLES: u32 = 16;
 /// Most samples tetopath's adaptive gate may take.
 pub const MAX_ADAPTIVE_SAMPLES: u32 = 1_000_000;
+/// tetopath's default AI light-vote update strength (design/43 S1): the
+/// EMA weight of one batch's observations; smaller is more stable.
+pub const DEFAULT_LIGHT_AI_UPDATE_STRENGTH: f64 = 0.25;
+/// Most tetopath will take for the firefly clamp (its settings knob cap);
+/// 0 is off, and unlike Maximum Radiance it clamps direct light too.
+pub const MAX_CLAMP_FIREFLY: f64 = 1000.0;
 
 /// RI-S11: which focused light (caustics) bounced rays trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +85,39 @@ impl Caustics {
     /// Light focused by glass and liquids is traced.
     pub fn refractive(self) -> bool {
         matches!(self, Self::RefractionOnly | Self::Both)
+    }
+}
+
+/// How tetopath picks lights for direct sampling (design/43 §4 S1). The
+/// "AI" half is statistics, not a network: the luminance each light
+/// actually contributes is observed, an exponential moving average
+/// turns it into per-light weights, and the sampling CDF is rebuilt
+/// from them. `Uniform` keeps the historical power table. Below 16
+/// lights (tetopath's `kLightVoteMinLights`) the two are identical.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightSampling {
+    #[default]
+    Uniform,
+    Ai,
+}
+
+impl LightSampling {
+    pub const ALL: [Self; 2] = [Self::Uniform, Self::Ai];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Uniform => "Uniform",
+            Self::Ai => "AI votes",
+        }
+    }
+    /// The name tetopath's `light.sampling` knob takes.
+    pub fn tetopath_name(self) -> &'static str {
+        match self {
+            Self::Uniform => "uniform",
+            Self::Ai => "ai",
+        }
+    }
+    pub fn is_ai(self) -> bool {
+        self == Self::Ai
     }
 }
 
@@ -175,11 +214,40 @@ pub struct RenderSettings {
     /// the ray footprint instead of sampling level 0.
     #[serde(skip_serializing_if = "is_ray_cone_off")]
     pub ray_cone_filtering: bool,
+    /// How tetopath picks lights for direct sampling (design/43 §4 S1;
+    /// native version 98). `Ai` folds observed per-light luminance into
+    /// the sampling CDF; below 16 lights it renders exactly as `Uniform`.
+    #[serde(default, skip_serializing_if = "is_uniform_sampling")]
+    pub light_sampling: LightSampling,
+    /// Whether the AI vote CDF keeps rebuilding from each batch's
+    /// observations. Inert while sampling is `Uniform`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub light_ai_update: bool,
+    /// EMA weight of one batch's light observations, 0.01..=1 (smaller
+    /// is more stable). Inert while sampling is `Uniform`.
+    #[serde(
+        default = "default_light_ai_strength",
+        skip_serializing_if = "is_default_light_ai_strength"
+    )]
+    pub light_ai_update_strength: f64,
+    /// tetopath's firefly clamp: an absolute linear luminance ceiling
+    /// per path sample (direct light included, unlike Maximum
+    /// Radiance). 0 is off.
+    #[serde(default, skip_serializing_if = "is_firefly_clamp_off")]
+    pub clamp_firefly: f64,
     /// Bloom and Glare, applied to the finished picture (the Render
     /// window's Image Processing tab; post_effects.rs). Native version 68;
     /// left out of files while off at their defaults.
     #[serde(skip_serializing_if = "crate::post_effects::PostEffects::is_default")]
     pub post: crate::post_effects::PostEffects,
+    /// Denoiser choice and knobs for the Denoise step (PFX-2). Left out
+    /// of files at their defaults, so old scenes and packets are
+    /// unchanged.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::post_effects::DenoiseSettings::is_default"
+    )]
+    pub denoise_settings: crate::post_effects::DenoiseSettings,
     /// Legacy: the Renderer choice saved by a scene made with renderer
     /// kits (the full id, `cycles` or `<kit id>.<name>`). This fork
     /// always renders with tetopath: the value is read so older files
@@ -256,7 +324,12 @@ impl Default for RenderSettings {
             path_termination_power: 0.0,
             adaptive_min_samples: DEFAULT_ADAPTIVE_MIN_SAMPLES,
             ray_cone_filtering: false,
+            light_sampling: LightSampling::Uniform,
+            light_ai_update: true,
+            light_ai_update_strength: DEFAULT_LIGHT_AI_UPDATE_STRENGTH,
+            clamp_firefly: 0.0,
             post: Default::default(),
+            denoise_settings: Default::default(),
             renderer: String::new(),
             renderer_settings: BTreeMap::new(),
         }
@@ -343,6 +416,15 @@ impl RenderSettings {
                 "Adaptive Min Samples must be {MIN_ADAPTIVE_SAMPLES} to {MAX_ADAPTIVE_SAMPLES}"
             ));
         }
+        if !(self.light_ai_update_strength > 0.0 && self.light_ai_update_strength <= 1.0) {
+            return Err("AI Light Update Strength must be above 0 and at most 1".into());
+        }
+        if !(self.clamp_firefly.is_finite()
+            && (0.0..=MAX_CLAMP_FIREFLY).contains(&self.clamp_firefly))
+        {
+            return Err(format!("Firefly Clamp must be 0 to {MAX_CLAMP_FIREFLY}"));
+        }
+        self.denoise_settings.validate()?;
         self.post.validate()
     }
 
@@ -444,4 +526,28 @@ fn is_adaptive_min_default(samples: &u32) -> bool {
 
 fn is_ray_cone_off(filtering: &bool) -> bool {
     !*filtering
+}
+
+fn is_uniform_sampling(sampling: &LightSampling) -> bool {
+    *sampling == LightSampling::Uniform
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn default_light_ai_strength() -> f64 {
+    DEFAULT_LIGHT_AI_UPDATE_STRENGTH
+}
+
+fn is_default_light_ai_strength(value: &f64) -> bool {
+    *value == DEFAULT_LIGHT_AI_UPDATE_STRENGTH
+}
+
+fn is_firefly_clamp_off(value: &f64) -> bool {
+    *value == 0.0
 }

@@ -174,7 +174,7 @@ through `KernelForm`, and the Phase 5d canvas writes links through
 |---|---|
 | `+` / `-` | KernelSettings exposure ×1.25 / ×0.8 (0.05..20) |
 | `[` / `]` | adaptive strength ×0.8 / ×1.25 (0.02..1) |
-| `d` | display cycle `sRGB` → `ACES` → `Linear` (string channel) |
+| `d` | display cycle `sRGB` → `ACES` → `Linear` → `sRGB709` → `Filmic` → `AgX` (string channel; PC5) |
 | `space` | pause/resume the current generation |
 | `l` | live pass on/off |
 | `r` | manual restart |

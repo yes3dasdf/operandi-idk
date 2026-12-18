@@ -188,6 +188,7 @@ fn hdri_world(hdri: &Path, rotate: f64, exposure: f64) -> operandi_render::Envir
 /// sphere's coverage.
 fn render_scene(scene: &operandi_core::Scene, o: &Options) -> Result<Vec<f32>, String> {
     let mut settings = operandi_render::Settings::studio(o.size, o.size, view());
+    settings.sdfs = operandi_render::scene_sdfs(scene);
     settings.samples = o.samples;
     settings.transparent = true;
     // Only the HDRI lights the sphere: no studio sun, no lights.

@@ -209,6 +209,19 @@ fn a_fresh_install_opens_tetopath_and_writes_no_copy_until_it_changes() {
     a.upper_frame.show_page(0);
     frames(&mut a, &ctx, 1);
     assert!(!root.join("Layouts/Tetopath.json").exists());
+    // Pview (the viewport header's Preview button) brings the docked
+    // Preview tab to the front; opening alone left it behind the 3D
+    // view with the button lit and nothing on screen. Put the 3D view
+    // in front first, as a user who clicked its tab would have it.
+    let viewport = a.views.viewports()[0];
+    a.views
+        .reveal_docked_tab(operandi_layout::Pane::Viewport(viewport));
+    assert!(!a.dock_tab_visible(PanelKind::Preview));
+    a.show_preview();
+    assert!(
+        a.dock_tab_visible(PanelKind::Preview),
+        "Pview reveals the Preview tab"
+    );
 }
 
 #[test]

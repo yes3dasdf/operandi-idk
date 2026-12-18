@@ -88,6 +88,23 @@ double center_sum(const std::vector<float>& img, const RenderStats& st) {
   return double(img[i] + img[i + 1] + img[i + 2]);
 }
 
+double center_luminance(const std::vector<float>& img, const RenderStats& st) {
+  const size_t i = (size_t(st.height / 2) * size_t(st.width) +
+                    size_t(st.width / 2)) * 3;
+  return 0.2126 * double(img[i]) + 0.7152 * double(img[i + 1]) +
+         0.0722 * double(img[i + 2]);
+}
+
+// PC6: the emissive sphere is a single completed radiance sample, so a firefly
+// threshold scales the visible pixel without any other light contribution.
+Scene make_firefly_scene(double threshold) {
+  Scene s = make_emission_scene(5.0);
+  Item* kern = s.find_first("KernelSettings");
+  kern->channel("clampFirefly") = cflt(threshold);
+  s.rebuild_index();
+  return s;
+}
+
 }  // namespace
 
 int main() {
@@ -182,6 +199,27 @@ int main() {
     ok(err.empty());
     ok(center_sum(vimg, vst) > 1.0);   // above the cutoff stays emissive
     ok(center_sum(himg, hst) == 0.0);  // below it the geometry is gone
+  }
+
+  // 6 — PC6 firefly clamp: an absolute Rec.709 luminance ceiling on the
+  // completed sample. 0 is bit-identical; a tight threshold scales the
+  // emissive pixel to exactly that luminance (hue preserved).
+  {
+    RenderOptions fopt;
+    fopt.spp = 1;
+    fopt.resolution_over = "32x24";
+    std::vector<float> base, off, clamped;
+    RenderStats bst, ost, cst;
+    err.clear();
+    ok(render_core(make_emission_scene(5.0), fopt, &base, &bst, &err));
+    ok(render_core(make_firefly_scene(0.0), fopt, &off, &ost, &err));
+    ok(render_core(make_firefly_scene(0.5), fopt, &clamped, &cst, &err));
+    ok(err.empty());
+    ok(base == off);  // clampFirefly = 0 is the exact identity
+    ok(center_luminance(base, bst) > 4.0);  // unclamped sample is a firefly
+    const double lum = center_luminance(clamped, cst);
+    ok(lum <= 0.5 + 1e-6 && lum > 0.49);
+    ok(center_sum(clamped, cst) < center_sum(base, bst));
   }
 
   std::printf("render_smoke: PASS (%d checks)\n", checks);

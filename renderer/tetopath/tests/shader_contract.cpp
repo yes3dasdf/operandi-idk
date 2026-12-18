@@ -262,6 +262,26 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Realistic lens (design 25 §6g): the Frame carries a fixed surface array,
+  // so the MSL literal is pinned to the contract header here.
+  {
+    const std::string kernels = read_text("src/gpu/kernels.metal");
+    const std::string needle = "#define TETOPATH_MAX_LENS_SURFACES ";
+    const size_t at = kernels.find(needle);
+    ok(at != std::string::npos,
+       "kernels.metal defines TETOPATH_MAX_LENS_SURFACES");
+    if (at != std::string::npos) {
+      const size_t start = at + needle.size();
+      const size_t end = kernels.find_first_not_of("0123456789", start);
+      const std::string digits = kernels.substr(start, end - start);
+      const unsigned long cap = std::strtoul(digits.c_str(), nullptr, 10);
+      ok(cap == shader::kMaxLensSurfaces,
+         "TETOPATH_MAX_LENS_SURFACES (" + digits +
+             ") matches kMaxLensSurfaces (" +
+             std::to_string(shader::kMaxLensSurfaces) + ")");
+    }
+  }
+
   // O4 texture transport: the per-program table shape and pointer-array length
   // are likewise literals in the kernel; the emitter and host use the header
   // constants.

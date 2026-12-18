@@ -39,8 +39,15 @@ extern "C" {
  * v3 (M3 denoise): OtStatus.denoise names the filter that actually ran, or
  * the named fallback, so the host never has to guess.
  * v4 (M3 AOVs): OtCallbacks.on_aov delivers each data pass requested by
- * OtConfig.aov_mask, after on_result. The beauty film stays on_result. */
-#define OT_ABI_VERSION 4
+ * OtConfig.aov_mask, after on_result. The beauty film stays on_result.
+ * v5 (PC4 fog): OtStatus.fog names the last depth-fog result ("off",
+ * "identity (density 0)", "identity (depth guide unavailable)" or
+ * "depth"), so a missing guide is never silent.
+ * v6 (S1 light votes): OtStatus.light_votes summarises the finished
+ * generation's light-vote statistics ("ai: N updates, M observations"
+ * with a dropped count when the ring overflowed), empty for uniform
+ * sampling or before the first finished generation. */
+#define OT_ABI_VERSION 6
 
 /* Structs shared with Rust, for ot_struct_size. */
 enum {
@@ -99,6 +106,15 @@ typedef struct OtStatus {
   const char* denoise;       /* last post-denoise status ("off", "metalfx",
                               * "oidn ...", "bilateral fallback: ..."); never
                               * null, empty only before the first publish */
+  const char* fog;           /* last PC4 fog status ("off", "identity
+                              * (density 0)", "identity (depth guide
+                              * unavailable)", "depth"); never null, empty
+                              * only before the first publish (v5) */
+  const char* light_votes;   /* finished generation's S1 light-vote
+                              * summary ("ai: N updates, M observations",
+                              * plus ", D dropped" when the ring
+                              * overflowed); never null, empty for uniform
+                              * sampling (v6) */
 } OtStatus;
 
 /* One requested data pass. `data` is width*height*components floats,

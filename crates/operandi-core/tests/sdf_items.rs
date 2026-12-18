@@ -1136,6 +1136,230 @@ fn a_rotated_or_stretched_item_reports_why_it_cannot_place_the_field() {
 }
 
 #[test]
+fn world_placement_uses_the_parent_hierarchy_and_reports_one_reason() {
+    let mut scene = Scene::default();
+    let parent = scene.add_mandelbulb(None).unwrap();
+    let child = scene.add_mandelbulb(None).unwrap();
+    scene.set_parent(child, Some(parent), false).unwrap();
+    let sdf = scene.item(child).unwrap().sdf.clone().unwrap();
+    scene.item_mut(parent).unwrap().transform.translation = glam::DVec3::new(4.0, 0.0, 0.0);
+    scene.item_mut(parent).unwrap().transform.scale = glam::DVec3::splat(2.0);
+    let placement = sdf.world_placement(scene.world_matrix(child).unwrap());
+    assert_eq!(placement.problem, None);
+    assert_eq!(placement.item_scale, 2.0);
+    assert_eq!(placement.field_scale, 2.0);
+    assert_eq!(placement.center, glam::DVec3::new(4.0, 0.0, 0.0));
+    assert_eq!(placement.bounds_min, glam::DVec3::new(1.0, -3.0, -3.0));
+
+    // A rotated parent refuses with the rotation reason even though the
+    // child's own transform is clean.
+    scene.item_mut(parent).unwrap().transform.rotation.y = 0.4;
+    let placement = sdf.world_placement(scene.world_matrix(child).unwrap());
+    assert!(
+        placement
+            .problem
+            .as_deref()
+            .is_some_and(|why| why.contains("rotation")),
+        "{:?}",
+        placement.problem
+    );
+    // The child's own transform is still clean: the refusal came from the
+    // full world matrix, as it must for preview, box and picking alike.
+    assert_eq!(
+        sdf.placement_problem(&scene.item(child).unwrap().transform),
+        None
+    );
+
+    scene.item_mut(parent).unwrap().transform.rotation = glam::DVec3::ZERO;
+    scene.item_mut(parent).unwrap().transform.scale = glam::DVec3::new(1.0, 2.0, 1.0);
+    let placement = sdf.world_placement(scene.world_matrix(child).unwrap());
+    assert!(
+        placement
+            .problem
+            .as_deref()
+            .is_some_and(|why| why.contains("non-uniform")),
+        "{:?}",
+        placement.problem
+    );
+
+    scene.item_mut(parent).unwrap().transform.scale = glam::DVec3::splat(-2.0);
+    let placement = sdf.world_placement(scene.world_matrix(child).unwrap());
+    assert!(
+        placement
+            .problem
+            .as_deref()
+            .is_some_and(|why| why.contains("zero or negative")),
+        "{:?}",
+        placement.problem
+    );
+
+    scene.item_mut(parent).unwrap().transform.scale = glam::DVec3::ONE;
+    scene.item_mut(parent).unwrap().transform.shear = glam::DVec3::new(0.5, 0.0, 0.0);
+    let placement = sdf.world_placement(scene.world_matrix(child).unwrap());
+    assert!(
+        placement
+            .problem
+            .as_deref()
+            .is_some_and(|why| why.contains("shear")),
+        "{:?}",
+        placement.problem
+    );
+
+    // Field Scale times a huge parent/item scale is reported, not passed on
+    // as inf/NaN.
+    scene.item_mut(parent).unwrap().transform.shear = glam::DVec3::ZERO;
+    scene.item_mut(parent).unwrap().transform.scale = glam::DVec3::splat(1e200);
+    let mut big = sdf;
+    big.scale = 1e200;
+    let placement = big.world_placement(scene.world_matrix(child).unwrap());
+    assert!(
+        placement
+            .problem
+            .as_deref()
+            .is_some_and(|why| why.contains("not a finite positive")),
+        "{:?}",
+        placement.problem
+    );
+    assert!(placement.field_scale.is_finite() && placement.field_scale > 0.0);
+    assert!(placement.epsilon.is_finite() && placement.max_distance.is_finite());
+}
+
+#[test]
+fn field_scale_and_uniform_item_scale_undo_and_save_reopen() {
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Scale(2.0),
+    })
+    .unwrap();
+    let mut transform = e.scene.item(id).unwrap().transform.clone();
+    transform.scale = glam::DVec3::splat(3.0);
+    e.dispatch(Command::ItemTransform {
+        item: id,
+        transform,
+    })
+    .unwrap();
+    let item = e.scene.item(id).unwrap();
+    assert_eq!(item.sdf.as_ref().unwrap().scale, 2.0);
+    assert_eq!(item.transform.scale, glam::DVec3::splat(3.0));
+    let placement = item
+        .sdf
+        .as_ref()
+        .unwrap()
+        .world_placement(e.scene.world_matrix(id).unwrap());
+    assert_eq!(placement.field_scale, 6.0);
+    assert_eq!(placement.problem, None);
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().transform.scale, glam::DVec3::ONE);
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().scale, 2.0);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().scale, 1.0);
+    e.dispatch(Command::Redo).unwrap();
+    e.dispatch(Command::Redo).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("operandi-sdf-scale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scaled.opscene");
+    persistence::save(&path, &e.scene).unwrap();
+    let back = persistence::load(&path).unwrap();
+    let item = back.item(id).unwrap();
+    assert_eq!(item.sdf.as_ref().unwrap().scale, 2.0);
+    assert_eq!(item.transform.scale, glam::DVec3::splat(3.0));
+    let placement = item
+        .sdf
+        .as_ref()
+        .unwrap()
+        .world_placement(back.world_matrix(id).unwrap());
+    assert_eq!(placement.field_scale, 6.0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Viewport transforms are off for SDF items for now: activating Move, Rotate,
+/// Scale or Transform is refused without changing the scene or leaving a live
+/// tool (which would grey out Properties), while Properties edits still work.
+#[test]
+fn viewport_transforms_refuse_sdf_items_while_properties_still_edit_them() {
+    use glam::DVec3;
+    use operandi_core::editor::SDF_NO_VIEWPORT_TRANSFORM;
+
+    let mut e = Editor::default();
+    let id = add_bulb(&mut e);
+    e.dispatch(Command::Mode(Mode::Item)).unwrap();
+    let before = e.scene.clone();
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale, Tool::Transform] {
+        assert_eq!(
+            e.dispatch(Command::Activate(tool)).unwrap_err(),
+            SDF_NO_VIEWPORT_TRANSFORM,
+            "{tool:?}"
+        );
+        assert!(e.session.live.is_none(), "{tool:?}");
+        assert_eq!(e.scene, before, "{tool:?}");
+    }
+
+    // A mesh selected beside an SDF item doesn't sneak the transform past:
+    // the whole selection is refused, so neither item moves.
+    e.dispatch(Command::AddItem(AddItemKind::Mesh)).unwrap();
+    let mesh = e.scene.selection.item.unwrap();
+    e.dispatch(Command::SelectItems(vec![id, mesh])).unwrap();
+    let before_mixed = e.scene.clone();
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale, Tool::Transform] {
+        assert_eq!(
+            e.dispatch(Command::Activate(tool)).unwrap_err(),
+            SDF_NO_VIEWPORT_TRANSFORM,
+            "{tool:?}"
+        );
+        assert!(e.session.live.is_none(), "{tool:?}");
+        assert_eq!(e.scene, before_mixed, "{tool:?}");
+    }
+
+    // Selecting an SDF item while a transform tool is live drops the tool
+    // when it can't retarget, instead of keeping a live tool on the SDF item.
+    e.dispatch(Command::SelectItem(Some(mesh))).unwrap();
+    e.dispatch(Command::Activate(Tool::Move)).unwrap();
+    assert!(e.session.live.is_some());
+    e.dispatch(Command::SelectItem(Some(id))).unwrap();
+    assert_eq!(e.scene.selection.item, Some(id));
+    assert!(e.session.live.is_none());
+
+    // Properties edits still go through the ordinary item commands: uniform
+    // item scale and shape rows, each undoable.
+    let mut transform = e.scene.item(id).unwrap().transform.clone();
+    transform.translation = DVec3::new(1.0, 2.0, 3.0);
+    transform.scale = DVec3::splat(2.0);
+    e.dispatch(Command::ItemTransform {
+        item: id,
+        transform: transform.clone(),
+    })
+    .unwrap();
+    let item = e.scene.item(id).unwrap();
+    assert_eq!(item.transform.translation, transform.translation);
+    assert_eq!(item.transform.scale, transform.scale);
+    e.dispatch(Command::EditSdf {
+        item: id,
+        edit: SdfEdit::Power(6.0),
+    })
+    .unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().power, 6.0);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().power, 8.0);
+    assert_eq!(e.scene.item(id).unwrap().transform.scale, transform.scale);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().transform.translation, DVec3::ZERO);
+    assert_eq!(e.scene.item(id).unwrap().transform.scale, DVec3::ONE);
+    e.dispatch(Command::Redo).unwrap();
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(e.scene.item(id).unwrap().transform.scale, transform.scale);
+    assert_eq!(e.scene.item(id).unwrap().sdf.as_ref().unwrap().power, 6.0);
+
+    // A mesh on its own still takes viewport transforms.
+    e.dispatch(Command::SelectItem(Some(mesh))).unwrap();
+    e.dispatch(Command::Activate(Tool::Move)).unwrap();
+    assert!(e.session.live.is_some());
+}
+
+#[test]
 fn rename_hide_delete_save_and_reopen_keep_the_mandelbulb() {
     let mut e = Editor::default();
     let id = add_bulb(&mut e);

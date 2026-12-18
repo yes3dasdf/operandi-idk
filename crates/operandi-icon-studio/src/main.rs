@@ -327,6 +327,7 @@ fn render_picture(scene: &Scene, px: u32, job: &RenderJob) -> Result<Vec<f32>, S
     let mut settings = operandi_render::Settings::studio(px, px, view)
         .with_scene_world(scene)
         .with_only_scene_lights(scene);
+    settings.sdfs = operandi_render::scene_sdfs(scene);
     settings.samples = job.samples.unwrap_or(scene.render.samples.max(1));
     // Denoising smears edges on pictures this small; the samples do the
     // work instead.

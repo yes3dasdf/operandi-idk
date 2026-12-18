@@ -18,7 +18,7 @@ The program is fixed when the item is made; add another entry for a different fr
 An SDF item has no polygons, so the viewport shows its **march box**: the region the renderer searches for the surface. The box is solid when the item is shown and uses the selection colour when it is selected.
 
 - Click inside the box to select the item; a mesh in front of the box still picks first.
-- Move the item to place the box, and scale it uniformly to size the fractal.
+- Viewport **Move**, **Rotate**, **Scale** and **Transform** leave an SDF item alone: they refuse to start, show no handles and say to edit it in **Properties**. Use **Item Transform** in **Properties** to place it and set its uniform **Scale Factor**, and the shape rows to change the fractal itself.
 - Turn on **Show Label** in the item's **Display** settings to see its name in the viewport.
 
 The viewport does not raymarch the fractal itself: that would cost a full render every frame. Use the Preview to see the surface.
@@ -96,7 +96,7 @@ Warps are structural: changing one rebuilds the field, and they are not keyable 
 
 The note under the rows says which material shades the surface and whether it uses that material's OSL surface.
 
-**Open Shader Nodes** creates the material's group in the Shader Tree when it has none (one undo step, from the material's stored settings), selects its Material there and opens its nodes in the Node View, ready to edit how tetopath shades the surface. A named material that already has a group just opens it. The **Default** material has no group, so the button selects its Material in the Shader Tree instead; give the item a named material to edit nodes. The command form is `operandi.sdfMaterial.showNodes item:<id>` (without an item, the active SDF item's material). The Shader Tree's **Shader Nodes** button and `operandi.material.showNodes` reach the same editor, and also work on a mesh item's polygon material.
+**Open Shader Nodes** creates the material's group in the Shader Tree when it has none (one undo step, from the material's stored settings), selects its Material there and opens its nodes in the Node View, ready to edit how tetopath shades the surface. With the SDF item selected, **M** (Set Material) names its material tag in the same dialog polygons use; the tag then edits in the Node View like any other material's. A named material that already has a group just opens it. The **Default** material has no group, so the button selects its Material in the Shader Tree instead; give the item a named material to edit nodes. The command form is `operandi.sdfMaterial.showNodes item:<id>` (without an item, the active SDF item's material). The Shader Tree's **Shader Nodes** button and `operandi.material.showNodes` reach the same editor, and also work on a mesh item's polygon material.
 
 **OSL Role** and **OSL Source** put an inline OSL program on the same material tag (shared with every surface wearing the tag; one undo step, cleared by emptying the source). The tetopath Preview compiles it on its Metal path and it shades the fractal; the CPU oracle refuses OSL plans by name. On an SDF hit, `P` is the world hit point and `u`/`v` are 0. **Surface** and **Closure** bind; **Pattern** is reported and refused when the Preview plans. Parameter values already stored on the tag stay as they are — edit a shader's defaults in its source.
 
@@ -144,8 +144,9 @@ shader sdf_julia(
 
 ## Placement and animation
 
-- Position and uniform scale move and size the fractal. The field is isotropic, so a rotated or non-uniformly scaled item can't be rendered as the same shape: a note in **Properties** names the problem, and the item stays where it is rather than drawing a different fractal.
-- **Power**, **Iterations**, the other shape rows and the item's scale have animation channels, so the fractal can change over time. Key them in the **Channel** panel and play the range in the Preview.
+- Position and uniform scale in **Properties → Item Transform** move and size the fractal; viewport transform tools refuse an SDF item and show no handles. The field is isotropic, so a rotated or non-uniformly scaled item can't be rendered as the same shape: a note in **Properties** names the problem, the march box draws dashed, and the item stays where it is rather than drawing a different fractal. A rotated, sheared or non-uniformly scaled parent is refused the same way.
+- The fractal's world size is **Field Scale** × the item's **Item Transform → Scale Factor**. **Field Scale** (in the shape rows) sets the formula's size before placement; **Scale Factor** in **Item Transform** places and scales the item, and its three axes are linked by default for an SDF item so editing one axis keeps the scale uniform. The read-only line under the shape rows shows the effective scale and the world bounds it gives. **Epsilon** and **Max Distance** also scale with that product, so a larger field stops at the same relative precision and reaches as far as the same field at its original size. The viewport march box and picking use the same effective extent, and **Preview** and final renders send the same scaled values to tetopath.
+- **Power**, **Iterations**, the other shape rows and the item's scale have animation channels, so the fractal can change over time. Each shape row carries the same status circle as the Item Transform rows: click it to key the row at the current frame (a filled red dot), click again to remove the key. You can also key them in the **Channel** panel and play the range in the Preview. The Bounds rows and the Warps list are not channels and have no circle.
 
 ## Rendering
 

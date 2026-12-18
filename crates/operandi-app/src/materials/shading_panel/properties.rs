@@ -242,6 +242,96 @@ impl Operandi {
                 self.run(Command::SetRenderSettings(r));
                 return;
             }
+            // PFX-2: the Render item's denoise method and knobs beside the
+            // master switch; every row greys while Denoising is off.
+            use operandi_core::post_effects::{
+                DenoiseDevice, DenoiseGuides, DenoiseMethod, DenoiseQuality,
+            };
+            let before = self.editor.scene.render.clone();
+            let mut dn = before.denoise_settings.clone();
+            let defaults = operandi_core::post_effects::DenoiseSettings::default();
+            ui.gated_ui(
+                crate::unavailable::unless(
+                    self.editor.scene.render.denoise,
+                    "Denoising is off",
+                ),
+                |ui| {
+                    crate::option_row::field_row(ui, "Denoise Method", |ui| {
+                        enum_combo(
+                            ui,
+                            "render-denoise-method",
+                            &DenoiseMethod::ALL,
+                            &mut dn.method,
+                            |m| m.label(),
+                        );
+                    });
+                    crate::option_row::field_row(ui, "Denoise Strength", |ui| {
+                        crate::value_display::factor(ui, &mut dn.strength, 0.0, 1.0)
+                            .on_hover_text(
+                                "Blend weight of the denoised picture: 0 keeps the raw film, 1 the full filter output",
+                            );
+                    });
+                    let oidn = matches!(dn.method, DenoiseMethod::Auto | DenoiseMethod::Oidn);
+                    ui.gated_ui(
+                        crate::unavailable::unless(
+                            oidn,
+                            "Only OIDN uses Denoise Quality and Device",
+                        ),
+                        |ui| {
+                            crate::option_row::field_row(ui, "Denoise Quality", |ui| {
+                                enum_combo(
+                                    ui,
+                                    "render-denoise-quality",
+                                    &DenoiseQuality::ALL,
+                                    &mut dn.quality,
+                                    |q| q.label(),
+                                );
+                            });
+                            crate::option_row::field_row(ui, "Denoise Device", |ui| {
+                                enum_combo(
+                                    ui,
+                                    "render-denoise-device",
+                                    &DenoiseDevice::ALL,
+                                    &mut dn.device,
+                                    |v| v.label(),
+                                );
+                            });
+                        },
+                    );
+                    ui.gated_ui(
+                        crate::unavailable::unless(
+                            dn.method != DenoiseMethod::MetalFx,
+                            "MetalFX keeps its own temporal guides",
+                        ),
+                        |ui| {
+                            crate::option_row::field_row(ui, "Denoise Guides", |ui| {
+                                enum_combo(
+                                    ui,
+                                    "render-denoise-guides",
+                                    &DenoiseGuides::ALL,
+                                    &mut dn.guides,
+                                    |g| g.label(),
+                                );
+                            });
+                        },
+                    );
+                    let _ = &defaults;
+                },
+            );
+            if dn != before.denoise_settings {
+                let mut after = before.clone();
+                after.denoise_settings = dn;
+                let dragging = ui.input(|i| i.pointer.any_down());
+                let gesture = match self.render.post_gesture {
+                    Some(g) if dragging => g,
+                    _ => crate::colour_field::next_gesture(),
+                };
+                self.render.post_gesture = dragging.then_some(gesture);
+                let previous = self.editor.history.undo_fold.replace(gesture);
+                self.run(Command::SetRenderSettings(after));
+                self.editor.history.undo_fold = previous;
+                return;
+            }
         } else {
             crate::option_row::field_row(ui, "Denoising", |ui| {
                 enum_combo(ui, "output-denoiser", Denoiser::ALL, &mut s.denoiser, |d| {

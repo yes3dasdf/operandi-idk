@@ -12,7 +12,8 @@
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::camera_light::{
-    CameraEdit, CameraSettings, FilmFit, OverlayEdit, Projection, item_frame, local_transform_for,
+    CameraEdit, CameraSettings, FilmFit, LensPreset, OverlayEdit, Projection, item_frame,
+    local_transform_for,
 };
 use operandi_core::camera_props::{
     self as props, F_STOP_PRESETS, FilmBackPreset, LENS_PRESETS_MM, OverlayGrid, OverlayRole,
@@ -294,7 +295,10 @@ impl Operandi {
                     self.camera_edit(id, CameraEdit::FocalLength(f / mm));
                 }
                 self.camera_number(ui, id, "aov", "Angle of View", |c| c.angle_of_view(), 0.01..=179.9, "°", deg, 3, CameraEdit::AngleOfView);
-                ui.gated_ui(crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"), |ui| {
+                ui.gated_ui(crate::unavailable::first([
+                    crate::unavailable::unless(c.projection == Projection::Perspective, "Only for Perspective projection"),
+                    crate::unavailable::unless(!c.realistic_lens, "Realistic Lens supplies the distortion"),
+                ]), |ui| {
                     self.camera_number(ui, id, "distortion", "Lens Distortion", |c| c.lens_distortion, -1.0..=1.0, "", 1., 3, CameraEdit::LensDistortion)
                         .on_hover_text("Positive barrel, negative pincushion. The Preview renders it (provisional)");
                 });
@@ -608,32 +612,29 @@ impl Operandi {
         }
     }
 
-    /// Camera Effects tab: Depth of Field, Lens Shape and Clipping Plane.
-    /// Motion Blur waits for animation; Stereo is Tier 3.
-    pub(crate) fn camera_effects_tab(&mut self, ui: &mut Ui) {
-        let Some(item) = self
-            .editor
-            .scene
-            .active()
-            .filter(|i| i.camera.is_some())
-            .cloned()
-        else {
-            ui.weak("Select a camera");
-            return;
-        };
-        let Some(c) = item.camera.clone() else {
-            return;
-        };
-        let id = item.id;
-        let deg = 180. / std::f64::consts::PI;
-        ui.gated_ui(crate::unavailable::unless(self.editor.session.live.is_none(), crate::unavailable::TOOL_ACTIVE), |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
-            Self::camera_section(ui, "Depth of Field", id, true, |ui| {
-                self.camera_check(ui, id, "Enable", |c| c.dof.enable, CameraEdit::DofEnable);
-                let on = c.dof.enable;
-                let driven =
-                    c.focus_from_target && item.common.target.as_ref().is_some_and(|t| t.enable);
-                ui.gated_ui(crate::unavailable::first([crate::unavailable::unless(on, "Turn on Depth of Field first"), crate::unavailable::unless(!driven, "Set Focus Distance follows the target; turn it off to type a distance")]), |ui| {
+    /// The Depth of Field section (split from `camera_effects_tab`).
+    fn depth_of_field_section(
+        &mut self,
+        ui: &mut Ui,
+        id: u64,
+        c: &CameraSettings,
+        item: &operandi_core::Item,
+        deg: f64,
+    ) {
+        Self::camera_section(ui, "Depth of Field", id, true, |ui| {
+            self.camera_check(ui, id, "Enable", |c| c.dof.enable, CameraEdit::DofEnable);
+            let on = c.dof.enable;
+            let driven =
+                c.focus_from_target && item.common.target.as_ref().is_some_and(|t| t.enable);
+            ui.gated_ui(
+                crate::unavailable::first([
+                    crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                    crate::unavailable::unless(
+                        !driven,
+                        "Set Focus Distance follows the target; turn it off to type a distance",
+                    ),
+                ]),
+                |ui| {
                     self.camera_number(
                         ui,
                         id,
@@ -663,44 +664,47 @@ impl Operandi {
                             self.run(Command::CameraAutofocus(id));
                         }
                     });
-                });
-                // CP-E04: F-Stop stays live with depth of field off.
-                self.camera_number(
-                    ui,
-                    id,
-                    "fstop",
-                    "F-Stop",
-                    |c| c.dof.f_stop,
-                    props::F_STOP_MIN..=1000.0,
-                    "",
-                    1.,
-                    2,
-                    CameraEdit::FStop,
-                )
-                .on_hover_text("Smaller: shallower focus. Doesn't change exposure");
-                let preset = crate::option_row::dropdown(
-                    ui,
-                    &format!("camera-fstop-{id}"),
-                    "F-Stop Preset",
-                    "",
-                    |ui| {
-                        let mut picked = None;
-                        for f in F_STOP_PRESETS {
-                            if ui
-                                .selectable_label((c.dof.f_stop - f).abs() < 1e-9, format!("f/{f}"))
-                                .clicked()
-                            {
-                                picked = Some(f);
-                            }
+                },
+            );
+            // CP-E04: F-Stop stays live with depth of field off.
+            self.camera_number(
+                ui,
+                id,
+                "fstop",
+                "F-Stop",
+                |c| c.dof.f_stop,
+                props::F_STOP_MIN..=1000.0,
+                "",
+                1.,
+                2,
+                CameraEdit::FStop,
+            )
+            .on_hover_text("Smaller: shallower focus. Doesn't change exposure");
+            let preset = crate::option_row::dropdown(
+                ui,
+                &format!("camera-fstop-{id}"),
+                "F-Stop Preset",
+                "",
+                |ui| {
+                    let mut picked = None;
+                    for f in F_STOP_PRESETS {
+                        if ui
+                            .selectable_label((c.dof.f_stop - f).abs() < 1e-9, format!("f/{f}"))
+                            .clicked()
+                        {
+                            picked = Some(f);
                         }
-                        picked
-                    },
-                )
-                .inner;
-                if let Some(f) = preset {
-                    self.camera_edit(id, CameraEdit::FStop(f));
-                }
-                ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
+                    }
+                    picked
+                },
+            )
+            .inner;
+            if let Some(f) = preset {
+                self.camera_edit(id, CameraEdit::FStop(f));
+            }
+            ui.gated_ui(
+                crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                |ui| {
                     let r = self.camera_number(
                         ui,
                         id,
@@ -743,16 +747,39 @@ impl Operandi {
                         CameraEdit::EdgeWeighting,
                     )
                     .on_hover_text("Stored; no matching render control yet (provisional)");
-                });
-                ui.weak("Renders only; views stay sharp");
-            });
-            // The lens shape is tetopath's C3/C3d/C3e set; Cycles has no
-            // matching controls. Depth of Field gates the aperture, the
-            // optical vignette and the Seidel terms (tetopath refuses them
-            // without a thin lens).
-            Self::camera_section(ui, "Lens Shape", id, true, |ui| {
-                let on = c.dof.enable;
-                ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
+                },
+            );
+            ui.weak("Renders only; views stay sharp");
+        });
+    }
+
+    /// The Lens Shape section (split from `camera_effects_tab`):
+    /// aperture shape, optical vignette and the Seidel set (tetopath
+    /// only). Depth of Field gates the aperture, the optical vignette
+    /// and the Seidel terms (tetopath refuses them without a thin lens).
+    fn lens_shape_section(&mut self, ui: &mut Ui, id: u64, c: &CameraSettings) {
+        // The lens shape is tetopath's C3/C3d/C3e set; Cycles has no
+        // matching controls. Depth of Field gates the aperture, the
+        // optical vignette and the Seidel terms (tetopath refuses them
+        // without a thin lens).
+        Self::camera_section(ui, "Lens Shape", id, true, |ui| {
+            let on = c.dof.enable;
+            ui.gated_ui(
+                crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                |ui| {
+                    if crate::option_row::button(ui, "Apply Petzval-like")
+                        .on_hover_text(
+                            "Petzval-like lens in one step: tetopath's Petzval 100mm \
+                                 glass prescription (Realistic Lens on; the glass \
+                                 supplies distortion, aberrations and vignetting)",
+                        )
+                        .clicked()
+                    {
+                        self.execute("operandi.camera.petzval");
+                    }
+                },
+            );
+            ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
                     self.camera_number(ui, id, "aperture-aspect", "Aperture Aspect", |c| c.aperture_aspect, 0.1..=10.0, "", 1., 3, CameraEdit::ApertureAspect)
                         .on_hover_text("X:Y ratio of the lens disc: anamorphic bokeh (tetopath only)");
                     self.camera_number(ui, id, "aperture-rounded", "Aperture Roundedness", |c| c.aperture_roundedness, 0.0..=1.0, "", 1., 3, CameraEdit::ApertureRoundedness)
@@ -760,64 +787,201 @@ impl Operandi {
                     self.camera_number(ui, id, "aperture-edge", "Aperture Edge", |c| c.aperture_edge, 0.0..=1.0, "", 1., 3, CameraEdit::ApertureEdge)
                         .on_hover_text("Softens the aperture rim: 0 hard edge, 1 fully soft (tetopath only)");
                 });
-                ui.gated_ui(crate::unavailable::first([
+            ui.gated_ui(crate::unavailable::first([
                     crate::unavailable::unless(on, "Turn on Depth of Field first"),
                     crate::unavailable::unless(c.dof.iris_blades == 0, "Needs a circular aperture: set Iris Blades to 0"),
                 ]), |ui| {
                     self.camera_number(ui, id, "obstruction", "Central Obstruction", |c| c.central_obstruction, 0.0..=0.99, "", 1., 3, CameraEdit::CentralObstruction)
                         .on_hover_text("Catadioptric mirror as a fraction of the aperture radius: donut bokeh (tetopath only)");
                 });
-                ui.gated_ui(crate::unavailable::unless(on, "Turn on Depth of Field first"), |ui| {
+            self.realistic_lens_rows(ui, id, c);
+            ui.gated_ui(crate::unavailable::first([
+                crate::unavailable::unless(on, "Turn on Depth of Field first"),
+                crate::unavailable::unless(!c.realistic_lens, "Realistic Lens supplies the vignetting"),
+            ]), |ui| {
                     self.camera_number(ui, id, "vignette-distance", "Vignette Distance", |c| c.optical_vignette_distance, 0.0..=1e6, " m", 1., 3, CameraEdit::OpticalVignetteDistance)
                         .on_hover_text("Distance from the lens to the barrel opening; 0 with scale 1 is off (tetopath only)");
                     self.camera_number(ui, id, "vignette-scale", "Vignette Scale", |c| c.optical_vignette_scale, 0.0..=100.0, "", 1., 3, CameraEdit::OpticalVignetteScale)
                         .on_hover_text("Barrel opening radius relative to the aperture radius (tetopath only)");
                 });
-                self.camera_check(ui, id, "Seidel Aberrations", |c| c.seidel_aberrations, CameraEdit::SeidelAberrations);
-                ui.gated_ui(crate::unavailable::first([
+            ui.gated_ui(
+                crate::unavailable::unless(
+                    !c.realistic_lens,
+                    "Realistic Lens supplies the aberrations",
+                ),
+                |ui| {
+                    self.camera_check(
+                        ui,
+                        id,
+                        "Seidel Aberrations",
+                        |c| c.seidel_aberrations,
+                        CameraEdit::SeidelAberrations,
+                    );
+                },
+            );
+            ui.gated_ui(
+                crate::unavailable::first([
                     crate::unavailable::unless(on, "Turn on Depth of Field first"),
-                    crate::unavailable::unless(c.seidel_aberrations, "Turn on Seidel Aberrations first"),
-                ]), |ui| {
-                    self.camera_number(ui, id, "spherical", "Spherical Aberration", |c| c.spherical_aberration, -1.0..=1.0, "", 1., 3, CameraEdit::SphericalAberration)
-                        .on_hover_text("On-axis halo: marginal rays focus closer to the lens (tetopath only)");
-                    self.camera_number(ui, id, "coma", "Coma", |c| c.coma, -1.0..=1.0, "", 1., 3, CameraEdit::Coma)
-                        .on_hover_text("Comet-shaped off-axis bokeh (tetopath only)");
-                    self.camera_number(ui, id, "astigmatism", "Astigmatism", |c| c.astigmatism, -1.0..=1.0, "", 1., 3, CameraEdit::Astigmatism)
-                        .on_hover_text("Tangential and sagittal rays focus at different distances (tetopath only)");
-                    self.camera_number(ui, id, "field-curvature", "Field Curvature", |c| c.field_curvature, -1.0..=1.0, "", 1., 3, CameraEdit::FieldCurvature)
-                        .on_hover_text("Petzval-like focus shift toward the corners (tetopath only)");
-                });
-                ui.weak("Stored; the renderer ignores the lens shape");
-            });
-            Self::camera_section(ui, "Clipping Plane", id, true, |ui| {
-                self.camera_check(ui, id, "Enable", |c| c.clipping, CameraEdit::Clipping);
-                // CP-E18: not greyed with clipping off.
-                self.camera_number(
-                    ui,
-                    id,
-                    "near",
-                    "Clipping Distance",
-                    |c| c.clip_near,
-                    0.0001..=1e6,
-                    " m",
-                    1.,
-                    3,
-                    CameraEdit::ClipNear,
-                );
-                self.camera_number(
-                    ui,
-                    id,
-                    "far",
-                    "Far Clip",
-                    |c| c.clip_far,
-                    0.001..=1e7,
-                    " m",
-                    1.,
-                    3,
-                    CameraEdit::ClipFar,
-                );
-            });
+                    crate::unavailable::unless(
+                        !c.realistic_lens,
+                        "Realistic Lens supplies the aberrations",
+                    ),
+                    crate::unavailable::unless(
+                        c.seidel_aberrations,
+                        "Turn on Seidel Aberrations first",
+                    ),
+                ]),
+                |ui| {
+                    self.camera_number(
+                        ui,
+                        id,
+                        "spherical",
+                        "Spherical Aberration",
+                        |c| c.spherical_aberration,
+                        -1.0..=1.0,
+                        "",
+                        1.,
+                        3,
+                        CameraEdit::SphericalAberration,
+                    )
+                    .on_hover_text(
+                        "On-axis halo: marginal rays focus closer to the lens (tetopath only)",
+                    );
+                    self.camera_number(
+                        ui,
+                        id,
+                        "coma",
+                        "Coma",
+                        |c| c.coma,
+                        -1.0..=1.0,
+                        "",
+                        1.,
+                        3,
+                        CameraEdit::Coma,
+                    )
+                    .on_hover_text("Comet-shaped off-axis bokeh (tetopath only)");
+                    self.camera_number(
+                        ui,
+                        id,
+                        "astigmatism",
+                        "Astigmatism",
+                        |c| c.astigmatism,
+                        -1.0..=1.0,
+                        "",
+                        1.,
+                        3,
+                        CameraEdit::Astigmatism,
+                    )
+                    .on_hover_text(
+                        "Tangential and sagittal rays focus at different distances (tetopath only)",
+                    );
+                    self.camera_number(
+                        ui,
+                        id,
+                        "field-curvature",
+                        "Field Curvature",
+                        |c| c.field_curvature,
+                        -1.0..=1.0,
+                        "",
+                        1.,
+                        3,
+                        CameraEdit::FieldCurvature,
+                    )
+                    .on_hover_text("Petzval-like focus shift toward the corners (tetopath only)");
+                },
+            );
+            ui.weak(
+                "Sent to tetopath with Depth of Field (perspective only); \
+                     the 3D view does not show it",
+            );
         });
+    }
+
+    /// The Realistic Lens rows of Lens Shape: the glass prescription
+    /// replaces the synthetic distortion, Seidel set and optical
+    /// vignette around it, which stay visible but greyed while it is on
+    /// (UIC-117). The preset row is a dropdown (UIC-113).
+    fn realistic_lens_rows(&mut self, ui: &mut Ui, id: u64, c: &CameraSettings) {
+        self.camera_check(
+            ui,
+            id,
+            "Realistic Lens",
+            |c| c.realistic_lens,
+            CameraEdit::RealisticLens,
+        );
+        ui.gated_ui(
+            crate::unavailable::unless(c.realistic_lens, "Turn on Realistic Lens first"),
+            |ui| {
+                let options = LensPreset::ALL.map(|p| (p, p.label()));
+                self.camera_choice(
+                    ui,
+                    id,
+                    "Lens Preset",
+                    |c| c.lens_preset,
+                    &options,
+                    CameraEdit::LensPreset,
+                );
+            },
+        );
+    }
+
+    /// Camera Effects tab: Depth of Field, Lens Shape and Clipping Plane.
+    /// Motion Blur waits for animation; Stereo is Tier 3.
+    pub(crate) fn camera_effects_tab(&mut self, ui: &mut Ui) {
+        let Some(item) = self
+            .editor
+            .scene
+            .active()
+            .filter(|i| i.camera.is_some())
+            .cloned()
+        else {
+            ui.weak("Select a camera");
+            return;
+        };
+        let Some(c) = item.camera.clone() else {
+            return;
+        };
+        let id = item.id;
+        let deg = 180. / std::f64::consts::PI;
+        ui.gated_ui(
+            crate::unavailable::unless(
+                self.editor.session.live.is_none(),
+                crate::unavailable::TOOL_ACTIVE,
+            ),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                self.depth_of_field_section(ui, id, &c, &item, deg);
+                self.lens_shape_section(ui, id, &c);
+                Self::camera_section(ui, "Clipping Plane", id, true, |ui| {
+                    self.camera_check(ui, id, "Enable", |c| c.clipping, CameraEdit::Clipping);
+                    // CP-E18: not greyed with clipping off.
+                    self.camera_number(
+                        ui,
+                        id,
+                        "near",
+                        "Clipping Distance",
+                        |c| c.clip_near,
+                        0.0001..=1e6,
+                        " m",
+                        1.,
+                        3,
+                        CameraEdit::ClipNear,
+                    );
+                    self.camera_number(
+                        ui,
+                        id,
+                        "far",
+                        "Far Clip",
+                        |c| c.clip_far,
+                        0.001..=1e7,
+                        " m",
+                        1.,
+                        3,
+                        CameraEdit::ClipFar,
+                    );
+                });
+            },
+        );
     }
 
     /// Display tab rows a camera adds: Size (CP-D04), Show Camera Overlay

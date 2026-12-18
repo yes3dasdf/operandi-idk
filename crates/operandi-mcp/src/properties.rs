@@ -573,6 +573,22 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
         "glare_tint",
         "Glare Tint [r, g, b] linear, 0-1 (default [1, 1, 1])",
     ),
+    (
+        "lens_flare",
+        "bool: Lens Flare, ghosts and a bright highlight from the brightest points, shaped by the camera aperture (default false)",
+    ),
+    (
+        "lens_flare_threshold",
+        "Lens Flare Threshold: linear brightness where the flare starts, 0-1000000 (default 1 = white)",
+    ),
+    (
+        "lens_flare_strength",
+        "Lens Flare Strength as a 0-1 factor (default 0.2 = 20 %): share of the bright source's light the flare adds",
+    ),
+    (
+        "lens_flare_extent",
+        "Lens Flare Extent, 0.25-4 (default 1): overall flare length and ghost spacing",
+    ),
 ];
 
 /// `render_settings_get`: the scene's render settings and picture size.
@@ -613,6 +629,10 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         "glare_angle": r.post.glare.angle.to_radians(),
         "glare_length": r.post.glare.length,
         "glare_tint": r.post.glare.tint,
+        "lens_flare": r.post.lens_flare.enabled,
+        "lens_flare_threshold": r.post.lens_flare.threshold,
+        "lens_flare_strength": r.post.lens_flare.strength,
+        "lens_flare_extent": r.post.lens_flare.extent,
         "exposure": fc.as_ref().map(|o| o.settings.exposure.label()),
         "white_level": fc.as_ref().map(|o| o.settings.white_level),
         "iso": fc.as_ref().map(|o| o.settings.iso),
@@ -713,6 +733,19 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
     }
     if let Some(v) = get("glare_tint") {
         g.tint = rgb("glare_tint", v)?;
+    }
+    let f = &mut s.post.lens_flare;
+    if let Some(v) = get("lens_flare") {
+        f.enabled = flag("lens_flare", v)?;
+    }
+    if let Some(v) = get("lens_flare_threshold") {
+        f.threshold = number("lens_flare_threshold", v)?;
+    }
+    if let Some(v) = get("lens_flare_strength") {
+        f.strength = number("lens_flare_strength", v)?;
+    }
+    if let Some(v) = get("lens_flare_extent") {
+        f.extent = number("lens_flare_extent", v)?;
     }
     e.dispatch(Command::SetRenderSettings(s))?;
     // Exposure and gamma: the Final Color Render Output's settings.

@@ -37,4 +37,4 @@ The side panel has **Image Processing** (Bloom and Glare on the finished picture
 - [The Preview](preview.md)
 - [Preview settings](preview-settings.md)
 - [Render passes](render-passes.md)
-- [Image Processing: Bloom and Glare](image-processing.md)
+- [Image Processing: Bloom, Lens Flare and Glare](image-processing.md)

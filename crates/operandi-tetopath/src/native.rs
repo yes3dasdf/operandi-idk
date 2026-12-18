@@ -6,7 +6,7 @@
 use std::ffi::{c_char, c_int, c_void};
 
 /// Version of the C interface (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: c_int = 4;
+pub const OT_ABI_VERSION: c_int = 6;
 
 /// Struct ids for ot_struct_size.
 pub const STRUCT_CONFIG: c_int = 0;
@@ -46,6 +46,8 @@ pub struct OtStatus {
     pub scene_reused: c_int,
     pub plan_reused: c_int,
     pub denoise: *const c_char,
+    pub fog: *const c_char,
+    pub light_votes: *const c_char,
 }
 
 pub type StatusFn = unsafe extern "C" fn(*mut c_void, *const OtStatus);

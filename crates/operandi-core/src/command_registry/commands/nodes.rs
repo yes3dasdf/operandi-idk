@@ -21,7 +21,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         )
         .args(&[arg("filename", ArgType::Path, N), opt("layer", INT, N, None)])
         .undo(),
-    script("operandi.nodeMaterial.showGraph", Shading, "Shows a Node Material's graph read-only in the Node View panel, docking it under the views if it isn't open (NM-15); bare, the selected Node Material layer's. A Material Group shows its own MaterialX graph (Show as Nodes).")
+    script("operandi.nodeMaterial.showGraph", Shading, "Shows a Node Material's graph read-only in the Node View panel, docking it under the views if it isn't open (NM-15); bare, the selected Node Material layer's. With popover, the Node View opens as a popover by the pointer instead (a tetopath layer's Nodes button), and again for the same graph closes it. A Material Group shows its own MaterialX graph (Show as Nodes).")
         .operandi()
         .ui()
         .args(&[opt("layer", INT, N, None), opt("graph", INT, N, None)]),
@@ -29,7 +29,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .ui()
         .args(&[opt("item", INT, N, None)]),
-    script("operandi.material.showNodes", Shading, "Opens a material tag's nodes in the Node View (the Shader Tree panel's Shader Nodes button), creating the tag's Shader Tree group from its stored settings when it has none (one undo step). With no tag, the selected Shader Tree material/group's, else the active item's: an SDF item's Material field or a mesh item's polygons. Works on polygon tags and SDF items alike; the Default tag is selected in the Shader Tree instead because it has no group.")
+    script("operandi.material.showNodes", Shading, "Opens a material tag's nodes in the Node View (the Shader Tree panel's Shader Nodes button), creating the tag's Shader Tree group from its stored settings when it has none (one undo step). With no tag, the selected Shader Tree material/group's, else the active item's: an SDF item's Material field or a mesh item's polygons. Works on polygon tags and SDF items alike; the Default tag is selected in the Shader Tree instead because it has no group. With popover, the Node View opens as a popover instead (the viewport header's Shader Nodes button).")
         .operandi()
         .ui()
         .args(&[opt("tag", TEXT, N, None), opt("item", INT, N, None)]),

@@ -2,7 +2,9 @@
 //! only viewport representation, so a click on it selects the item as a
 //! click on a mesh's surface does. The box is a volume: a mesh in front of
 //! it still wins, but a click anywhere inside its drawn extent picks the
-//! SDF item.
+//! SDF item. `SdfItem::scaled_bounds` applies Field Scale before the item's
+//! world matrix, so the pickable volume follows the box the viewport draws
+//! (including a refused item's actual transformed box).
 use super::*;
 
 /// A ray direction component below this is parallel to the box's faces.
@@ -29,16 +31,22 @@ impl Operandi {
                 continue;
             };
             let inverse = world.inverse();
-            let lo = DVec3::from(sdf.bounds_min);
-            let hi = DVec3::from(sdf.bounds_max);
+            let (lo, hi) = sdf.scaled_bounds();
             let local_origin = inverse.transform_point3(origin);
             let local_direction = inverse.transform_vector3(direction);
+            if !local_origin.is_finite()
+                || !local_direction.is_finite()
+                || !lo.is_finite()
+                || !hi.is_finite()
+            {
+                continue;
+            }
             let Some(t) = ray_box(local_origin, local_direction, lo, hi) else {
                 continue;
             };
             let entry = world.transform_point3(local_origin + local_direction * t);
             let depth = (entry - origin).dot(direction);
-            if depth > 0.0 && best.is_none_or(|(d, _)| depth < d) {
+            if depth.is_finite() && depth > 0.0 && best.is_none_or(|(d, _)| depth < d) {
                 best = Some((depth, item.id));
             }
         }

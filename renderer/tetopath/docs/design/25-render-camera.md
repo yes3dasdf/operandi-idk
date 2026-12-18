@@ -539,6 +539,68 @@ Contract version 12 appends `Frame.lens2` (x edge, y obstruction) and grows
 `Frame` 480 -> 496 B; the transient view override restores the historical
 thin lens. Deferred: notched/custom aperture maps and split-focus diopter.
 
+## 6g. C3g — realistic lens prescription
+
+The synthetic lens surface above is a thin-lens model with additive
+distortion/aberration terms. This slice adds an actual optical prescription: the
+primary ray is traced from the film point through sequential spherical
+surfaces (refraction, no paraxial approximation) and leaves the front
+element toward the scene. The look is the real glass's—field curvature,
+coma, spherical aberration, chromatic-free but geometrically exact—rather
+than a preset bokeh filter.
+
+| Channel | Type | Default | Meaning |
+|---|---|---|---|
+| `realisticLens` | bool | `false` | master switch; `false` keeps the historical thin lens bit-identical |
+| `lensPreset` | enum | `Petzval 100mm` | `Off`, `Petzval 100mm`, or `Petzval 85mm` |
+
+The priority prescription is the Kidger/COMSOL Petzval 100 mm f/2.4 with a
+field flattener (9 surfaces, stop at surface 3). `Petzval 85mm` scales the
+same geometry by 0.85. The design is stored in `LensPrescription`
+(`include/tetopath/plan.h`) and resolved at plan time; the transport receives
+the flattened geometry so the constants are not duplicated in MSL.
+
+Physics contract:
+
+- `cam_pos` is the film-plane centre. A pixel maps to film millimetres
+  `(u·filmWidth·pixelAspect/2, v·filmWidth/(2·aspect))`; the reverse trace
+  starts from the negated film coordinate (the optics invert the image) and
+  the exit ray is written back in the camera basis.
+- Each sample draws one point inside the physical stop. The shaped-aperture
+  sampler (aspect, blades, rotation, roundedness, edge, central obstruction)
+  still applies, so bokeh shape survives; the sample is scaled to the stop
+  radius. `fStop = 0` is a pinhole through the stop centre and consumes no
+  aperture RNG draws.
+- A fixed-Jacobian solve lands the ray on the requested stop point. The
+  rear-group paraxial map starts the launch slope and three exact stop-plane
+  traces converge below a micrometre at the frame corners. No iteration is
+  needed on axis.
+- Focusing solves the paraxial ABCD system
+  `A(Δ)·do + B(Δ) = 0` for the film extension `Δ`; `do` is measured from the
+  front vertex. The Petzval's minimum focus is ~0.55 m; a closer request is a
+  loud plan error. `focusDistance` is measured from the film plane, matching
+  a real camera's focal-plane mark.
+- The iris closes below the authored f/2.4 but cannot open past it: the stop
+  radius is `16.631 mm` at f/2.4 and scales as `2.4 / fStop` above that.
+- Element and window clear apertures are enforced. A ray outside one is
+  mechanically vignetted and contributes black—this is the real cat's-eye
+  pupil, edge falloff, and swirly Petzval bokeh. The 100 mm prescription
+  covers a ~38 mm image circle, so the extreme corners of a 36 mm sensor can
+  clip; that is honest coverage, not a bug.
+
+Incompatible combinations are loud plan errors because the glass already
+supplies the effect: `lensDistortion != 0`, an active Seidel set, an active
+optical vignette, and orthographic projection. `focalLength` is ignored for
+framing (the prescription's EFL sets the field of view); `filmWidth` and
+`pixelAspectRatio` still define the film rectangle. The transient view
+override turns the realistic lens off, so viewport navigation keeps the
+historical thin lens.
+
+Contract version 22 appends `Frame.lens_surf[10]`, `lens_meta`, `lens_meta2`,
+and `lens_meta3`, growing `Frame` 496 -> 704 B. CPU and Metal run the same
+trace; the CPU uses `double`, Metal `float`, so `gpu_parity` pins a bounded
+mean difference rather than bit equality for the glass path.
+
 ## 7. C4 — view camera (optional)
 
 If we want the reference's "navigate the viewport, then transfer to the
@@ -615,6 +677,16 @@ New `tests/camera_smoke.cpp` (CPU-only, headless):
   changes the defocused image; a central obstruction changes it and is a
   loud plan error on a polygon; `gpu_parity` pins zero bit-identical and
   renders soft-rim and obstruction cases CPU == Metal.
+- realistic lens: `lensPreset` resolves the 100 mm/85 mm Petzval (9 surfaces,
+  EFL ≈ 100.1/85.1 mm, stop index 3); `Off` is the inert preset; an unknown
+  name is a loud plan error; the focus solve returns the paraxial extension
+  and rejects a request closer than the minimum focus; the fixed-Jacobian
+  solve lands within a micrometre; the center ray is `fwd`; a film corner
+  leaves the front element toward the matching world direction; `realisticLens`
+  off leaves the thin-lens image bit-identical; orthographic projection,
+  `lensDistortion`, the Seidel set, and the optical vignette are loud errors
+  while it is on; the view override turns it off; `gpu_parity` renders a
+  defocused Petzval case CPU ≈ Metal.
 - C1 host helpers (`teto-app` unit tests): horizontal FOV round-trips through
   focal length (including pixel aspect), the vertical-FOV hint matches the
   renderer's sensor fit, the frame distance fits the narrower axis, the focus

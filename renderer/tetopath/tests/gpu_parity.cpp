@@ -70,6 +70,15 @@ Diff compare(const std::vector<float>& a, const std::vector<float>& b) {
   return d;
 }
 
+double mean_luminance(const std::vector<float>& v) {
+  double sum = 0.0;
+  const size_t pixels = v.size() / 3;
+  for (size_t i = 0; i + 2 < v.size(); i += 3)
+    sum += 0.2126 * double(v[i]) + 0.7152 * double(v[i + 1]) +
+           0.0722 * double(v[i + 2]);
+  return pixels ? sum / double(pixels) : 0.0;
+}
+
 RenderOptions opts(int spp, int w, int h) {
   RenderOptions o;
   o.spp = spp;
@@ -1361,6 +1370,24 @@ Scene make_seidel_scene(double spherical, double coma, double astigmatism,
   return s;
 }
 
+// R6 realistic lens (design 25 §6g): the cube camera traced through the
+// Petzval prescription. `enabled=false` keeps the thin-lens path, so the
+// no-op gate can compare both transports with the same document channels.
+Scene make_realistic_lens_scene(bool enabled, double fstop, double focus) {
+  Scene s = make_dof_focus_scene(fstop, focus);
+  s.by_id.clear();
+  for (auto& it : s.items) s.by_id[it.id] = &it;
+  Item* cam = s.get(1);
+  // The 100 mm prescription's narrower field crops the default wide framing
+  // to a dim corner of the cube scene, so aim down from above: the 100 mm
+  // crop then lands on the sunlit floor and keeps the parity gate lit.
+  cam->channel("position") = ccolor({0.0, 2.5, 2.5});
+  cam->channel("target") = ccolor({0.0, 0.0, 0.0});
+  cam->channel("realisticLens") = cbool(enabled);
+  cam->channel("lensPreset") = cstr("Petzval 100mm");
+  return s;
+}
+
 // A placement that no other case uses, so the retained acceleration structure
 // cannot already be cached when the AS build/reuse case runs.
 Scene make_as_probe_scene() {
@@ -2454,6 +2481,52 @@ void aov_parity_case(const char* label, const Scene& scene, int spp, int w, int 
   check(material_same, "aov progressive material id matches one shot");
 }
 
+// PC7: the world-position guide is host-resolved from the depth plane on both
+// backends, so CPU and Metal must agree wherever the depth plane agrees.
+void position_parity_case(const char* label, const Scene& scene, int spp,
+                          int w, int h) {
+  RenderOptions o = opts(spp, w, h);
+  o.aov_mask = kAovBitPosition;
+  std::vector<float> cpu_img, gpu_img;
+  AovBuffers cpu_aov, gpu_aov;
+  RenderStats cs, gs;
+  std::string err;
+  check(render_core(scene, o, &cpu_img, &cs, &err, &cpu_aov),
+        "position cpu render");
+  check(err.empty(), "position cpu error empty");
+  check(gpu_render(scene, o, &gpu_img, &gs, &err, GpuProgressFn(), &gpu_aov),
+        "position gpu render");
+  check(err.empty(), "position gpu error empty");
+  check(cpu_aov.position.size() == size_t(w) * h * 3,
+        "position cpu plane size");
+  check(gpu_aov.position.size() == size_t(w) * h * 3,
+        "position gpu plane size");
+  bool finite = true, hits = false, background = false;
+  for (size_t i = 0; i + 2 < cpu_aov.position.size(); i += 3) {
+    const float x = cpu_aov.position[i + 0];
+    const float y = cpu_aov.position[i + 1];
+    const float z = cpu_aov.position[i + 2];
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+      finite = false;
+    if (x != 0.0f || y != 0.0f || z != 0.0f)
+      hits = true;
+    else
+      background = true;
+  }
+  check(finite, "position cpu finite");
+  check(hits && background, "position has hits and background");
+  const Diff d = compare(cpu_aov.position, gpu_aov.position);
+  std::printf("position-parity[%s]: mean=%.6f max=%.4f nonfinite=%d\n", label,
+              d.mean_abs, d.max_abs, d.nonfinite);
+  check(d.nonfinite == 0, "position parity: finite values only");
+  // Silhouette pixels can pick different surfaces between the two transports;
+  // the depth parity gate has the same property. The mean is the real check,
+  // and the loose max catches a systematic basis error (e.g. a 5000-unit
+  // difference) without failing on a single edge pixel.
+  check(d.mean_abs < 0.03, "position parity");
+  check(d.max_abs < 8.0, "position parity max stays at silhouette scale");
+}
+
 void adaptive_case(const char* label, const Scene& scene, int spp, int w, int h,
                    int min_samples, double mean_limit) {
   RenderOptions o = opts(spp, w, h);
@@ -2777,6 +2850,22 @@ Scene make_mandelbulb_scene() {
   return s;
 }
 
+// SDF-SC-1: a field at a non-1 effective scale (Field Scale 2 × item scale 3
+// = 6 in the scene) carries matching world bounds, stop distance, reach and
+// a camera moved out around it. CPU and Metal must agree on the scaled march.
+Scene make_scaled_mandelbulb_scene() {
+  Scene s = make_mandelbulb_scene();
+  auto* cam = s.find_first("Camera");
+  cam->channel("position") = ccolor({0.0, 0.0, 24.0});
+  auto* sdf = s.find_first("OslSdf");
+  sdf->channel("boundsMin") = ccolor({-9.0, -9.0, -9.0});
+  sdf->channel("boundsMax") = ccolor({9.0, 9.0, 9.0});
+  sdf->channel("epsilon") = cflt(6e-3);
+  sdf->channel("maxDistance") = cflt(120.0);
+  sdf->channel("scale") = cflt(6.0);
+  return s;
+}
+
 // S3: the Mandelbox's box limit and per-iteration rotation ride `params3.w`
 // and `julia_c`/`meta2`. The GPU DE must match the CPU one for both.
 Scene make_mandelbox_scene() {
@@ -3001,6 +3090,7 @@ int main() {
   // 1 — analytic demo scene: sphere + GGX floor + sun/sky.
   parity_case("demo", make_demo_scene(), SPP, W, H, 0.006);
   aov_parity_case("demo", make_demo_scene(), SPP, W, H, 0.006);
+  position_parity_case("demo", make_demo_scene(), SPP, W, H);
   // F3: internal 2×2 and 4×4 films resolve to the output extent on both
   // transports. Smaller extents keep the gate's path count bounded.
   film_scale_case("demo", make_demo_scene(), SPP, W, H, 2, 0.008);
@@ -3183,6 +3273,26 @@ int main() {
               W, H, 0.02);
   parity_case("cube-aperture-obstruction",
               make_aperture_scene(0.0, 0.6, 0, 2.8), SPP, W, H, 0.02);
+
+  // R6 — realistic lens (design 25 §6g). The switch off is bit-identical to
+  // the thin lens; the Petzval trace changes the framing and blur, and both
+  // transports must agree on the same glass. CPU is double and Metal float,
+  // so the mean limit is wider than a synthetic camera-plane term.
+  {
+    std::vector<float> thin, glass;
+    check(render_cpu(make_realistic_lens_scene(false, 2.8, 2.0), SPP, W, H,
+                     &thin, &err),
+          "realistic lens: off cpu");
+    check(render_cpu(make_realistic_lens_scene(true, 2.8, 2.0), SPP, W, H,
+                     &glass, &err),
+          "realistic lens: Petzval cpu");
+    check(compare(thin, glass).mean_abs > 0.002,
+          "the realistic lens changes the rendered image");
+    check(image_mean(glass) > 0.0, "the Petzval image is not empty");
+  }
+  parity_case("cube-realistic-petzval",
+              make_realistic_lens_scene(true, 2.8, 2.0), SPP, W, H, 0.04,
+              0.06);
 
   // 2a — image textures and mesh transforms: UV-sampled albedo, Object-space
   // checker roughness, linear and sRGB decode, and a baked placement whose
@@ -3510,6 +3620,52 @@ int main() {
           "kernel knobs change the CPU transport");
   }
 
+  // 2d2 — firefly clamp (design/14 §5): an absolute Rec.709 luminance ceiling
+  // on each completed path sample, distinct from giClamp. Off is bit-identical;
+  // a threshold bounds the frame mean; the mean rises monotonically with the
+  // threshold; and both transports agree on the clamped image. This is the
+  // doc-22 energy envelope, not a quality claim.
+  {
+    auto firefly_scene = [](double threshold) {
+      Scene s = quality_scenes::demo_scene();
+      Item* ks = s.find_first("KernelSettings");
+      ks->channel("clampFirefly") = cflt(threshold);
+      return s;
+    };
+    std::vector<float> plain, off, tight, loose, tight_gpu, loose_gpu;
+    check(render_cpu(quality_scenes::demo_scene(), SPP, W, H, &plain, &err),
+          "firefly default cpu");
+    check(render_cpu(firefly_scene(0.0), SPP, W, H, &off, &err),
+          "firefly off cpu");
+    check(render_cpu(firefly_scene(0.05), SPP, W, H, &tight, &err),
+          "firefly tight cpu");
+    check(render_cpu(firefly_scene(0.5), SPP, W, H, &loose, &err),
+          "firefly loose cpu");
+    check(render_gpu(firefly_scene(0.05), SPP, W, H, &tight_gpu, &err),
+          "firefly tight gpu");
+    check(render_gpu(firefly_scene(0.5), SPP, W, H, &loose_gpu, &err),
+          "firefly loose gpu");
+    check(compare(plain, off).max_abs == 0.0,
+          "clampFirefly=0 is bit-identical to the default");
+    const Diff tight_delta = compare(tight, tight_gpu);
+    const Diff loose_delta = compare(loose, loose_gpu);
+    const double m_plain = mean_luminance(plain);
+    const double m_tight = mean_luminance(tight);
+    const double m_loose = mean_luminance(loose);
+    std::printf("firefly mean: off=%.5f tight=%.5f loose=%.5f "
+                "cpu/gpu=%.6f/%.6f\n",
+                m_plain, m_tight, m_loose, tight_delta.mean_abs,
+                loose_delta.mean_abs);
+    check(compare(plain, tight).mean_abs > 0.001,
+          "a tight firefly clamp changes the image");
+    check(m_tight <= 0.05 + 1e-6 && m_loose <= 0.5 + 1e-6,
+          "the firefly clamp bounds the frame mean by its threshold");
+    check(m_tight <= m_loose && m_loose <= m_plain,
+          "the firefly clamp mean rises monotonically with the threshold");
+    check(tight_delta.mean_abs < 0.006 && loose_delta.mean_abs < 0.006,
+          "CPU and Metal agree on the firefly-clamped image");
+  }
+
   // 2e — adaptive sampling: the gate is per-pixel, so the CPU/GPU gate is the
   // sample-count map (categorical), not just the beauty image.
   {
@@ -3637,6 +3793,81 @@ int main() {
     for (int n : {1, 2, 4, 8, 16, 32}) {
       const std::string label = "lights-" + std::to_string(n);
       parity_case(label.c_str(), make_many_light_scene(n), 8, 48, 36, 0.01);
+    }
+
+    // S1b AI-light votes: both transports must rebuild the same CDF at the
+    // shared 4-spp warm-up boundary and then agree on the image. 32 lights
+    // clears kLightVoteMinLights; `uniform` above stays the default.
+    {
+      Scene ai = make_many_light_scene(32);
+      Item* ks = ai.find_first("KernelSettings");
+      std::string aerr;
+      ks->channel("light.sampling") = cstr("ai");
+      std::vector<float> cpu_ai, gpu_ai;
+      RenderStats ast;
+      check(render_cpu(ai, SPP, W, H, &cpu_ai, &aerr), "ai lights cpu");
+      check(render_gpu(ai, SPP, W, H, &gpu_ai, &aerr, GpuProgressFn(), &ast),
+            "ai lights gpu");
+      const Diff d = compare(cpu_ai, gpu_ai);
+      std::printf("parity[light-ai]: mean=%.6f max=%.4f big=%.4f%% nonfinite=%d\n",
+                  d.mean_abs, d.max_abs, d.big_fraction * 100.0, d.nonfinite);
+      check(d.nonfinite == 0, "ai light parity: finite values only");
+      check(d.mean_abs < 0.01, "ai light parity: mean abs within tolerance");
+      check(ast.light_sampling == "ai", "gpu stats name the ai light path");
+      check(ast.light_vote_updates == 1, "gpu rebuilds the light CDF once");
+      check(ast.light_vote_observations > 0,
+            "gpu vote ring saw observations");
+    }
+
+    // S1b repeated updates: at 16 spp the boundaries at samples 4, 8 and
+    // 12 each rebuild (the batch ending at 16 has no samples left to
+    // serve), on both transports. With `light.ai_update` off the CDF
+    // freezes after the warm-up rebuild: exactly one update, and the
+    // stats still name the ai path.
+    {
+      Scene ai = make_many_light_scene(32);
+      Item* ks = ai.find_first("KernelSettings");
+      std::string aerr;
+      ks->channel("light.sampling") = cstr("ai");
+      std::vector<float> cpu_ai, gpu_ai;
+      RenderStats cst, ast;
+      check(render_cpu_opts(ai, opts(16, W, H), &cpu_ai, &cst, &aerr),
+            "ai repeated cpu");
+      check(render_gpu(ai, 16, W, H, &gpu_ai, &aerr, GpuProgressFn(), &ast),
+            "ai repeated gpu");
+      const Diff d = compare(cpu_ai, gpu_ai);
+      std::printf("parity[light-ai-repeated]: mean=%.6f max=%.4f "
+                  "big=%.4f%% nonfinite=%d updates=%d/%d\n",
+                  d.mean_abs, d.max_abs, d.big_fraction * 100.0, d.nonfinite,
+                  cst.light_vote_updates, ast.light_vote_updates);
+      check(d.nonfinite == 0, "ai repeated parity: finite values only");
+      check(d.mean_abs < 0.01, "ai repeated parity: mean abs within tolerance");
+      check(cst.light_vote_updates == 3, "cpu rebuilds per batch boundary");
+      check(ast.light_vote_updates == 3, "gpu rebuilds per batch boundary");
+      check(ast.light_vote_observations > 0, "gpu ring keeps voting");
+
+      Scene frozen = make_many_light_scene(32);
+      Item* fks = frozen.find_first("KernelSettings");
+      fks->channel("light.sampling") = cstr("ai");
+      fks->channel("light.ai_update") = cbool(false);
+      std::vector<float> cpu_frozen, gpu_frozen;
+      RenderStats fcst, fast;
+      check(render_cpu_opts(frozen, opts(16, W, H), &cpu_frozen, &fcst, &aerr),
+            "ai frozen cpu");
+      check(render_gpu(frozen, 16, W, H, &gpu_frozen, &aerr, GpuProgressFn(),
+                       &fast),
+            "ai frozen gpu");
+      const Diff fd = compare(cpu_frozen, gpu_frozen);
+      std::printf("parity[light-ai-frozen]: mean=%.6f max=%.4f "
+                  "big=%.4f%% nonfinite=%d updates=%d/%d\n",
+                  fd.mean_abs, fd.max_abs, fd.big_fraction * 100.0,
+                  fd.nonfinite, fcst.light_vote_updates, fast.light_vote_updates);
+      check(fd.nonfinite == 0, "ai frozen parity: finite values only");
+      check(fd.mean_abs < 0.01, "ai frozen parity: mean abs within tolerance");
+      check(fcst.light_sampling == "ai" && fast.light_sampling == "ai",
+            "frozen stats still name the ai path");
+      check(fcst.light_vote_updates == 1 && fast.light_vote_updates == 1,
+            "frozen CDF rebuilds only at the warm-up boundary");
     }
   }
 
@@ -3967,6 +4198,8 @@ int main() {
   // which the lit-pixel gate catches; the relaxed image bounds keep this case
   // about the binding/march/normal contract rather than float determinism.
   parity_case("mandelbulb", make_mandelbulb_scene(), SPP, W, H, 0.05, 0.20);
+  parity_case("mandelbulb-scaled", make_scaled_mandelbulb_scene(), SPP, W, H,
+              0.05, 0.20);
   parity_case("mandelbox-rotated", make_mandelbox_scene(), SPP, W, H, 0.05, 0.20);
   parity_case("quaternion-abs-variant", make_quaternion_variant_scene(), SPP,
               W, H, 0.05, 0.20);

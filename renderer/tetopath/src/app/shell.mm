@@ -225,7 +225,15 @@ void cycle_display(AppState* state) {
   if (!ks) return;
   std::string cur = state->scene.eval_string(*ks, "display", "sRGB");
   for (char& ch : cur) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-  const char* next = cur == "srgb" ? "ACES" : (cur == "aces" ? "Linear" : "sRGB");
+  // PC5: the cycle follows the fixed display order; sRGB709/Filmic/AgX are
+  // host-only, so the app uses the CPU post path for them automatically.
+  const char* next =
+      cur == "srgb"     ? "ACES"
+      : cur == "aces"   ? "Linear"
+      : cur == "linear" ? "sRGB709"
+      : cur == "srgb709" ? "Filmic"
+      : cur == "filmic"  ? "AgX"
+                         : "sRGB";
   tetopath::Channel& c = ks->channel("display");
   c.type = tetopath::Channel::kString;
   c.s = next;

@@ -234,7 +234,7 @@ mod nodes;
 #[allow(unused_imports)]
 pub use nodes::{
     graph_view, node_graph, node_graph_reader, node_material, node_view, node_view_board,
-    node_view_commands, node_view_settings, tetograph,
+    node_view_commands, node_view_settings, tetograph, tetograph_catalog,
 };
 mod anim;
 pub mod materialx;

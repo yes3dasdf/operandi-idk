@@ -1,25 +1,57 @@
-//! Bloom and Glare: post effects on the finished render (the Render
-//! window's Image Processing tab).
+//! Bloom and Glare: saved post settings (the Render window's Image
+//! Processing tab), rendered by tetopath (PF2/PF3) since 2026-12-12.
 //!
-//! They work on the linear float picture before the view transform, so
-//! they see real brightness: a light at 20 glows far more than a white
-//! wall at 1. They are applied after the render (UIC-170: the render
-//! itself stays Cycles'), never written into the Recent Frames cache, so
-//! a change re-applies at once without rendering again. Both are off in
-//! new and old scenes.
+//! Every layer here — Bloom, Glare, chromatic aberration, vignette,
+//! fog, blur, sharpen, white balance, curve — is a tetopath post layer
+//! now: the packet translates these saved values into tetopath items
+//! and they apply inside the render, on the next render after a change.
+//! (Bloom/Glare used to be applied host-side to the shown picture; that
+//! code is gone, and the floating-point files therefore carry the
+//! tetopath-processed picture like every other layer.)
 //!
 //! - Bloom: the parts brighter than Threshold, blurred into a soft glow
-//!   (several Gaussians from small to Radius, added together, so the glow
-//!   has a bright core and a long, soft tail).
-//! - Glare: the same bright parts drawn out into straight streaks (a star
-//!   filter): Streaks rays, turned by Angle, fading out over Length.
+//!   (tetopath's mip pyramid between its spread pair).
+//! - Glare: the same bright parts drawn out into streaks fanning from
+//!   Angle over a half circle: Streaks rays, fading over Length.
+//! - Lens Flare: tetopath's PF4 ghost family and a blade-shaped primary
+//!   from the camera's aperture, driven by Strength, Extent and Threshold.
 //!
-//! Sizes are fractions of the picture's width, so a glow looks the same
-//! at any resolution. Each effect adds `Intensity` times the bright light
-//! it spreads (the blur and streak kernels sum to 1), so 100 % adds as
-//! much light again as was over the threshold.
-use rayon::prelude::*;
+//! Radius and Length are fractions of the picture's width (the glow
+//! reaches the same share at any resolution). Intensity is the fraction
+//! of the over-threshold light spread (100 % adds as much again);
+//! tetopath caps its normalized power at 1, so higher authoring values
+//! saturate there.
+//!
+//! PFX additions: HotPixels and Clamp layers, Warp RGB (provisional),
+//! `.cube` LUT, Curve control-point lists, and the Bloom/Glare knobs
+//! tetopath already parses (spread pair, spectral glow, film-size
+//! scaling, glare angle blur and tint). Rows that are at their old-file
+//! defaults are left out of the file and the packet.
 use serde::{Deserialize, Serialize};
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+fn is_true_bool(v: &bool) -> bool {
+    *v
+}
+fn default_true_bool() -> bool {
+    true
+}
+fn default_white_rgb() -> [f64; 3] {
+    [1.0; 3]
+}
+fn is_white_rgb(v: &[f64; 3]) -> bool {
+    *v == [1.0; 3]
+}
+
+pub use crate::render::curve_points::{
+    CURVE_HUE_Y_RANGE, CURVE_MAX_COORDINATE, CURVE_MAX_HUE_X, CURVE_MAX_POINTS, CurvePoints,
+};
+pub use crate::render::denoise_settings::{
+    DEFAULT_DENOISE_STRENGTH, DenoiseDevice, DenoiseGuides, DenoiseMethod, DenoiseQuality,
+    DenoiseSettings,
+};
 
 /// The Streaks choices: rays around each bright point.
 pub const STREAK_CHOICES: [u32; 4] = [2, 4, 6, 8];
@@ -31,6 +63,68 @@ pub const MAX_THRESHOLD: f64 = 1000.0;
 pub const RADIUS_RANGE: std::ops::RangeInclusive<f64> = 0.001..=1.0;
 /// Glare Length range, as a fraction of the picture's width.
 pub const LENGTH_RANGE: std::ops::RangeInclusive<f64> = 0.005..=2.0;
+/// Lens Flare Extent range: tetopath PF4's overall flare length and
+/// ghost spacing, one scalar.
+pub const FLARE_EXTENT_RANGE: std::ops::RangeInclusive<f64> = 0.25..=4.0;
+/// Largest Lens Flare Threshold (linear brightness).
+pub const FLARE_MAX_THRESHOLD: f64 = 1.0e6;
+/// Depth-aware fog caps (tetopath PC4/PC7 `Fog` layer, mirrored so a
+/// validated scene can never be refused by the packet reader).
+pub const FOG_MAX_DENSITY: f64 = 1000.0;
+/// Fog distance gate cap, world units.
+pub const FOG_MAX_START: f64 = 1.0e6;
+/// Fog height / height-falloff cap, world units (either sign for height).
+pub const FOG_MAX_HEIGHT: f64 = 1.0e6;
+/// Fog in-scatter colour component cap (HDR fog is legitimate).
+pub const FOG_MAX_COLOR: f64 = 1.0e6;
+/// Blur sigma cap, pixels (tetopath PC1 `Blur`; 0 is off).
+pub const BLUR_MAX_SIGMA: f64 = 64.0;
+/// Blur kernel radius cap, pixels (0 is tetopath's automatic radius).
+pub const BLUR_MAX_RADIUS: u32 = 128;
+/// Sharpen sigma floor, pixels (tetopath PC1 `Sharpen`).
+pub const SHARPEN_MIN_SIGMA: f64 = 0.01;
+/// Sharpen threshold cap, linear lightness (tetopath PC1).
+pub const SHARPEN_MAX_THRESHOLD: f64 = 1.0e6;
+/// White-balance (tetopath PC2/PC8) per-component range for the manual
+/// white point: each component of the colour that maps to white.
+pub const WHITE_BALANCE_MIN_COMPONENT: f64 = 0.001;
+pub const WHITE_BALANCE_MAX_COMPONENT: f64 = 1000.0;
+/// Grading-curve caps (tetopath PC2 `Curve`): exposure in stops either
+/// way, and the per-channel power-curve (gamma) range.
+pub const CURVE_MAX_EXPOSURE_STOPS: f64 = 8.0;
+pub const CURVE_MAX_SATURATION: f64 = 2.0;
+pub const CURVE_MIN_GAMMA: f64 = 0.1;
+pub const CURVE_MAX_GAMMA: f64 = 10.0;
+
+/// How tetopath's WhiteBalance layer picks its gains (design/14 PC8):
+/// `Manual` maps the authored white point exactly to white; `Auto` is a
+/// grey-world estimate over the film, scaled by the strength row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WhiteBalanceMode {
+    #[default]
+    Manual,
+    Auto,
+}
+
+impl WhiteBalanceMode {
+    pub const ALL: [Self; 2] = [Self::Manual, Self::Auto];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::Auto => "Auto",
+        }
+    }
+    /// The name tetopath's `WhiteBalance.mode` channel takes.
+    pub fn tetopath_name(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+    pub fn is_auto(self) -> bool {
+        self == Self::Auto
+    }
+}
 
 /// Bloom: a soft glow around bright parts of the picture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,7 +138,41 @@ pub struct Bloom {
     /// How far the glow reaches, as a fraction of the picture's width.
     pub radius: f64,
     /// The glow's colour, linear RGB (white keeps the light's own colour).
+    #[serde(default = "default_white_rgb", skip_serializing_if = "is_white_rgb")]
     pub tint: [f64; 3],
+    /// Spread pair override (tetopath `spreadStart`/`spreadEnd`); 0 keeps
+    /// the old Radius mapping (end = Radius, start = Radius / 1024).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spread_start: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spread_end: f64,
+    /// Rainbow energy over the mip chain (tetopath `spectralIntensity`).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spectral_intensity: f64,
+    /// Hue phase in mip units (tetopath `spectralShift`).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spectral_shift: f64,
+    /// Scale spreads with the film's long side (tetopath default on).
+    #[serde(default = "default_true_bool", skip_serializing_if = "is_true_bool")]
+    pub scale_with_film_size: bool,
+}
+
+impl Bloom {
+    /// The spread pair the packet sends: explicit overrides when set,
+    /// otherwise the old Radius mapping (end = Radius, start = end / 1024).
+    pub fn effective_spreads(&self) -> (f64, f64) {
+        let end = if self.spread_end > 0.0 {
+            self.spread_end
+        } else {
+            self.radius
+        };
+        let start = if self.spread_start > 0.0 {
+            self.spread_start
+        } else {
+            end / 1024.0
+        };
+        (start, end)
+    }
 }
 
 impl Default for Bloom {
@@ -55,6 +183,11 @@ impl Default for Bloom {
             intensity: 0.5,
             radius: 0.05,
             tint: [1.0; 3],
+            spread_start: 0.0,
+            spread_end: 0.0,
+            spectral_intensity: 0.0,
+            spectral_shift: 0.0,
+            scale_with_film_size: true,
         }
     }
 }
@@ -75,7 +208,54 @@ pub struct Glare {
     /// How far a streak reaches, as a fraction of the picture's width.
     pub length: f64,
     /// The streaks' colour, linear RGB.
+    #[serde(default = "default_white_rgb", skip_serializing_if = "is_white_rgb")]
     pub tint: [f64; 3],
+    /// Spread pair override; 0 keeps the old Length mapping.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spread_start: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spread_end: f64,
+    /// Rainbow energy over the mip chain (tetopath `spectralIntensity`).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spectral_intensity: f64,
+    /// Hue phase in mip units (tetopath `spectralShift`).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub spectral_shift: f64,
+    /// Scale spreads with the film's long side (tetopath default on).
+    #[serde(default = "default_true_bool", skip_serializing_if = "is_true_bool")]
+    pub scale_with_film_size: bool,
+    /// Total fan width of each ray, degrees (tetopath `angleBlur`, 0..180,
+    /// default 4). 0 keeps every ray a single line.
+    #[serde(
+        default = "default_glare_angle_blur",
+        skip_serializing_if = "is_glare_angle_blur_default"
+    )]
+    pub angle_blur: f64,
+}
+
+fn default_glare_angle_blur() -> f64 {
+    4.0
+}
+fn is_glare_angle_blur_default(v: &f64) -> bool {
+    *v == 4.0
+}
+
+impl Glare {
+    /// The spread pair the packet sends: explicit overrides when set,
+    /// otherwise the old Length mapping (end = Length, start = end / 1024).
+    pub fn effective_spreads(&self) -> (f64, f64) {
+        let end = if self.spread_end > 0.0 {
+            self.spread_end
+        } else {
+            self.length
+        };
+        let start = if self.spread_start > 0.0 {
+            self.spread_start
+        } else {
+            end / 1024.0
+        };
+        (start, end)
+    }
 }
 
 impl Default for Glare {
@@ -88,16 +268,331 @@ impl Default for Glare {
             angle: 45.0,
             length: 0.2,
             tint: [1.0; 3],
+            spread_start: 0.0,
+            spread_end: 0.0,
+            spectral_intensity: 0.0,
+            spectral_shift: 0.0,
+            scale_with_film_size: true,
+            angle_blur: 4.0,
         }
     }
 }
 
+/// Lens flare: tetopath's PF4 layer — a family of ghosts and a
+/// blade-shaped primary highlight shaped by the render camera's aperture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LensFlare {
+    pub enabled: bool,
+    /// Linear brightness (after exposure) where the bright pass starts.
+    /// 1 is white; lights and sun glints are often far brighter.
+    pub threshold: f64,
+    /// How much light the flare adds, 0..1. At 1 it carries as much light
+    /// as the bright source; tetopath enforces that energy bound (PF4).
+    pub strength: f64,
+    /// Overall flare length and ghost spacing, tetopath's single extent
+    /// scalar (`FLARE_EXTENT_RANGE`).
+    pub extent: f64,
+}
+
+impl Default for LensFlare {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold: 1.0,
+            strength: 0.2,
+            extent: 1.0,
+        }
+    }
+}
+
+/// Hot-pixel filter (tetopath `HotPixels`): a pixel brighter than
+/// `threshold ×` its 3×3 neighbourhood median is replaced by that median.
+/// Off is the exact identity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HotPixels {
+    pub enabled: bool,
+    /// A pixel is replaced when its value exceeds this multiple of the
+    /// neighbourhood median (tetopath default 4).
+    pub threshold: f64,
+}
+
+impl Default for HotPixels {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold: 4.0,
+        }
+    }
+}
+
+impl HotPixels {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Radiance clamp (tetopath `Clamp`): caps linear values at `max`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clamp {
+    pub enabled: bool,
+    /// Largest linear value left in the film (tetopath default 8).
+    pub max: f64,
+}
+
+impl Default for Clamp {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max: 8.0,
+        }
+    }
+}
+
+impl Clamp {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// LUT post layer (tetopath `Lut`): a `.cube` table applied after Curve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lut {
+    pub enabled: bool,
+    /// Blend weight 0..1 (0 is the identity).
+    pub amount: f64,
+    /// Authored `.cube` path, kept as written. A missing or malformed
+    /// file is reported by tetopath's build, never silently ignored.
+    pub file: String,
+}
+
+impl Default for Lut {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            amount: 1.0,
+            file: String::new(),
+        }
+    }
+}
+
+impl Lut {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How Warp RGB samples outside the film (provisional).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WarpWrap {
+    #[default]
+    Clamp,
+    Repeat,
+    Reflect,
+}
+
+impl WarpWrap {
+    pub const ALL: [Self; 3] = [Self::Clamp, Self::Repeat, Self::Reflect];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clamp => "Clamp",
+            Self::Repeat => "Repeat",
+            Self::Reflect => "Reflect",
+        }
+    }
+    pub fn tetopath_name(self) -> &'static str {
+        match self {
+            Self::Clamp => "clamp",
+            Self::Repeat => "repeat",
+            Self::Reflect => "reflect",
+        }
+    }
+}
+
+/// Warp RGB (provisional, PFX-3): displaces each channel along a
+/// direction by the smoothed luminance gradient of the linear film,
+/// weighted per channel. Off, amount 0 or all channel weights 0 are the
+/// exact identity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WarpRgb {
+    pub enabled: bool,
+    /// Overall warp scale, 0..1 (0 is off).
+    pub amount: f64,
+    /// Per-channel displacement multipliers, 0..4 (0 leaves that channel
+    /// unwarped; all three 0 is the identity).
+    pub warp_red: f64,
+    pub warp_green: f64,
+    pub warp_blue: f64,
+    /// Direction the channels are pushed toward, degrees (-360..360).
+    pub direction: f64,
+    /// Gradient smoothing in pixels (0..64; 0 uses the raw gradient).
+    pub smoothing: f64,
+    /// Sampling rule outside the film.
+    pub wrap: WarpWrap,
+}
+
+impl Default for WarpRgb {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            amount: 0.0,
+            warp_red: 1.0,
+            warp_green: 1.0,
+            warp_blue: 1.0,
+            direction: 0.0,
+            smoothing: 1.0,
+            wrap: WarpWrap::Clamp,
+        }
+    }
+}
+
+impl WarpRgb {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// True when the layer cannot change any pixel.
+    pub fn is_identity(&self) -> bool {
+        !self.enabled
+            || self.amount <= 0.0
+            || (self.warp_red == 0.0 && self.warp_green == 0.0 && self.warp_blue == 0.0)
+    }
+    pub fn channel_weights(&self) -> [f64; 3] {
+        [self.warp_red, self.warp_green, self.warp_blue]
+    }
+}
+
 /// The scene's post effects (`RenderSettings::post`, native version 68).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PostEffects {
     pub bloom: Bloom,
     pub glare: Glare,
+    /// Lens flare ghosts and primary (tetopath PF4). Native version 100.
+    pub lens_flare: LensFlare,
+    /// Chromatic aberration amount, 0..1 (tetopath post layer; 0 off).
+    pub chroma_amount: f64,
+    /// Vignette strength, 0..1 (tetopath post layer; 0 off).
+    pub vignette_strength: f64,
+    /// Depth-aware fog density (tetopath post layer; 0 is off, tetopath's
+    /// exact identity).
+    pub fog_density: f64,
+    /// Distance gate before the fog starts, world units (tetopath post).
+    pub fog_start: f64,
+    /// Linear in-scatter colour, components 0..`FOG_MAX_COLOR` (tetopath
+    /// post; the default is tetopath's neutral grey).
+    pub fog_color: [f64; 3],
+    /// World-Y base where the fog density is full (tetopath post).
+    pub fog_height: f64,
+    /// Exponential height-falloff scale; 0 disables the height term
+    /// (tetopath post; a positive value needs the position guide, which
+    /// tetopath resolves itself).
+    pub fog_height_falloff: f64,
+    /// Gaussian blur sigma in pixels (tetopath PC1 `Blur`; 0 is off, its
+    /// exact identity). Native version 99.
+    pub blur_sigma: f64,
+    /// Blur kernel radius cap in pixels; 0 is tetopath's automatic
+    /// `ceil(3·sigma)`. Native version 99.
+    pub blur_max_radius: u32,
+    /// Unsharp-mask amount, 0..1 (tetopath PC1 `Sharpen`; 0 is off).
+    /// Native version 99.
+    pub sharpen_amount: f64,
+    /// Unsharp blur sigma in pixels, 0.01..`BLUR_MAX_SIGMA`.
+    pub sharpen_sigma: f64,
+    /// Unsharp threshold: detail below this linear-light difference is
+    /// suppressed. Native version 99.
+    pub sharpen_threshold: f64,
+    /// White-balance mode (tetopath PC8): manual white point or the
+    /// grey-world auto estimate. Native version 99.
+    pub white_balance_mode: WhiteBalanceMode,
+    /// Manual white point: the linear colour that maps exactly to white,
+    /// each component 0.001..1000. (1,1,1) is the identity. Native
+    /// version 99.
+    pub white_balance_color: [f64; 3],
+    /// Auto white-balance strength, 0..1: 0 is the identity, 1 the full
+    /// grey-world estimate. Inert in Manual mode. Native version 99.
+    pub white_balance_strength: f64,
+    /// Grading exposure in stops, -8..8 (tetopath PC2 `Curve`).
+    /// Native version 99.
+    pub curve_exposure: f64,
+    /// Grading contrast around middle grey, -1..1. Native version 99.
+    pub curve_contrast: f64,
+    /// Saturation as a luma lerp, 0..2 (1 is the identity).
+    /// Native version 99.
+    pub curve_saturation: f64,
+    /// Per-channel power curve (gamma), each 0.1..10 ((1,1,1) identity).
+    /// Native version 99.
+    pub curve_rgb: [f64; 3],
+    /// Hot-pixel filter (tetopath `HotPixels`): a pixel above
+    /// `threshold ×` its 3×3 neighbourhood median is replaced by the
+    /// median. Off is the identity.
+    #[serde(default, skip_serializing_if = "HotPixels::is_default")]
+    pub hot_pixels: HotPixels,
+    /// Radiance clamp (tetopath `Clamp`): caps linear values at `max`.
+    #[serde(default, skip_serializing_if = "Clamp::is_default")]
+    pub clamp: Clamp,
+    /// LUT post layer (tetopath `Lut`, `.cube` 1D/3D): off is the
+    /// identity. The authored path is kept as written; a missing or
+    /// invalid file is reported by tetopath's build, never ignored.
+    #[serde(default, skip_serializing_if = "Lut::is_default")]
+    pub lut: Lut,
+    /// Warp RGB (provisional, own tetopath layer): off or amount 0 is the
+    /// exact identity.
+    #[serde(default, skip_serializing_if = "WarpRgb::is_default")]
+    pub warp_rgb: WarpRgb,
+    /// Control-point curves (tetopath PC8 Curve): empty is the identity.
+    #[serde(default, skip_serializing_if = "CurvePoints::is_empty")]
+    pub curve_points: CurvePoints,
+    #[serde(default, skip_serializing_if = "CurvePoints::is_empty")]
+    pub curve_red: CurvePoints,
+    #[serde(default, skip_serializing_if = "CurvePoints::is_empty")]
+    pub curve_green: CurvePoints,
+    #[serde(default, skip_serializing_if = "CurvePoints::is_empty")]
+    pub curve_blue: CurvePoints,
+    #[serde(default, skip_serializing_if = "CurvePoints::is_empty")]
+    pub curve_hue: CurvePoints,
+}
+
+impl Default for PostEffects {
+    fn default() -> Self {
+        Self {
+            bloom: Bloom::default(),
+            glare: Glare::default(),
+            lens_flare: LensFlare::default(),
+            chroma_amount: 0.0,
+            vignette_strength: 0.0,
+            fog_density: 0.0,
+            fog_start: 0.0,
+            fog_color: [0.5, 0.5, 0.5],
+            fog_height: 0.0,
+            fog_height_falloff: 0.0,
+            blur_sigma: 0.0,
+            blur_max_radius: 0,
+            sharpen_amount: 0.0,
+            sharpen_sigma: 1.0,
+            sharpen_threshold: 0.0,
+            white_balance_mode: WhiteBalanceMode::Manual,
+            white_balance_color: [1.0; 3],
+            white_balance_strength: 1.0,
+            curve_exposure: 0.0,
+            curve_contrast: 0.0,
+            curve_saturation: 1.0,
+            curve_rgb: [1.0; 3],
+            hot_pixels: HotPixels::default(),
+            clamp: Clamp::default(),
+            lut: Lut::default(),
+            warp_rgb: WarpRgb::default(),
+            curve_points: CurvePoints::default(),
+            curve_red: CurvePoints::default(),
+            curve_green: CurvePoints::default(),
+            curve_blue: CurvePoints::default(),
+            curve_hue: CurvePoints::default(),
+        }
+    }
 }
 
 impl PostEffects {
@@ -105,13 +600,122 @@ impl PostEffects {
         *self == Self::default()
     }
 
-    /// Whether `apply` changes anything.
-    pub fn is_active(&self) -> bool {
-        (self.bloom.enabled && self.bloom.intensity > 0.0)
-            || (self.glare.enabled && self.glare.intensity > 0.0)
+    /// Validate the whole post stack: the original layers and grading
+    /// rows plus the PFX additions (HotPixels, Clamp, LUT, Warp RGB,
+    /// control-point curves and the extra Bloom/Glare knobs).
+    pub fn validate(&self) -> crate::Result<()> {
+        self.validate_layers_and_grading()?;
+        self.validate_hot_and_clamp()?;
+        self.validate_lut()?;
+        self.validate_warp_rgb()?;
+        self.validate_curves()?;
+        self.validate_spectral_knobs()
     }
 
-    pub fn validate(&self) -> crate::Result<()> {
+    fn validate_hot_and_clamp(&self) -> crate::Result<()> {
+        if !(self.hot_pixels.threshold.is_finite() && self.hot_pixels.threshold > 0.0) {
+            return Err("Hot Pixels Threshold must be greater than 0".into());
+        }
+        if !(self.clamp.max.is_finite() && self.clamp.max > 0.0) {
+            return Err("Clamp Max must be greater than 0".into());
+        }
+        Ok(())
+    }
+
+    fn validate_lut(&self) -> crate::Result<()> {
+        if !(self.lut.amount.is_finite() && (0.0..=1.0).contains(&self.lut.amount)) {
+            return Err("LUT Amount must be 0 to 100 %".into());
+        }
+        if self.lut.enabled && self.lut.file.trim().is_empty() {
+            return Err("LUT File must be set while LUT is on".into());
+        }
+        Ok(())
+    }
+
+    fn validate_warp_rgb(&self) -> crate::Result<()> {
+        let w = &self.warp_rgb;
+        if !(w.amount.is_finite() && (0.0..=1.0).contains(&w.amount)) {
+            return Err("Warp RGB Amount must be 0 to 100 %".into());
+        }
+        for (label, v) in [
+            ("Warp RGB Red", w.warp_red),
+            ("Warp RGB Green", w.warp_green),
+            ("Warp RGB Blue", w.warp_blue),
+        ] {
+            if !(v.is_finite() && (0.0..=4.0).contains(&v)) {
+                return Err(format!("{label} must be 0 to 4"));
+            }
+        }
+        if !(w.direction.is_finite() && (-360.0..=360.0).contains(&w.direction)) {
+            return Err("Warp RGB Direction must be -360 to 360 degrees".into());
+        }
+        if !(w.smoothing.is_finite() && (0.0..=64.0).contains(&w.smoothing)) {
+            return Err("Warp RGB Smoothing must be 0 to 64 pixels".into());
+        }
+        Ok(())
+    }
+
+    fn validate_curves(&self) -> crate::Result<()> {
+        for curve in [
+            &self.curve_points,
+            &self.curve_red,
+            &self.curve_green,
+            &self.curve_blue,
+        ] {
+            curve.validate_value_curve()?;
+        }
+        self.curve_hue.validate_hue_curve()
+    }
+
+    fn validate_spectral_knobs(&self) -> crate::Result<()> {
+        let fine = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
+        for (label, start, end) in [
+            ("Bloom", self.bloom.spread_start, self.bloom.spread_end),
+            ("Glare", self.glare.spread_start, self.glare.spread_end),
+        ] {
+            if !(start.is_finite() && end.is_finite()) || start < 0.0 || end < 0.0 {
+                return Err(format!("{label} Spread must be positive numbers"));
+            }
+            if start > 0.0 && end > 0.0 && end <= start {
+                return Err(format!(
+                    "{label} Spread End must be greater than Spread Start"
+                ));
+            }
+        }
+        let (bs, be) = self.bloom.effective_spreads();
+        if !(bs > 0.0 && be > bs) {
+            return Err("Bloom Spread End must be greater than Spread Start".into());
+        }
+        let (gs, ge) = self.glare.effective_spreads();
+        if !(gs > 0.0 && ge > gs) {
+            return Err("Glare Spread End must be greater than Spread Start".into());
+        }
+        for (label, intensity, shift) in [
+            (
+                "Bloom",
+                self.bloom.spectral_intensity,
+                self.bloom.spectral_shift,
+            ),
+            (
+                "Glare",
+                self.glare.spectral_intensity,
+                self.glare.spectral_shift,
+            ),
+        ] {
+            if !fine(intensity, 0.0, 1.0) {
+                return Err(format!("{label} Spectral Intensity must be 0 to 100 %"));
+            }
+            if !fine(shift, -1.0e6, 1.0e6) {
+                return Err(format!("{label} Spectral Shift must be -1e6 to 1e6"));
+            }
+        }
+        if !fine(self.glare.angle_blur, 0.0, 180.0) {
+            return Err("Glare Angle Blur must be 0 to 180 degrees".into());
+        }
+        Ok(())
+    }
+
+    fn validate_layers_and_grading(&self) -> crate::Result<()> {
         let fine = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
         let tint = |t: &[f64; 3]| t.iter().all(|v| fine(*v, 0.0, 1e6));
         let (b, g) = (&self.bloom, &self.glare);
@@ -138,6 +742,108 @@ impl PostEffects {
         }
         if !tint(&b.tint) || !tint(&g.tint) {
             return Err("Tint must be a colour with no negative parts".into());
+        }
+        let f = &self.lens_flare;
+        if !fine(f.threshold, 0.0, FLARE_MAX_THRESHOLD) {
+            return Err(format!(
+                "Lens Flare Threshold must be 0 to {FLARE_MAX_THRESHOLD}"
+            ));
+        }
+        if !fine(f.strength, 0.0, 1.0) {
+            return Err("Lens Flare Strength must be 0 to 100 %".into());
+        }
+        if !fine(
+            f.extent,
+            *FLARE_EXTENT_RANGE.start(),
+            *FLARE_EXTENT_RANGE.end(),
+        ) {
+            return Err(format!(
+                "Lens Flare Extent must be {} to {}",
+                FLARE_EXTENT_RANGE.start(),
+                FLARE_EXTENT_RANGE.end()
+            ));
+        }
+        if !fine(self.chroma_amount, 0.0, 1.0) {
+            return Err("Chromatic Aberration must be 0 to 1".into());
+        }
+        if !fine(self.vignette_strength, 0.0, 1.0) {
+            return Err("Vignette must be 0 to 1".into());
+        }
+        if !fine(self.fog_density, 0.0, FOG_MAX_DENSITY) {
+            return Err(format!("Fog Density must be 0 to {FOG_MAX_DENSITY}"));
+        }
+        if !fine(self.fog_start, 0.0, FOG_MAX_START) {
+            return Err(format!("Fog Start must be 0 to {FOG_MAX_START}"));
+        }
+        if !tint(&self.fog_color) {
+            return Err("Fog Colour must be a colour with no negative parts".into());
+        }
+        if !fine(self.fog_height, -FOG_MAX_HEIGHT, FOG_MAX_HEIGHT) {
+            return Err(format!(
+                "Fog Height must be -{FOG_MAX_HEIGHT} to {FOG_MAX_HEIGHT}"
+            ));
+        }
+        if !fine(self.fog_height_falloff, 0.0, FOG_MAX_HEIGHT) {
+            return Err(format!("Fog Height Falloff must be 0 to {FOG_MAX_HEIGHT}"));
+        }
+        if !fine(self.blur_sigma, 0.0, BLUR_MAX_SIGMA) {
+            return Err(format!("Blur Sigma must be 0 to {BLUR_MAX_SIGMA}"));
+        }
+        if self.blur_max_radius > BLUR_MAX_RADIUS {
+            return Err(format!("Blur Max Radius must be 0 to {BLUR_MAX_RADIUS}"));
+        }
+        if !fine(self.sharpen_amount, 0.0, 1.0) {
+            return Err("Sharpen Amount must be 0 to 1".into());
+        }
+        if !fine(self.sharpen_sigma, SHARPEN_MIN_SIGMA, BLUR_MAX_SIGMA) {
+            return Err(format!(
+                "Sharpen Sigma must be {SHARPEN_MIN_SIGMA} to {BLUR_MAX_SIGMA}"
+            ));
+        }
+        if !fine(self.sharpen_threshold, 0.0, SHARPEN_MAX_THRESHOLD) {
+            return Err(format!(
+                "Sharpen Threshold must be 0 to {SHARPEN_MAX_THRESHOLD}"
+            ));
+        }
+        // The manual white point is range-checked in both modes (tetopath
+        // does the same), so an authored bad colour never passes silently.
+        let white_ok = self
+            .white_balance_color
+            .iter()
+            .all(|c| fine(*c, WHITE_BALANCE_MIN_COMPONENT, WHITE_BALANCE_MAX_COMPONENT));
+        if !white_ok {
+            return Err(format!(
+                "White Point components must be {WHITE_BALANCE_MIN_COMPONENT} to {WHITE_BALANCE_MAX_COMPONENT}"
+            ));
+        }
+        if !fine(self.white_balance_strength, 0.0, 1.0) {
+            return Err("White Balance Strength must be 0 to 1".into());
+        }
+        if !fine(
+            self.curve_exposure,
+            -CURVE_MAX_EXPOSURE_STOPS,
+            CURVE_MAX_EXPOSURE_STOPS,
+        ) {
+            return Err(format!(
+                "Curve Exposure must be -{CURVE_MAX_EXPOSURE_STOPS} to {CURVE_MAX_EXPOSURE_STOPS} stops"
+            ));
+        }
+        if !fine(self.curve_contrast, -1.0, 1.0) {
+            return Err("Curve Contrast must be -1 to 1".into());
+        }
+        if !fine(self.curve_saturation, 0.0, CURVE_MAX_SATURATION) {
+            return Err(format!(
+                "Curve Saturation must be 0 to {CURVE_MAX_SATURATION}"
+            ));
+        }
+        let gamma_ok = self
+            .curve_rgb
+            .iter()
+            .all(|c| fine(*c, CURVE_MIN_GAMMA, CURVE_MAX_GAMMA));
+        if !gamma_ok {
+            return Err(format!(
+                "Curve RGB values must be {CURVE_MIN_GAMMA} to {CURVE_MAX_GAMMA}"
+            ));
         }
         Ok(())
     }
@@ -189,353 +895,14 @@ impl crate::Scene {
             intensity: 1.0,
             radius: reach.clamp(*RADIUS_RANGE.start(), *RADIUS_RANGE.end()),
             tint: [1.0; 3],
+            ..Default::default()
         };
     }
-}
-
-/// A float RGB picture, row by row.
-struct Plane {
-    w: usize,
-    h: usize,
-    px: Vec<[f32; 3]>,
-}
-
-impl Plane {
-    fn zero(w: usize, h: usize) -> Self {
-        Self {
-            w,
-            h,
-            px: vec![[0.0; 3]; w * h],
-        }
-    }
-    /// Bilinear sample at pixel-centre coordinates; 0 outside.
-    fn sample(&self, x: f32, y: f32) -> [f32; 3] {
-        let (x0, y0) = (x.floor(), y.floor());
-        let (tx, ty) = (x - x0, y - y0);
-        let (x0, y0) = (x0 as isize, y0 as isize);
-        let mut out = [0.0; 3];
-        for (dy, wy) in [(0, 1.0 - ty), (1, ty)] {
-            let yy = y0 + dy;
-            if wy == 0.0 || yy < 0 || yy >= self.h as isize {
-                continue;
-            }
-            for (dx, wx) in [(0, 1.0 - tx), (1, tx)] {
-                let xx = x0 + dx;
-                if wx == 0.0 || xx < 0 || xx >= self.w as isize {
-                    continue;
-                }
-                let p = self.px[yy as usize * self.w + xx as usize];
-                let k = wx * wy;
-                for c in 0..3 {
-                    out[c] += p[c] * k;
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Adds the scene's bloom and glare to a linear RGBA picture, `width` ×
-/// `height`. Off (or at zero intensity) it leaves every byte as it was.
-/// Alpha is never changed.
-pub fn apply(p: &PostEffects, rgba: &mut [f32], width: u32, height: u32) {
-    let (w, h) = (width as usize, height as usize);
-    if !p.is_active() || w == 0 || h == 0 || rgba.len() != w * h * 4 {
-        return;
-    }
-    let mut add = Plane::zero(w, h);
-    if p.bloom.enabled && p.bloom.intensity > 0.0 {
-        let glow = bloom(&p.bloom, rgba, w, h);
-        accumulate(&mut add, &glow, scale(p.bloom.intensity, p.bloom.tint));
-    }
-    if p.glare.enabled && p.glare.intensity > 0.0 {
-        let streaks = glare(&p.glare, rgba, w, h);
-        accumulate(&mut add, &streaks, scale(p.glare.intensity, p.glare.tint));
-    }
-    rgba.par_chunks_mut(4)
-        .zip(add.px.par_iter())
-        .for_each(|(px, a)| {
-            for c in 0..3 {
-                px[c] += a[c];
-            }
-        });
-}
-
-fn scale(intensity: f64, tint: [f64; 3]) -> [f32; 3] {
-    tint.map(|t| (t * intensity) as f32)
-}
-
-fn accumulate(into: &mut Plane, from: &Plane, k: [f32; 3]) {
-    into.px
-        .par_iter_mut()
-        .zip(from.px.par_iter())
-        .for_each(|(a, b)| {
-            for c in 0..3 {
-                a[c] += b[c] * k[c];
-            }
-        });
-}
-
-/// The light over `threshold`, keeping each pixel's colour: a pixel of
-/// luminance `l` keeps `(l - t) / l` of itself. Negative, NaN and infinite
-/// values give nothing, so one bad pixel can't flood the picture.
-fn bright(rgba: &[f32], w: usize, h: usize, threshold: f64) -> Plane {
-    let t = threshold as f32;
-    let px = rgba
-        .par_chunks(4)
-        .map(|p| {
-            let c = [0, 1, 2].map(|k| {
-                let v = p[k];
-                if v.is_finite() { v.max(0.0) } else { 0.0 }
-            });
-            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-            if l <= t || l <= 0.0 {
-                [0.0; 3]
-            } else {
-                let k = (l - t) / l;
-                c.map(|v| v * k)
-            }
-        })
-        .collect();
-    Plane { w, h, px }
-}
-
-/// Gaussians from Radius down by halves, added with equal weights.
-const BLOOM_SCALES: usize = 5;
-
-fn bloom(b: &Bloom, rgba: &[f32], w: usize, h: usize) -> Plane {
-    let src = bright(rgba, w, h, b.threshold);
-    // Half-size copies: a wide blur runs on a small picture (a pyramid).
-    let mut pyramid = vec![src];
-    let mut out = Plane::zero(w, h);
-    let base = (b.radius * w as f64).max(0.5);
-    let weight = 1.0 / BLOOM_SCALES as f32;
-    for i in 0..BLOOM_SCALES {
-        // Sigma in full-size pixels. The three-box blur ends at about two
-        // sigma, so the widest glow reaches Radius.
-        let sigma = base / 2.0 / f64::from(1u32 << i);
-        // Blur at the level where sigma is still 2 pixels or more.
-        let level = ((sigma / 2.0).log2().floor().max(0.0) as usize).min(8);
-        while pyramid.len() <= level {
-            let next = halve(pyramid.last().expect("level 0"));
-            pyramid.push(next);
-        }
-        let at = &pyramid[level];
-        let s = sigma * at.w as f64 / w as f64;
-        let blurred = gaussian(at, s);
-        add_resampled(&mut out, &blurred, weight);
-    }
-    out
-}
-
-/// A 2×2 box average, rounding odd sizes up.
-fn halve(p: &Plane) -> Plane {
-    let (w, h) = (p.w.div_ceil(2).max(1), p.h.div_ceil(2).max(1));
-    let mut out = Plane::zero(w, h);
-    out.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, o) in row.iter_mut().enumerate() {
-            let mut sum = [0.0; 3];
-            let mut n = 0.0;
-            for yy in [2 * y, 2 * y + 1] {
-                for xx in [2 * x, 2 * x + 1] {
-                    if xx < p.w && yy < p.h {
-                        let v = p.px[yy * p.w + xx];
-                        for c in 0..3 {
-                            sum[c] += v[c];
-                        }
-                        n += 1.0;
-                    }
-                }
-            }
-            *o = sum.map(|v| v / n);
-        }
-    });
-    out
-}
-
-/// Adds `src` (any size) into `out`, stretched to `out`'s size with
-/// bilinear filtering, times `k`.
-fn add_resampled(out: &mut Plane, src: &Plane, k: f32) {
-    let (sx, sy) = (src.w as f32 / out.w as f32, src.h as f32 / out.h as f32);
-    let same = src.w == out.w && src.h == out.h;
-    let w = out.w;
-    out.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, o) in row.iter_mut().enumerate() {
-            let v = if same {
-                src.px[y * src.w + x]
-            } else {
-                // Clamp to the edge pixels: the picture's border isn't dark.
-                let fx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (src.w - 1) as f32);
-                let fy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (src.h - 1) as f32);
-                src.sample(fx, fy)
-            };
-            for c in 0..3 {
-                o[c] += v[c] * k;
-            }
-        }
-    });
-}
-
-/// A Gaussian blur of `sigma` pixels: three box blurs each way.
-fn gaussian(p: &Plane, sigma: f64) -> Plane {
-    if sigma < 0.3 {
-        return Plane {
-            w: p.w,
-            h: p.h,
-            px: p.px.clone(),
-        };
-    }
-    // Three boxes of width 2r + 1 have variance 3 ((2r + 1)² - 1) / 12.
-    let r = (((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0)
-        .round()
-        .max(1.0) as usize;
-    let mut rows = p.px.clone();
-    for _ in 0..3 {
-        rows = box_rows(&rows, p.w, r);
-    }
-    let mut cols = transpose(&rows, p.w, p.h);
-    for _ in 0..3 {
-        cols = box_rows(&cols, p.h, r);
-    }
-    Plane {
-        w: p.w,
-        h: p.h,
-        px: transpose(&cols, p.h, p.w),
-    }
-}
-
-/// A running-sum box blur of radius `r` along each row of width `w`,
-/// averaging over the part of the window inside the row.
-fn box_rows(src: &[[f32; 3]], w: usize, r: usize) -> Vec<[f32; 3]> {
-    let mut out = vec![[0.0; 3]; src.len()];
-    out.par_chunks_mut(w)
-        .zip(src.par_chunks(w))
-        .for_each(|(o, s)| {
-            let mut sum = [0.0f64; 3];
-            // Window [i - r, i + r]; prime it with [0, r).
-            for v in s.iter().take(r.min(w)) {
-                for c in 0..3 {
-                    sum[c] += f64::from(v[c]);
-                }
-            }
-            for i in 0..w {
-                if i + r < w {
-                    for c in 0..3 {
-                        sum[c] += f64::from(s[i + r][c]);
-                    }
-                }
-                if i > r {
-                    for c in 0..3 {
-                        sum[c] -= f64::from(s[i - r - 1][c]);
-                    }
-                }
-                let n = ((i + r).min(w - 1) - i.saturating_sub(r) + 1) as f64;
-                o[i] = sum.map(|v| (v / n) as f32);
-            }
-        });
-    out
-}
-
-fn transpose(src: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
-    let mut out = vec![[0.0; 3]; src.len()];
-    out.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
-        for (y, o) in col.iter_mut().enumerate() {
-            *o = src[y * w + x];
-        }
-    });
-    out
-}
-
-/// What is left of a streak's brightness at its Length.
-const STREAK_TAIL: f64 = 0.01;
-/// Taps per streak pass: each pass reaches four times as far.
-const TAPS: usize = 4;
-
-/// Pictures wider than this draw their streaks at half size (or less), so
-/// a 4K glare stays quick to change; streaks are soft enough not to show it.
-const GLARE_FULL_WIDTH: usize = 1280;
-
-fn glare(g: &Glare, rgba: &[f32], w: usize, h: usize) -> Plane {
-    let mut src = bright(rgba, w, h, g.threshold);
-    let mut width = w;
-    while width > GLARE_FULL_WIDTH {
-        src = halve(&src);
-        width = src.w;
-    }
-    let drawn = streaks(g, &src);
-    if drawn.w == w && drawn.h == h {
-        return drawn;
-    }
-    let mut out = Plane::zero(w, h);
-    add_resampled(&mut out, &drawn, 1.0);
-    out
-}
-
-/// The streaks of `src`'s light, at `src`'s size.
-fn streaks(g: &Glare, src: &Plane) -> Plane {
-    let (w, h) = (src.w, src.h);
-    let length = (g.length * w as f64).max(1.0);
-    // Per-pixel fade, so the streak is down to STREAK_TAIL at its length.
-    let a = STREAK_TAIL.powf(1.0 / length);
-    let passes = (length.log(TAPS as f64).ceil() as u32).clamp(1, 8);
-    let reach = (TAPS as f64).powi(passes as i32);
-    // The whole streak's weights, sum of a^n for n < reach: dividing by it
-    // makes each streak carry exactly the light it spreads.
-    let total = (1.0 - a.powf(reach)) / (1.0 - a);
-    let n = g.streaks.max(1);
-    let mut out = Plane::zero(w, h);
-    for k in 0..n {
-        let theta = (g.angle + 360.0 * f64::from(k) / f64::from(n)).to_radians();
-        // Picture rows run down, so "up" is minus y.
-        let dir = [theta.cos() as f32, -theta.sin() as f32];
-        let mut s = src.px.clone();
-        for pass in 0..passes {
-            let step = (TAPS as f64).powi(pass as i32);
-            let weights: Vec<f32> = (0..TAPS).map(|t| a.powf(step * t as f64) as f32).collect();
-            let from = Plane { w, h, px: s };
-            let mut next = vec![[0.0; 3]; w * h];
-            next.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                for (x, o) in row.iter_mut().enumerate() {
-                    let mut sum = [0.0; 3];
-                    for (t, wt) in weights.iter().enumerate() {
-                        let d = (step * t as f64) as f32;
-                        // Sampling ahead along `dir` draws each bright
-                        // point's streak back the other way: rays come in
-                        // opposite pairs once every direction has run.
-                        let v = from.sample(x as f32 + dir[0] * d, y as f32 + dir[1] * d);
-                        for c in 0..3 {
-                            sum[c] += v[c] * wt;
-                        }
-                    }
-                    *o = sum;
-                }
-            });
-            s = next;
-        }
-        let k = (1.0 / (total * f64::from(n))) as f32;
-        out.px.par_iter_mut().zip(s.par_iter()).for_each(|(o, v)| {
-            for c in 0..3 {
-                o[c] += v[c] * k;
-            }
-        });
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A dark grey picture with one bright pixel at (cx, cy).
-    fn spot(w: u32, h: u32, cx: u32, cy: u32, v: f32) -> Vec<f32> {
-        let mut p = vec![0.1f32; (w * h * 4) as usize];
-        for a in p.iter_mut().skip(3).step_by(4) {
-            *a = 1.0;
-        }
-        let i = ((cy * w + cx) * 4) as usize;
-        p[i..i + 3].copy_from_slice(&[v; 3]);
-        p
-    }
 
     fn on() -> PostEffects {
         PostEffects {
@@ -547,209 +914,149 @@ mod tests {
                 enabled: true,
                 ..Default::default()
             },
-        }
-    }
-
-    fn rgb_sum(p: &[f32]) -> f64 {
-        p.chunks(4)
-            .map(|c| f64::from(c[0]) + f64::from(c[1]) + f64::from(c[2]))
-            .sum()
-    }
-
-    #[test]
-    fn off_leaves_every_byte_as_it_was() {
-        let before = spot(32, 16, 8, 8, 50.0);
-        for p in [PostEffects::default(), {
-            let mut p = on();
-            p.bloom.intensity = 0.0;
-            p.glare.intensity = 0.0;
-            p
-        }] {
-            let mut px = before.clone();
-            apply(&p, &mut px, 32, 16);
-            assert_eq!(
-                px.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                before.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
-            );
-        }
-    }
-
-    #[test]
-    fn nothing_over_the_threshold_changes_nothing() {
-        let before = spot(40, 30, 20, 15, 0.9);
-        let mut px = before.clone();
-        apply(&on(), &mut px, 40, 30);
-        assert_eq!(px, before);
-    }
-
-    #[test]
-    fn bloom_adds_its_intensity_of_the_light_over_the_threshold() {
-        let (w, h) = (257, 201);
-        let before = spot(w, h, 128, 100, 101.0);
-        let mut p = on();
-        p.glare.enabled = false;
-        p.bloom.radius = 0.04;
-        p.bloom.intensity = 0.5;
-        let mut px = before.clone();
-        apply(&p, &mut px, w, h);
-        // 100 over the threshold in each of three channels, half of it
-        // spread out: the box blurs keep the light they spread.
-        let added = rgb_sum(&px) - rgb_sum(&before);
-        assert!((added - 150.0).abs() < 150.0 * 0.03, "added {added}");
-        // It glows around the spot, fading with distance, and leaves the
-        // far corner alone.
-        let at = |x: u32, y: u32| px[((y * w + x) * 4) as usize];
-        assert!(at(129, 100) > at(132, 100) && at(132, 100) > at(135, 100));
-        assert!(at(135, 100) > 0.1);
-        assert!((at(0, 0) - 0.1).abs() < 1e-4);
-        // Alpha stays.
-        assert!(px.iter().skip(3).step_by(4).all(|a| *a == 1.0));
-    }
-
-    #[test]
-    fn bloom_looks_the_same_at_twice_the_size() {
-        let glow = |w: u32, h: u32| {
-            let mut p = on();
-            p.glare.enabled = false;
-            p.bloom.radius = 0.2;
-            let mut px = spot(w, h, w / 2, h / 2, 1001.0);
-            // A 2×2 spot at twice the size carries four times the light.
-            if w > 200 {
-                for (dx, dy) in [(1, 0), (0, 1), (1, 1)] {
-                    let i = (((h / 2 + dy) * w + w / 2 + dx) * 4) as usize;
-                    px[i..i + 3].copy_from_slice(&[1001.0; 3]);
-                }
-            }
-            apply(&p, &mut px, w, h);
-            // The glow 1/10 of the width out along the row (the big
-            // spot's centre is half a pixel right of w / 2).
-            let at = |x: u32| px[(((h / 2) * w + x) * 4) as usize] - 0.1;
-            if w > 200 {
-                (at(w / 2 + w / 10) + at(w / 2 + w / 10 + 1)) / 2.0
-            } else {
-                at(w / 2 + w / 10)
-            }
-        };
-        let (small, big) = (glow(120, 60), glow(240, 120));
-        assert!(small > 0.01, "{small}");
-        let ratio = big / small;
-        assert!((0.8..1.25).contains(&ratio), "{small} vs {big}");
-    }
-
-    #[test]
-    fn glare_draws_streaks_along_its_angle_only() {
-        let (w, h) = (161, 161);
-        let before = spot(w, h, 80, 80, 1001.0);
-        let mut p = on();
-        p.bloom.enabled = false;
-        p.glare.angle = 0.0;
-        p.glare.streaks = 4;
-        p.glare.length = 0.25;
-        let mut px = before.clone();
-        apply(&p, &mut px, w, h);
-        let at = |x: u32, y: u32| px[((y * w + x) * 4) as usize] - 0.1;
-        // Along the four rays...
-        for (x, y) in [(100, 80), (60, 80), (80, 60), (80, 100)] {
-            assert!(at(x, y) > 0.05, "({x}, {y}) {}", at(x, y));
-        }
-        // ...fading out, and nothing on the diagonals.
-        assert!(at(90, 80) > at(110, 80));
-        assert!(at(95, 95).abs() < 1e-5);
-        // The streaks carry Intensity of the light over the threshold,
-        // less what runs off the picture (none here: it fades first).
-        let added = rgb_sum(&px) - rgb_sum(&before);
-        let expect = 0.3 * 999.0 * 3.0;
-        assert!((added - expect).abs() < expect * 0.03, "added {added}");
-    }
-
-    #[test]
-    fn two_streaks_make_one_line_through_the_point() {
-        let (w, h) = (121, 61);
-        let mut px = spot(w, h, 60, 30, 1001.0);
-        let mut p = on();
-        p.bloom.enabled = false;
-        p.glare.angle = 0.0;
-        p.glare.streaks = 2;
-        apply(&p, &mut px, w, h);
-        let at = |x: u32, y: u32| px[((y * w + x) * 4) as usize] - 0.1;
-        assert!(at(70, 30) > 0.05 && at(50, 30) > 0.05);
-        assert!((at(70, 30) - at(50, 30)).abs() < at(70, 30) * 0.05);
-        assert!(at(60, 40).abs() < 1e-5);
-    }
-
-    #[test]
-    fn tint_colours_the_glow_only() {
-        let (w, h) = (64, 64);
-        let before = spot(w, h, 32, 32, 11.0);
-        let mut p = on();
-        p.glare.enabled = false;
-        p.bloom.tint = [1.0, 0.0, 0.0];
-        let mut px = before.clone();
-        apply(&p, &mut px, w, h);
-        let i = ((32 * w + 34) * 4) as usize;
-        assert!(px[i] > 0.1 + 1e-3);
-        assert_eq!(px[i + 1], 0.1);
-        assert_eq!(px[i + 2], 0.1);
-    }
-
-    #[test]
-    fn bad_pixels_and_odd_sizes_are_safe() {
-        for (w, h) in [(1, 1), (1, 7), (7, 1), (3, 2)] {
-            let mut px = spot(w, h, 0, 0, f32::INFINITY);
-            px[1] = f32::NAN;
-            apply(&on(), &mut px, w, h);
-            // The bad pixel is kept as it was; nothing else turns bad.
-            assert!(px[4..].iter().all(|v| v.is_finite()), "{w}x{h}");
-        }
-        // A picture of the wrong length is left alone.
-        let mut px = vec![5.0; 7];
-        apply(&on(), &mut px, 2, 2);
-        assert_eq!(px, vec![5.0; 7]);
-    }
-
-    /// Time on a 1920×1080 picture. Run with
-    /// `cargo test --release --workspace -- post_effects_speed_probe --ignored --nocapture`.
-    #[test]
-    #[ignore = "speed probe"]
-    fn post_effects_speed_probe() {
-        let (w, h) = (1920, 1080);
-        let base = spot(w, h, 900, 500, 50.0);
-        for (name, p) in [
-            ("bloom", {
-                let mut p = on();
-                p.glare.enabled = false;
-                p
-            }),
-            ("glare 8", {
-                let mut p = on();
-                p.bloom.enabled = false;
-                p.glare.streaks = 8;
-                p
-            }),
-            ("both", on()),
-        ] {
-            let mut px = base.clone();
-            let t = std::time::Instant::now();
-            apply(&p, &mut px, w, h);
-            println!("{name}: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+            ..Default::default()
         }
     }
 
     #[test]
     fn validate_refuses_out_of_range_settings() {
         assert!(on().validate().is_ok());
-        let bad: [fn(&mut PostEffects); 6] = [
+        let bad: [fn(&mut PostEffects); 28] = [
             |p| p.bloom.threshold = -1.0,
             |p| p.glare.intensity = f64::NAN,
             |p| p.bloom.radius = 0.0,
             |p| p.glare.length = 5.0,
             |p| p.glare.streaks = 3,
             |p| p.bloom.tint = [1.0, -0.5, 1.0],
+            |p| p.chroma_amount = 1.5,
+            |p| p.vignette_strength = -0.5,
+            |p| p.fog_density = -0.1,
+            |p| p.fog_start = f64::NAN,
+            |p| p.fog_color = [0.5, -1.0, 0.5],
+            |p| p.fog_height = 2.0e6,
+            |p| p.fog_height_falloff = -1.0,
+            |p| p.blur_sigma = 65.0,
+            |p| p.blur_max_radius = 129,
+            |p| p.sharpen_amount = 1.5,
+            |p| p.sharpen_sigma = 0.0,
+            |p| p.sharpen_threshold = f64::NAN,
+            |p| p.white_balance_color = [1.0, 0.0005, 1.0],
+            |p| p.white_balance_strength = 1.5,
+            |p| p.curve_exposure = 9.0,
+            |p| p.curve_contrast = -1.5,
+            |p| p.curve_saturation = 3.0,
+            |p| p.curve_rgb = [1.0, 1.0, 0.05],
+            |p| p.blur_sigma = f64::NAN,
+            |p| p.lens_flare.threshold = -1.0,
+            |p| p.lens_flare.strength = 1.5,
+            |p| p.lens_flare.extent = 0.1,
         ];
         for f in bad {
             let mut p = on();
             f(&mut p);
             assert!(p.validate().is_err(), "{p:?}");
         }
+    }
+
+    /// The fog rows round-trip; a file saved before them loads with
+    /// tetopath's neutral grey and fog off.
+    #[test]
+    fn fog_rows_round_trip_and_old_json_loads_grey() {
+        let p = PostEffects {
+            fog_density: 0.02,
+            fog_start: 5.0,
+            fog_height: 1.0,
+            fog_height_falloff: 2.5,
+            ..PostEffects::default()
+        };
+        let text = serde_json::to_string(&p).unwrap();
+        let back: PostEffects = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, p);
+
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        for k in [
+            "fog_density",
+            "fog_start",
+            "fog_color",
+            "fog_height",
+            "fog_height_falloff",
+        ] {
+            obj.remove(k);
+        }
+        let old: PostEffects = serde_json::from_str(&v.to_string()).unwrap();
+        assert_eq!(old.fog_density, 0.0);
+        assert_eq!(old.fog_color, [0.5, 0.5, 0.5]);
+    }
+
+    /// The grading rows (blur, sharpen, white balance, curve) round-trip;
+    /// a file saved before them loads with every layer at its identity.
+    #[test]
+    fn grading_rows_round_trip_and_old_json_loads_identity() {
+        let p = PostEffects {
+            blur_sigma: 2.5,
+            blur_max_radius: 8,
+            sharpen_amount: 0.5,
+            sharpen_sigma: 2.0,
+            sharpen_threshold: 0.1,
+            white_balance_mode: WhiteBalanceMode::Auto,
+            white_balance_color: [1.2, 1.0, 0.8],
+            white_balance_strength: 0.75,
+            curve_exposure: 1.0,
+            curve_contrast: 0.25,
+            curve_saturation: 1.5,
+            curve_rgb: [1.1, 1.0, 0.9],
+            ..PostEffects::default()
+        };
+        assert!(p.validate().is_ok());
+        let text = serde_json::to_string(&p).unwrap();
+        let back: PostEffects = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, p);
+
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        for k in [
+            "blur_sigma",
+            "blur_max_radius",
+            "sharpen_amount",
+            "sharpen_sigma",
+            "sharpen_threshold",
+            "white_balance_mode",
+            "white_balance_color",
+            "white_balance_strength",
+            "curve_exposure",
+            "curve_contrast",
+            "curve_saturation",
+            "curve_rgb",
+        ] {
+            obj.remove(k);
+        }
+        let old: PostEffects = serde_json::from_str(&v.to_string()).unwrap();
+        assert_eq!(old, PostEffects::default());
+    }
+
+    /// The Lens Flare rows round-trip; a file saved before them loads with
+    /// the flare off.
+    #[test]
+    fn lens_flare_rows_round_trip_and_old_json_loads_off() {
+        let p = PostEffects {
+            lens_flare: LensFlare {
+                enabled: true,
+                threshold: 2.5,
+                strength: 0.6,
+                extent: 2.0,
+            },
+            ..PostEffects::default()
+        };
+        assert!(p.validate().is_ok());
+        let text = serde_json::to_string(&p).unwrap();
+        let back: PostEffects = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, p);
+
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v.as_object_mut().unwrap().remove("lens_flare");
+        let old: PostEffects = serde_json::from_str(&v.to_string()).unwrap();
+        assert_eq!(old.lens_flare, LensFlare::default());
+        assert!(!old.lens_flare.enabled);
     }
 }

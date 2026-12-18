@@ -24,6 +24,10 @@ use operandi_core::camera_light::{
 };
 use operandi_core::camera_light_defaults as defaults;
 
+/// Dash and gap length of the refused SDF march box in the viewport: the
+/// box stays selectable but visibly differs from a rendered field's box.
+const SDF_BOX_DASH_PX: f32 = 3.0;
+
 /// How long a Camera or Light view must hold still after a wheel,
 /// trackpad or 3D mouse move before the camera or light is moved to match
 /// (provisional: long enough to join one zoom gesture's wheel notches).
@@ -1291,35 +1295,8 @@ impl Operandi {
                 self.draw_texture_locator(painter, &projector, item, &shown_locators);
                 continue;
             }
-            // TET-SDF: a Mandelbulb's march bounds, its only viewport
-            // representation (tetopath raymarches it in renders). Solid, so
-            // it reads as the item's extent rather than a missing kit.
             if let Some(sdf) = &item.sdf {
-                if scene.drawn_in_viewport(item.id, true)
-                    && let Ok(world) = scene.world_matrix(item.id)
-                {
-                    let selected = scene.selection.has_item(item.id);
-                    let color = if selected {
-                        theme::viewport::selection()
-                    } else {
-                        theme::viewport::locator()
-                    };
-                    let stroke = Stroke::new(1.2f32, color);
-                    let corners = sdf.local_corners();
-                    for a in 0..8usize {
-                        for bit in [1, 2, 4] {
-                            if a & bit != 0 {
-                                continue;
-                            }
-                            if let (Some((p, _)), Some((q, _))) = (
-                                projector.project(world.transform_point3(corners[a])),
-                                projector.project(world.transform_point3(corners[a | bit])),
-                            ) {
-                                painter.line_segment([p, q], stroke);
-                            }
-                        }
-                    }
-                }
+                self.draw_sdf_march_box(painter, &projector, item, sdf);
                 continue;
             }
             // KIT-1: an item whose kit is missing draws as its bounding
@@ -1458,6 +1435,59 @@ impl Operandi {
     /// One Texture Locator's gizmo, from `draw_locators`: drawn when
     /// selected, when a selected Shading layer uses it (`shown`), or with
     /// Show Texture Locators on.
+    /// TET-SDF: a Mandelbulb's march bounds, its only viewport
+    /// representation (tetopath raymarches it in renders). The shared
+    /// `SdfItem::world_placement` gives the same effective Field Scale ×
+    /// item scale extent the renderer and picking use. Solid, so it reads as
+    /// the item's extent; dashed when the placement is refused, so it does
+    /// not look rendered.
+    fn draw_sdf_march_box(
+        &self,
+        painter: &egui::Painter,
+        projector: &crate::camera::Projector,
+        item: &operandi_core::Item,
+        sdf: &operandi_core::sdf::SdfItem,
+    ) {
+        let scene = &self.editor.scene;
+        if !scene.drawn_in_viewport(item.id, true) {
+            return;
+        }
+        let Ok(world) = scene.world_matrix(item.id) else {
+            return;
+        };
+        let placement = sdf.world_placement(world);
+        let color = if scene.selection.has_item(item.id) {
+            theme::viewport::selection()
+        } else {
+            theme::viewport::locator()
+        };
+        let stroke = Stroke::new(1.2f32, color);
+        let corners = placement.corners;
+        let dashed = placement.problem.is_some();
+        for a in 0..8usize {
+            for bit in [1, 2, 4] {
+                if a & bit != 0 {
+                    continue;
+                }
+                if let (Some((p, _)), Some((q, _))) = (
+                    projector.project(corners[a]),
+                    projector.project(corners[a | bit]),
+                ) {
+                    if dashed {
+                        painter.extend(egui::Shape::dashed_line(
+                            &[p, q],
+                            stroke,
+                            SDF_BOX_DASH_PX,
+                            SDF_BOX_DASH_PX,
+                        ));
+                    } else {
+                        painter.line_segment([p, q], stroke);
+                    }
+                }
+            }
+        }
+    }
+
     fn draw_texture_locator(
         &self,
         painter: &egui::Painter,

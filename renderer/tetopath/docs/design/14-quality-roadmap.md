@@ -157,19 +157,32 @@ LUT, and display variants (`04-feature-surface.md` §1, §3).
   rotation, per-ray angle width, blur), `Vignette` (strength; landed PF7,
   hard mode and optical distance/scale later), `Blur` (Gaussian sigma, max radius),
   `Sharpen` (unsharp sigma + threshold), `WhiteBalance` (auto/manual;
-  manual color; viewport picker later), `Curve` (grading-primary-style
-  exposure/contrast/saturation + RGB curve), `Lut` (tetopath-own `.cube` 1D/3D
+  manual color; auto landed PC8, viewport picker core landed PC8 with app
+  wiring later), `Curve` (grading-primary-style
+  exposure/contrast/saturation + RGB control-point/hue curves, PC8),
+  `Lut` (tetopath-own `.cube` 1D/3D
   reader + amount).
-- `Fog` layer (post-volume analog): height/density falloff **consuming the
-  depth pass** — a contract change: post settings gain an optional depth
-  input; flagged as its own decision.
+- `Fog` layer (post-volume analog): distance/density falloff **consuming the
+  depth pass**. The depth-input contract is resolved (PC4): `apply_post`
+  already carries an optional `AtrousGuides` view, so Fog reads
+  `guides->depth`; no second depth path is added. v1 is linear-light
+  **distance** fog (`color`, `density`, `start`). PC7 adds exponential
+  height falloff (`height`, `heightFalloff`) from a host-resolved
+  `position` guide (primary hit world Y reconstructed from depth plus the
+  camera basis, the same reconstruction `motion` uses); the post stack still
+  has one guide view and no screen-space approximation.
 - `KernelSettings.display` gains `sRGB709` (piecewise IEC curve — answers
-  the open question in `05-kernel-post.md` §4), `Filmic` (our own published
-  fit), and `AgX` (our implementation of the published transform). Legacy
-  `sRGB` stays.
+  the open question in `05-kernel-post.md` §4), `Filmic` (the published Hable
+  fit, normalized to W = 11.2), and `AgX` (our implementation of the published
+  AgX transform, including the Rec.2020 matrices). All three landed with PC5
+  and are host-only until the device `display_film` tail mirrors them. Legacy
+  `sRGB` stays exactly `pow(x, 1/2.2)`.
 - Transport-side **firefly clamp** knob (`clampFirefly` threshold) distinct
   from `giClamp` (the reference separates GI clamp from a luminance
-  firefly threshold).
+  firefly threshold). **Landed with PC6:** an absolute Rec.709 luminance
+  ceiling on each completed path sample, applied after the volume composite
+  and before the finite guard; RGB is scaled by the same factor so hue is
+  preserved. `0` disables it and is bit-identical.
 
 **Proposed fixed order** (extension of `05-kernel-post.md` §3; every new
 layer is an exact identity when disabled):
@@ -202,13 +215,68 @@ red-fastest, declared domain, finite-entry and size caps), linear/trilinear
 sampling, and an `amount` blend, host-only after `Curve`. `post_smoke` pins the
 per-channel 1D curves, trilinear 3D interpolation, domain mapping, reader
 rejections, plan gates, amount-0 bit identity, and the 0/2 ramp pixel case.
-The remaining Phase C list is white balance auto/picker, a control-point RGB
-curve and hue curve, depth-aware fog, display variants, and the firefly clamp.
+PC4 (2026-12-08) delivered `Fog`: depth-aware distance fog after `Lut`,
+host-only, reading the depth guide the supervisor already resolves for the
+display stage. `transmittance = exp(-density · max(0, depth - start))`, the
+film is blended toward the linear in-scatter `color`, and a background pixel
+(depth 0) is never fogged. `density = 0` or a missing/mismatched depth plane
+is the exact identity; the latter is named in the post status rather than
+approximated. The supervisor requests the depth AOV whenever Fog is enabled
+(it already does so for guided denoise), and `gpu_display_eligible` rejects
+Fog so the PF8 device chain stays byte-identical when it is absent.
+`post_smoke` pins parse/default/duplicate/range gates, the depth-0 background
+rule, density monotonicity, the color blend, and no-depth identity.
+PC7 (2026-12-08) added height falloff: a host-resolved `position` AOV
+(primary hit world space from the depth plane and camera basis) feeds
+`height` / `heightFalloff`, scaling the distance fog by
+`exp(-(hitY - height) / H)`. `heightFalloff = 0` is the exact PC4 identity; a
+missing position plane is a named identity. The supervisor requests position
+with depth, and `outstage` refuses a height-fogged frame without it.
+PC5 (2026-12-08) delivered display variants: `sRGB709` (piecewise IEC),
+`Filmic` (Hable fit) and `AgX` (published transform with Rec.2020 inset/outset
+and default contrast polynomial). All are host-only; the supervisor refuses
+the device `display_film` handoff for them so no transform is silently
+substituted, and the AppKit display cycle plus the CLI `--display` accept all
+six names. `post_smoke` pins canonical parsing, per-transform anchors,
+monotonicity and the AgX RGB-coupled dispatch; `settings_smoke` covers the new
+enum options.
 
-**Paused (2026-11-09).** Phase C is paused after PC3 to work on the OSL/MSL
-compiler (`design/osomsl.md`). Resume at the depth-aware `Fog` contract, then
-the remaining list above. The landed PC1/PC2/PC3 layers and their gates stay in
-place while Phase C is paused.
+PC6 (2026-12-08) delivered the transport firefly clamp: `clampFirefly`
+bounds each completed sample's Rec.709 luminance after the volume composite,
+scaling RGB by the same factor so hue is untouched. It is distinct from
+`giClamp`'s indirect per-channel bound, rides the reserved
+`Frame.transport.w` lane (no layout or contract-version change), and `0` is
+bit-identical. `gpu_parity` pins the off identity, CPU/Metal parity, the
+threshold-bound mean envelope, and mean monotonicity in the threshold;
+`settings_smoke` pins the catalog default/range/reset.
+
+PC7 (2026-12-08) delivered fog height falloff: a host-resolved `position`
+AOV (primary hit world space reconstructed from the depth plane and camera
+basis, like `motion`) feeds the Fog layer's `height` / `heightFalloff`
+channels. There is no screen-space guess: a missing position plane is a named
+identity, and `heightFalloff = 0` is the exact PC4 distance identity.
+
+PC8 (2026-12-09) delivered the imager authoring surface: `WhiteBalance`
+gains `mode = manual|auto` (grey-world over the film at the WhiteBalance
+slot, luminance-preserving, `strength` 0..1 raising the gains toward 1;
+neutral/zero frames are a named identity in the workspace status) and a
+core `pick_white_point` neighbourhood average for a future viewport
+picker to write into the manual `color` channel; `Curve` gains
+control-point string channels (`points` master, `redPoints`/
+`greenPoints`/`bluePoints`, and `huePoints` hue-degrees→shift-degrees),
+piecewise-linear with flat extrapolation, running after saturation and
+before the `rgbCurve` power. Both layers stay host-only and exact
+identities at their defaults; `post_smoke` pins the auto gains/strength,
+picker clipping/degenerates, point-list parse/range/monotonicity/cap
+gates, curve evaluation, hue rotation (primaries cycle, achromatic and
+HDR scale preserved), and bit-identical defaults.
+
+The remaining Phase C list is the viewport picker app wiring only; the
+auto estimate, picker core, control-point RGB curves and hue curve have
+landed (PC8).
+
+**Phase C resumed (2026-12-08) with PC4–PC7, continued (2026-12-09) with
+PC8.** PC1–PC8 stay in place and gated.
 
 ## 6. Phase D — Sampling and transport knobs (P2)
 
@@ -418,8 +486,15 @@ revisited only by an explicit decision entry in PROJECT.md.
 - **Imager-as-graph**: the reference wires imagers as a graph chain; tetopath
   keeps a fixed item stack. Is any per-imager-graph feature lost?
   (`unverified:` in observation §Open questions.)
-- **Fog depth contract** (Phase C): post gains an optional depth input —
-  acceptable contract change, or does fog wait for the info-channel split?
+- **Fog depth contract** (Phase C) — **resolved 2026-12-08 (PC4):** post keeps
+  the existing optional guide view and Fog consumes its depth plane; no new
+  info-channel dependency. **PC7 (2026-12-08)** resolved the height follow-up
+  the same way: a host-resolved `position` AOV (depth plus camera basis) rides
+  the same guide view, so height falloff does not need an info-channel split
+  or a screen-space approximation.
+- **Fog background rule** (PC4): a pixel with depth 0 (background) keeps full
+  transmittance, so the sky/HDRI is never tinted by the fog color. Revisit only
+  if a scene wants atmospheric aerial perspective on the environment.
 - **Ortho camera** (Phase F) is our design, not an observed feature — keep
   labeled as such in the architecture page.
 - Light-ID count: the sweep shows ≥16; confirm tetopath's own cap (we pick a

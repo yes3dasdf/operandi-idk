@@ -443,3 +443,93 @@ fn camera_and_render_frame_validate_the_same_resolution_limit() {
     }
     assert_eq!(camera.render_size([1920, 1080]), [16_384, 16_384]);
 }
+
+/// The Petzval preset turns on tetopath's Petzval 100mm glass
+/// prescription and clears the synthetic distortion, Seidel set and
+/// optical vignette the glass replaces, in one undo step (the
+/// maintainer, 2026-12-10; realistic lens landed in tetopath
+/// 2026-12-12, so the preset is the glass now, not a Seidel sketch).
+#[test]
+fn the_petzval_preset_sets_the_lens_shape_in_one_step() {
+    let mut e = new_scene();
+    let id = cameras(&e)[0];
+    // Start from a synthetic set the preset must clear.
+    edit(&mut e, id, CameraEdit::SeidelAberrations(true)).unwrap();
+    edit(&mut e, id, CameraEdit::FieldCurvature(0.75)).unwrap();
+    edit(&mut e, id, CameraEdit::LensDistortion(-0.15)).unwrap();
+    edit(&mut e, id, CameraEdit::OpticalVignetteDistance(0.25)).unwrap();
+    edit(&mut e, id, CameraEdit::LensPetzval).unwrap();
+    let c = camera(&e, id);
+    assert!(c.realistic_lens);
+    assert_eq!(c.lens_preset, LensPreset::Petzval100mm);
+    assert!(!c.seidel_aberrations);
+    assert_eq!(c.field_curvature, 0.0);
+    assert_eq!(c.coma, 0.0);
+    assert_eq!(c.lens_distortion, 0.0);
+    assert_eq!(c.optical_vignette_distance, 0.0);
+    assert_eq!(c.optical_vignette_scale, 1.0);
+    e.dispatch(Command::Undo).unwrap();
+    let c = camera(&e, id);
+    assert!(!c.realistic_lens);
+    assert!(c.seidel_aberrations);
+    assert_eq!(c.lens_distortion, -0.15);
+}
+
+/// Realistic Lens and its preset are ordinary camera edits: they undo,
+/// redo, and a scene saved with them reopens with them; a scene saved
+/// before they existed loads with the thin lens (the fields sit out of
+/// the file at their defaults).
+#[test]
+fn realistic_lens_edits_round_trip_and_old_scenes_load_thin() {
+    let mut e = new_scene();
+    let id = cameras(&e)[0];
+    edit(&mut e, id, CameraEdit::RealisticLens(true)).unwrap();
+    edit(&mut e, id, CameraEdit::LensPreset(LensPreset::Petzval85mm)).unwrap();
+    let c = camera(&e, id);
+    assert!(c.realistic_lens);
+    assert_eq!(c.lens_preset, LensPreset::Petzval85mm);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(camera(&e, id).lens_preset, LensPreset::Petzval100mm);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(camera(&e, id).lens_preset, LensPreset::Petzval85mm);
+
+    // Saved at native version 97 (the realistic-lens rows), reopened
+    // exactly; a v96 build refuses it by name.
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(text.contains("\"version\": 97"), "{text}");
+    let opened = persistence::decode(&bytes).unwrap();
+    let c = opened
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .unwrap()
+        .camera
+        .as_ref()
+        .unwrap();
+    assert!(c.realistic_lens);
+    assert_eq!(c.lens_preset, LensPreset::Petzval85mm);
+    let old = text.replace("\"version\": 97", "\"version\": 96");
+    let error = persistence::decode(old.as_bytes()).unwrap_err().to_string();
+    assert!(error.contains("version 97"), "{error}");
+
+    // A scene that never touched the rows keeps its older version and
+    // writes no realistic-lens fields, so it reopens as the thin lens.
+    let plain = new_scene();
+    let bytes = persistence::encode(&plain.scene).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("realistic_lens"), "{text}");
+    assert!(!text.contains("\"version\": 97"), "{text}");
+    let opened = persistence::decode(&bytes).unwrap();
+    assert_eq!(opened, plain.scene);
+    let c = opened
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .unwrap()
+        .camera
+        .as_ref()
+        .unwrap();
+    assert!(!c.realistic_lens);
+    assert_eq!(c.lens_preset, LensPreset::Petzval100mm);
+}

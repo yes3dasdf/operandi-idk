@@ -46,6 +46,20 @@ impl Editor {
             return Err("Drop or Cancel the active tool first".into());
         }
         self.multi_extrude = None;
+        // For now an SDF item is edited only in Properties: viewport
+        // Move/Rotate/Scale/Transform must not start on one, so the item
+        // isn't changed by a drag and the SDF rows stay editable (no live
+        // tool greys them out).
+        if t.transforms_items()
+            && self
+                .scene
+                .selected_items()
+                .iter()
+                .filter_map(|&id| self.scene.item(id))
+                .any(crate::Item::is_sdf)
+        {
+            return Err(SDF_NO_VIEWPORT_TRANSFORM.into());
+        }
         // Several active meshes: the tool starts on each (multi_tools.rs).
         if let Some(targets) = Self::tool_mesh_targets(t, &self.scene) {
             self.activate_on_meshes(t, &targets)?;

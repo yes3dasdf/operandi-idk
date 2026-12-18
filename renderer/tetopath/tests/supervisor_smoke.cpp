@@ -1,5 +1,6 @@
 // tetopath — Phase 5b supervisor gate: start/restart, CPU and Metal selection,
 // pause/resume, stop/cancel, failure reporting, token echo, and frame output.
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -462,6 +463,29 @@ int main(int argc, char** argv) {
     cancel_sup.start(scene, paused_cfg);
     cancel_sup.stop();
     ok(cancelled.calls == 0, "cancelled generation has no result");
+  }
+
+  // PC5 — host-only display variants must never take the device
+  // `display_film` handoff: the device only knows Linear/sRGB/ACES and would
+  // otherwise silently substitute sRGB for AgX.
+  if (gpu_info().available) {
+    Scene host_scene = make_demo_scene();
+    Channel display;
+    display.type = Channel::kString;
+    display.s = "AgX";
+    host_scene.find_first("KernelSettings")->channel("display") = display;
+    std::atomic<int> device_frames{0};
+    RenderSupervisor sup({}, {}, {});
+    sup.set_gpu_frame_callback([&](const GpuDisplayFrame&, SupervisorStatus) {
+      ++device_frames;
+      return true;
+    });
+    sup.start(host_scene, config(2, "32x24", 97, SupervisorBackend::kMetal));
+    sup.wait();
+    ok(sup.status().state == SupervisorState::kDone,
+       "PC5: host-only display generation completes");
+    ok(device_frames.load() == 0,
+       "PC5: host-only display does not use the device tail");
   }
 
   // 9 — stop is idempotent and safe with no active generation.

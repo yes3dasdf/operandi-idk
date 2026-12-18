@@ -78,6 +78,7 @@ const char* aov_channel_name(int channel) {
     case kAovTemperature: return "temperature";
     case kAovFlame: return "flame";
     case kAovMotion: return "motion";
+    case kAovPosition: return "position";
     default: return nullptr;
   }
 }
@@ -95,6 +96,7 @@ int aov_channel_from_name(const std::string& name) {
   if (n == "temperature") return kAovTemperature;
   if (n == "flame") return kAovFlame;
   if (n == "motion") return kAovMotion;
+  if (n == "position") return kAovPosition;
   return -1;
 }
 
@@ -119,6 +121,8 @@ void init_aov_buffers(AovBuffers* buffers, int width, int height, unsigned mask)
     buffers->temperature.assign(pixels, 0.0f);
   if (buffers->mask & kAovBitFlame) buffers->flame.assign(pixels, 0.0f);
   if (buffers->mask & kAovBitMotion) buffers->motion.assign(pixels * 2, 0.0f);
+  if (buffers->mask & kAovBitPosition)
+    buffers->position.assign(pixels * 3, 0.0f);
 }
 
 bool build_aov_plan(const Scene& scene, const std::string& beauty_out,
@@ -345,7 +349,62 @@ Vec2 project_to_uv(const AovCamera& camera, const Vec3& point) {
   return {0.5 + 0.5 * ndc_x, 0.5 - 0.5 * ndc_y};
 }
 
+// Reconstruct the un-jittered pixel-centre primary hit at `depth` for the
+// normalized film coordinates `u`/`v`. The caller guarantees `depth > 0`.
+// Radial lens warp and depth of field are not folded in; a camera with neither
+// keeps the guide exact.
+Vec3 primary_hit_point(const AovCamera& camera, double u, double v,
+                       double depth) {
+  Vec3 origin = camera.position;
+  Vec3 dir;
+  if (camera.orthographic) {
+    origin = camera.position + camera.right * (u * camera.ortho_half_w) +
+             camera.up * (v * camera.ortho_half_h);
+    dir = camera.forward;
+  } else {
+    dir = (camera.forward +
+           camera.right * (u * camera.film_aspect * camera.half_h) +
+           camera.up * (v * camera.half_h))
+              .normalize();
+  }
+  return origin + dir * depth;
+}
+
 }  // namespace
+
+void resolve_position_aov(int width, int height, const std::vector<float>& depth,
+                          const AovCamera& camera,
+                          std::vector<float>* position) {
+  if (!position) return;
+  if (width <= 0 || height <= 0 ||
+      depth.size() < size_t(width) * size_t(height)) {
+    position->assign(size_t(width > 0 ? width : 0) *
+                         size_t(height > 0 ? height : 0) * 3,
+                     0.0f);
+    return;
+  }
+  position->assign(size_t(width) * size_t(height) * 3, 0.0f);
+
+  const double inv_w = 1.0 / double(width);
+  const double inv_h = 1.0 / double(height);
+  for (int y = 0; y < height; ++y) {
+    const double v =
+        1.0 - (double(y) + 0.5) * inv_h * 2.0 + camera.shift_y;
+    for (int x = 0; x < width; ++x) {
+      const size_t idx = size_t(y) * size_t(width) + size_t(x);
+      const double z = double(depth[idx]);
+      if (!(z > 0.0) || !std::isfinite(z)) continue;
+      const double u = (double(x) + 0.5) * inv_w * 2.0 - 1.0 + camera.shift_x;
+      const Vec3 hit = primary_hit_point(camera, u, v, z);
+      if (!std::isfinite(hit.x) || !std::isfinite(hit.y) ||
+          !std::isfinite(hit.z))
+        continue;
+      (*position)[idx * 3 + 0] = float(hit.x);
+      (*position)[idx * 3 + 1] = float(hit.y);
+      (*position)[idx * 3 + 2] = float(hit.z);
+    }
+  }
+}
 
 void resolve_motion_aov(int width, int height, const std::vector<float>& depth,
                         const AovCamera& camera,
@@ -374,23 +433,7 @@ void resolve_motion_aov(int width, int height, const std::vector<float>& depth,
       const double z = double(depth[idx]);
       if (!(z > 0.0) || !std::isfinite(z)) continue;
       const double u = (double(x) + 0.5) * inv_w * 2.0 - 1.0 + camera.shift_x;
-
-      // Reconstruct the un-jittered primary ray, including the film-plane
-      // lens/perspective shift. Radial lens warp and depth of field are not
-      // folded in; a camera with neither keeps the guide exact.
-      Vec3 origin = camera.position;
-      Vec3 dir;
-      if (camera.orthographic) {
-        origin = camera.position + camera.right * (u * camera.ortho_half_w) +
-                 camera.up * (v * camera.ortho_half_h);
-        dir = camera.forward;
-      } else {
-        dir = (camera.forward +
-               camera.right * (u * camera.film_aspect * camera.half_h) +
-               camera.up * (v * camera.half_h))
-                  .normalize();
-      }
-      const Vec3 hit = origin + dir * z;
+      const Vec3 hit = primary_hit_point(camera, u, v, z);
       const Vec2 now = project_to_uv(camera, hit);
       const Vec2 before = project_to_uv(previous, hit);
       if (!std::isfinite(now.x) || !std::isfinite(before.x)) continue;
@@ -549,6 +592,24 @@ bool downsample_aovs(const AovBuffers& src, AovBuffers* dst) {
       }
       dst->motion[p * 2 + 0] = float(mx * inv);
       dst->motion[p * 2 + 1] = float(my * inv);
+    }
+  }
+  if ((mask & kAovBitPosition) && src.position.size() >=
+                                       size_t(src.width) * src.height * 3 &&
+      dst->position.size() >= out_pixels * 3) {
+    for (size_t p = 0; p < out_pixels; ++p) {
+      double x = 0.0, y = 0.0, z = 0.0;
+      for (int oy = 0; oy < sy; ++oy) {
+        for (int ox = 0; ox < sx; ++ox) {
+          const size_t i = sample_index(p, ox, oy) * 3;
+          x += double(src.position[i + 0]);
+          y += double(src.position[i + 1]);
+          z += double(src.position[i + 2]);
+        }
+      }
+      dst->position[p * 3 + 0] = float(x * inv);
+      dst->position[p * 3 + 1] = float(y * inv);
+      dst->position[p * 3 + 2] = float(z * inv);
     }
   }
   return true;

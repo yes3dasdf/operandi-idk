@@ -186,7 +186,7 @@
 - [Lights and cameras]()
     - [Light properties](lights/light-properties.md)
 - [Rendering]()
-    - [Image Processing: Bloom and Glare](rendering/image-processing.md)
+    - [Image Processing: Bloom, Lens Flare and Glare](rendering/image-processing.md)
     - [The Preview](rendering/preview.md)
     - [The Live Render strip](rendering/live-render.md)
     - [Preview settings](rendering/preview-settings.md)

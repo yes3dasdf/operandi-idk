@@ -4,7 +4,7 @@
 # Runs scripts/rebuild-app.sh (the same cargo + bundle path as a normal QA
 # build), then stages the finished .app as Xcode's build product so Xcode's
 # signing and "Run" action operate on the real app. Also keeps a stable copy
-# at /Users/a/devel/Operandi.app.
+# at ~/devel/Operandi.app.
 #
 # Environment:
 #   SRCROOT, TARGET_BUILD_DIR, PRODUCT_NAME, EXECUTABLE_NAME  (from Xcode)
@@ -54,7 +54,7 @@ rm -rf "$PRODUCT"
 ditto --norsrc --noextattr "$APP" "$PRODUCT"
 
 # User's requested destination: a stable, replaceable copy.
-DEST="/Users/a/devel"
+DEST="$HOME/devel"
 if [ -d "$DEST" ]; then
     rm -rf "$DEST/Operandi.app"
     ditto --norsrc --noextattr "$APP" "$DEST/Operandi.app"

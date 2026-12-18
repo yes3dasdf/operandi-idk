@@ -257,6 +257,10 @@ pub struct Editor {
 pub const BACKDROP_NO_GEOMETRY: &str =
     "A Backdrop has no geometry to edit; select a mesh, or use Move, Rotate or Scale on it";
 pub const LOCATOR_NO_GEOMETRY: &str = "Cameras, lights and locators have no geometry; edit them in Item mode with Move, Rotate or Scale";
+/// SDF items are edited in Properties for now: their viewport transforms are
+/// off until the field placement and scale path is finished.
+pub const SDF_NO_VIEWPORT_TRANSFORM: &str =
+    "SDF items can't be moved, rotated or scaled in the viewport yet; edit them in Properties";
 fn backdrop_mut(scene: &mut Scene, id: u64) -> Result<&mut crate::backdrop::Backdrop> {
     scene
         .item_mut(id)

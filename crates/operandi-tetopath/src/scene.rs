@@ -38,6 +38,21 @@ fn color(v: [f64; 3]) -> Value {
     channel("color", json!(v))
 }
 
+/// Realistic lens (tetopath design 25 §6g): the glass prescription
+/// replaces the synthetic distortion, Seidel set and optical vignette
+/// `camera_channels` skips while it is on (the packet's gating turns
+/// them off with a note; this keeps a direct caller honest too).
+fn insert_realistic_lens(channels: &mut serde_json::Map<String, Value>, lens: &LensShape) {
+    if !lens.realistic_lens {
+        return;
+    }
+    channels.insert("realisticLens".into(), channel("bool", json!(true)));
+    channels.insert(
+        "lensPreset".into(),
+        channel("string", json!(lens.lens_preset.label())),
+    );
+}
+
 /// Translates `spec` into the channels of a tetopath `Camera` item.
 ///
 /// Returns an error naming the unsupported feature. Panoramic projections
@@ -110,7 +125,7 @@ pub fn camera_channels(spec: &CameraSpec<'_>) -> Result<Value, String> {
     // Lens Distortion warps the film plane radially, -1..1, positive =
     // barrel. Zero is tetopath's own default, so a plain scene writes no
     // channel and renders exactly as before.
-    if spec.lens_distortion != 0.0 {
+    if spec.lens_distortion != 0.0 && !spec.lens.realistic_lens {
         if !spec.lens_distortion.is_finite() || spec.lens_distortion.abs() > 1.0 {
             return Err(format!(
                 "tetopath: lens distortion {} is outside -1..1",
@@ -171,7 +186,7 @@ pub fn camera_channels(spec: &CameraSpec<'_>) -> Result<Value, String> {
     if lens.perspective_correction {
         channels.insert("perspectiveCorrection".into(), channel("bool", json!(true)));
     }
-    if lens.optical_vignette_distance != 0.0 {
+    if lens.optical_vignette_distance != 0.0 && !lens.realistic_lens {
         range(
             lens.optical_vignette_distance,
             0.0,
@@ -183,7 +198,7 @@ pub fn camera_channels(spec: &CameraSpec<'_>) -> Result<Value, String> {
             channel("float", json!(lens.optical_vignette_distance)),
         );
     }
-    if lens.optical_vignette_scale != 1.0 {
+    if lens.optical_vignette_scale != 1.0 && !lens.realistic_lens {
         range(
             lens.optical_vignette_scale,
             0.0,
@@ -195,7 +210,7 @@ pub fn camera_channels(spec: &CameraSpec<'_>) -> Result<Value, String> {
             channel("float", json!(lens.optical_vignette_scale)),
         );
     }
-    if lens.seidel_aberrations {
+    if lens.seidel_aberrations && !lens.realistic_lens {
         channels.insert("seidelAberrations".into(), channel("bool", json!(true)));
     }
     for (value, name, channel_name) in [
@@ -208,11 +223,13 @@ pub fn camera_channels(spec: &CameraSpec<'_>) -> Result<Value, String> {
         (lens.astigmatism, "astigmatism", "astigmatism"),
         (lens.field_curvature, "field curvature", "fieldCurvature"),
     ] {
-        if value != 0.0 {
+        if value != 0.0 && !lens.realistic_lens {
             range(value, -1.0, 1.0, name)?;
             channels.insert(channel_name.into(), channel("float", json!(value)));
         }
     }
+
+    insert_realistic_lens(&mut channels, &lens);
 
     let (near, far) = if spec.clipping { view.clip } else { (0.0, 0.0) };
     channels.insert("nearClipDepth".into(), channel("float", json!(near)));
@@ -410,6 +427,7 @@ mod tests {
             coma: 0.3,
             astigmatism: -0.4,
             field_curvature: 0.5,
+            ..LensShape::default()
         };
         let channels = camera_channels(&s).expect("translate");
         assert_eq!(channels["apertureAspect"]["v"], 1.5);

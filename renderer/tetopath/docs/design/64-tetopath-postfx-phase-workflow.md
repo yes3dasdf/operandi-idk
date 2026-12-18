@@ -585,4 +585,4 @@ the OV6 "GPU post layers" row in `design/34`'s remaining-items table is marked
 done as a cross-reference only — this doc owns post-fx, doc 34 owns the GPU
 workstreams themselves. PF9+ is reserved for newly discovered postfx work; the
 rest of the imager (PC1 blur/sharpen, PC2 white balance/curve, and PC3 LUT are
-landed; fog remains) stays with `design/14 §5`.
+landed; fog landed with PC4) stays with `design/14 §5`.

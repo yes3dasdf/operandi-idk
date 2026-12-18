@@ -511,6 +511,23 @@ images after dicing the mesh. Packet tests cover the channels and link, the
 clamp refusal, the image note and an undisplaced material. **This completes
 M2.**
 
+**M2 image-displacement and specular-texture slice (landed 2026-12-13).**
+A plain image height on Displacement (through `LUMA`, no Low/High remap)
+now bakes in tetopath at plan time: the plan loads the displacement image
+into its image table before the bake (deduped by authored path on the full
+load, which now includes the displacement texture), and the packet writes
+the image as a linear `TexImage` on `displacement` with the Displacement
+Distance as the amount. tetopath reads the image's red channel where the
+tree reads brightness, so a greyscale height map is exact and the report
+states the reading; a remapped, gamma'd or layered image height is refused
+with its reason. The same slice folds a Checker/Noise amount on Specular
+Ior Level zone by zone through `specular_reflectance` and links it into
+tetopath's `specular` channel (a noise blending amounts over 50 %
+interpolates in F0, stated in the report); an image there still keeps the
+constant F0. Packet tests cover both channels and links; tetopath's
+`material_smoke` covers the image bake (image in the plan table, vertices
+moved against an undisplaced control).
+
 **M2 light slice (landed 2026-12-03).** Lights are written in the physical
 quantity tetopath samples, so a scene lights the same way in both engines:
 point and spot `strength / 4π` (radiant intensity), area

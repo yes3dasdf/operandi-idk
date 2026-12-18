@@ -92,7 +92,9 @@ dedicated info-channel kernel is the split trigger, not the starting point.
   AOV selects what that transport writes.
 - **AOV seam.** `beauty` is always written. `normal`, `depth`, `material`, and
   `albedo` are optional first-hit buffers (`07-render-passes.md`,
-  `../design/06-aov-pass-plan.md`). Only beauty enters the post stack.
+  `../design/06-aov-pass-plan.md`). `motion` (P4) and `position` (PC7) are
+  host-resolved from the depth plane and enter the guide view, not the film
+  slots. Only beauty enters the post stack.
 - **CPU reference path.** Every GPU stage has a scalar CPU mirror in
   `src/core/reference/`; parity tests compare per-stage outputs against
   deterministic test scenes (self-contained suites, no vendor input used).

@@ -32,6 +32,13 @@ struct OtSession {
   // bar and "sample N of M" read.
   std::string last_denoise;
   bool have_denoise = false;
+  std::string last_fog;
+  bool have_fog = false;
+  std::string last_light_votes;
+  bool have_light_votes = false;
+  // Buffer behind OtStatus.light_votes (the formatted summary cannot
+  // point into the by-value status like the other fields).
+  std::string light_votes_text;
   int last_pass = 0;
   int last_passes = 0;
   bool have_pass = false;
@@ -62,7 +69,8 @@ int map_state(tetopath::SupervisorState state) {
   return OT_STATE_IDLE;
 }
 
-OtStatus map_status(const tetopath::SupervisorStatus& status) {
+OtStatus map_status(OtSession* session,
+                    const tetopath::SupervisorStatus& status) {
   OtStatus out{};
   out.state = map_state(status.state);
   out.generation = status.generation;
@@ -73,6 +81,25 @@ OtStatus map_status(const tetopath::SupervisorStatus& status) {
   out.scene_reused = status.scene_reused ? 1 : 0;
   out.plan_reused = status.plan_reused ? 1 : 0;
   out.denoise = status.denoise.c_str();
+  out.fog = status.fog.c_str();
+  // S1 light votes (v6): stats are filled on kDone; uniform sampling
+  // (or a generation too small for votes) stays empty so the host
+  // shows nothing. Formatted into the session buffer because the
+  // other fields point into the by-value status.
+  const tetopath::RenderStats& stats = status.stats;
+  if (stats.light_sampling == "ai" && stats.light_vote_updates > 0) {
+    session->light_votes_text =
+        "ai: " + std::to_string(stats.light_vote_updates) +
+        " updates, " + std::to_string(stats.light_vote_observations) +
+        " observations";
+    if (stats.light_vote_dropped > 0) {
+      session->light_votes_text +=
+          ", " + std::to_string(stats.light_vote_dropped) + " dropped";
+    }
+  } else {
+    session->light_votes_text.clear();
+  }
+  out.light_votes = session->light_votes_text.c_str();
   return out;
 }
 
@@ -135,21 +162,30 @@ OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
           const bool denoise_changed =
               !session->have_denoise ||
               session->last_denoise != status.denoise;
+          const bool fog_changed =
+              !session->have_fog || session->last_fog != status.fog;
           const bool pass_changed =
               !session->have_pass || session->last_pass != status.pass ||
               session->last_passes != status.passes;
-          if (denoise_changed || pass_changed) {
+          const OtStatus mapped = map_status(session, status);
+          const bool light_changed =
+              !session->have_light_votes ||
+              session->last_light_votes != session->light_votes_text;
+          if (denoise_changed || fog_changed || light_changed || pass_changed) {
             session->have_denoise = true;
             session->last_denoise = status.denoise;
+            session->have_fog = true;
+            session->last_fog = status.fog;
+            session->have_light_votes = true;
+            session->last_light_votes = session->light_votes_text;
             session->have_pass = true;
             session->last_pass = status.pass;
             session->last_passes = status.passes;
-            const OtStatus mapped = map_status(status);
             session->cb.on_status(session->cb.user, &mapped);
           }
         },
         [session](tetopath::SupervisorStatus status) {
-          const OtStatus mapped = map_status(status);
+          const OtStatus mapped = map_status(session, status);
           session->cb.on_status(session->cb.user, &mapped);
         },
         [session](const tetopath::RenderResult& result) {

@@ -185,6 +185,38 @@ const std::vector<KnobDef>& build_catalog() {
         "Keep training after warm-up. The reference product defaults this off "
         "because online updates are unstable and can shift colour.";
 
+    // Light importance sampling (docs/design/43 §4, S1). The "AI light" half
+    // is statistics, not a network: observed per-light contribution luminance
+    // feeds an EMA and the sampling CDF. `uniform` keeps the historical power
+    // table and is the default; below kLightVoteMinLights both modes are
+    // byte-identical.
+    KnobDef& light_sampling = add("light.sampling", "Light sampling",
+                                  "Lighting", KnobKind::kEnum);
+    light_sampling.options = {"uniform", "ai"};
+    light_sampling.default_value = cstring("uniform");
+    light_sampling.help =
+        "uniform keeps the power CDF; ai folds observed per-light contribution "
+        "luminance into the sampling CDF. Below 16 lights the two modes are "
+        "byte-identical.";
+
+    KnobDef& light_update = add("light.ai_update", "AI light updates",
+                                "Lighting", KnobKind::kBool);
+    light_update.default_value = cbool(true);
+    light_update.help =
+        "Keep rebuilding the ai vote CDF from each batch after the warm-up; "
+        "off freezes it after the first rebuild. Inert when light.sampling "
+        "is uniform.";
+
+    KnobDef& light_strength = add("light.ai_update_strength",
+                                  "AI light update strength", "Lighting",
+                                  KnobKind::kPercent);
+    light_strength.min = 0.01;
+    light_strength.max = 1.0;
+    light_strength.step = 0.01;
+    light_strength.default_value = cpercent(0.25);
+    light_strength.help =
+        "EMA weight of one batch's observations; smaller is more stable.";
+
     KnobDef& gi = add("giClamp", "GI clamp", "GI", KnobKind::kBool);
     gi.default_value = cbool(false);
     gi.help = "Clamp indirect radiance per sample.";
@@ -197,6 +229,16 @@ const std::vector<KnobDef>& build_catalog() {
     gi_value.default_value = cfloat(1.0);
     gi_value.help = "Indirect radiance clamp magnitude.";
 
+    KnobDef& firefly =
+        add("clampFirefly", "Firefly clamp", "GI", KnobKind::kFloat);
+    firefly.min = 0.0;
+    firefly.max = 1000.0;
+    firefly.step = 0.1;
+    firefly.default_value = cfloat(0.0);
+    firefly.help =
+        "Absolute linear luminance ceiling per path sample; 0 disables it. "
+        "Distinct from the indirect-only GI clamp.";
+
     KnobDef& exposure =
         add("exposure", "Exposure", "Film", KnobKind::kFloat);
     exposure.min = 0.05;
@@ -206,7 +248,7 @@ const std::vector<KnobDef>& build_catalog() {
     exposure.help = "Linear multiplier before display.";
 
     KnobDef& display = add("display", "Display", "Film", KnobKind::kEnum);
-    display.options = {"sRGB", "ACES", "Linear"};
+    display.options = {"sRGB", "ACES", "Linear", "sRGB709", "Filmic", "AgX"};
     display.default_value = cstring("sRGB");
     display.help = "Display transform applied to the beauty pass.";
 

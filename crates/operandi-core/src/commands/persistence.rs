@@ -19,7 +19,121 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = TETOPATH_GRAPH_VERSION;
+const CURRENT_VERSION: u32 = POST_EXTRAS_VERSION;
+/// Version 105: the Render item's HotPixels and Clamp layers and the
+/// extra Bloom/Glare knobs (spread overrides, spectral glow, film-size
+/// scaling, glare angle blur). Defaults keep the older number and packet.
+const POST_EXTRAS_VERSION: u32 = 105;
+fn has_v105_post_extras(scene: &Scene) -> bool {
+    use crate::post_effects::{Bloom, Clamp, Glare, HotPixels};
+    let p = &scene.render.post;
+    let bb = Bloom::default();
+    let gb = Glare::default();
+    p.hot_pixels != HotPixels::default()
+        || p.clamp != Clamp::default()
+        || p.bloom.spread_start != bb.spread_start
+        || p.bloom.spread_end != bb.spread_end
+        || p.bloom.spectral_intensity != bb.spectral_intensity
+        || p.bloom.spectral_shift != bb.spectral_shift
+        || p.bloom.scale_with_film_size != bb.scale_with_film_size
+        || p.glare.spread_start != gb.spread_start
+        || p.glare.spread_end != gb.spread_end
+        || p.glare.spectral_intensity != gb.spectral_intensity
+        || p.glare.spectral_shift != gb.spectral_shift
+        || p.glare.scale_with_film_size != gb.scale_with_film_size
+        || p.glare.angle_blur != gb.angle_blur
+}
+/// Version 104: the Render item's `.cube` LUT post layer (PFX-5).
+const LUT_POST_VERSION: u32 = 104;
+fn has_v104_lut(scene: &Scene) -> bool {
+    scene.render.post.lut != crate::post_effects::Lut::default()
+}
+/// Version 103: the Render item's Curve control-point lists (PFX-4).
+const CURVE_POINTS_VERSION: u32 = 103;
+fn has_v103_curve_points(scene: &Scene) -> bool {
+    let p = &scene.render.post;
+    !(p.curve_points.is_empty()
+        && p.curve_red.is_empty()
+        && p.curve_green.is_empty()
+        && p.curve_blue.is_empty()
+        && p.curve_hue.is_empty())
+}
+/// Version 102: the Render item's provisional Warp RGB post layer (PFX-3).
+const WARP_RGB_VERSION: u32 = 102;
+fn has_v102_warp_rgb(scene: &Scene) -> bool {
+    scene.render.post.warp_rgb != crate::post_effects::WarpRgb::default()
+}
+/// Version 101: the Render item's denoise method and knobs (PFX-2).
+const DENOISE_SETTINGS_VERSION: u32 = 101;
+fn has_v101_denoise_settings(scene: &Scene) -> bool {
+    scene.render.denoise_settings != crate::post_effects::DenoiseSettings::default()
+}
+/// Version 100: the Render item's Lens Flare post rows (tetopath PF4).
+/// An older build would refuse the unknown fields; a render item with the
+/// flare at its defaults keeps its older number.
+const LENS_FLARE_VERSION: u32 = 100;
+fn has_v100_lens_flare(scene: &Scene) -> bool {
+    let base = crate::post_effects::PostEffects::default();
+    scene.render.post.lens_flare != base.lens_flare
+}
+/// Version 99: the Render item's remaining tetopath grading post rows
+/// (blur, sharpen, white balance and curve; tetopath PC1/PC2/PC8). An
+/// older build would refuse the unknown fields; a render item at their
+/// identity defaults keeps its older number.
+const POST_GRADE_VERSION: u32 = 99;
+fn has_v99_post_rows(scene: &Scene) -> bool {
+    let base = crate::post_effects::PostEffects::default();
+    let p = &scene.render.post;
+    p.blur_sigma != base.blur_sigma
+        || p.blur_max_radius != base.blur_max_radius
+        || p.sharpen_amount != base.sharpen_amount
+        || p.sharpen_sigma != base.sharpen_sigma
+        || p.sharpen_threshold != base.sharpen_threshold
+        || p.white_balance_mode != base.white_balance_mode
+        || p.white_balance_color != base.white_balance_color
+        || p.white_balance_strength != base.white_balance_strength
+        || p.curve_exposure != base.curve_exposure
+        || p.curve_contrast != base.curve_contrast
+        || p.curve_saturation != base.curve_saturation
+        || p.curve_rgb != base.curve_rgb
+}
+/// Version 98: the Render item's tetopath light rows (light sampling
+/// votes, AI update switch/strength, firefly clamp; design/43 S1). An
+/// older build would refuse the unknown fields; a render item at their
+/// defaults keeps its older number.
+const LIGHT_SAMPLING_VERSION: u32 = 98;
+fn has_v98_light_rows(scene: &Scene) -> bool {
+    let base = crate::render_settings::RenderSettings::default();
+    let r = &scene.render;
+    r.light_sampling != base.light_sampling
+        || r.light_ai_update != base.light_ai_update
+        || r.light_ai_update_strength != base.light_ai_update_strength
+        || r.clamp_firefly != base.clamp_firefly
+}
+/// Version 97: the realistic-lens camera rows (glass preset tracing) and
+/// the tetopath-native post rows (chromatic aberration, vignette and
+/// depth-aware fog). An older build would refuse the unknown fields; a
+/// camera/render item at their defaults keeps its older number.
+const REALISTIC_POST_VERSION: u32 = 97;
+fn has_v97_realistic_post(scene: &Scene) -> bool {
+    let cam_base = crate::camera_light::CameraSettings::default();
+    let camera_rows = scene
+        .items
+        .iter()
+        .filter_map(|i| i.camera.as_ref())
+        .any(|c| {
+            c.realistic_lens != cam_base.realistic_lens || c.lens_preset != cam_base.lens_preset
+        });
+    let p = &scene.render.post;
+    let post_rows = p.chroma_amount != 0.0
+        || p.vignette_strength != 0.0
+        || p.fog_density != 0.0
+        || p.fog_start != 0.0
+        || p.fog_color != [0.5, 0.5, 0.5]
+        || p.fog_height != 0.0
+        || p.fog_height_falloff != 0.0;
+    camera_rows || post_rows
+}
 /// Version 96: Node Materials kept as tetopath-native graphs (items and
 /// links in the `.mrx` shape). An older build would show the layer with an
 /// empty graph, so it refuses the file instead.
@@ -932,7 +1046,25 @@ fn native_version(
     preset: Option<&crate::preset::PresetHeader>,
     has_graphs: bool,
 ) -> u32 {
-    if has_v96_tetographs(scene) {
+    if has_v105_post_extras(scene) {
+        POST_EXTRAS_VERSION
+    } else if has_v104_lut(scene) {
+        LUT_POST_VERSION
+    } else if has_v103_curve_points(scene) {
+        CURVE_POINTS_VERSION
+    } else if has_v102_warp_rgb(scene) {
+        WARP_RGB_VERSION
+    } else if has_v101_denoise_settings(scene) {
+        DENOISE_SETTINGS_VERSION
+    } else if has_v100_lens_flare(scene) {
+        LENS_FLARE_VERSION
+    } else if has_v99_post_rows(scene) {
+        POST_GRADE_VERSION
+    } else if has_v98_light_rows(scene) {
+        LIGHT_SAMPLING_VERSION
+    } else if has_v97_realistic_post(scene) {
+        REALISTIC_POST_VERSION
+    } else if has_v96_tetographs(scene) {
         TETOPATH_GRAPH_VERSION
     } else if has_v95_light_extras(scene) {
         LIGHT_EXTRAS_VERSION
@@ -1476,6 +1608,37 @@ fn decode_document(
 /// Refuses a file that says it is older than the features it holds
 /// (versions 52, 55 and 76 onwards; decode_document checks the rest).
 fn check_newer_features(doc: &Document) -> Result<()> {
+    if doc.version < POST_EXTRAS_VERSION && has_v105_post_extras(&doc.scene) {
+        return Err(
+            "Hot Pixels, Clamp and the extra Bloom/Glare rows require native version 105".into(),
+        );
+    }
+    if doc.version < LUT_POST_VERSION && has_v104_lut(&doc.scene) {
+        return Err("The LUT post layer requires native version 104".into());
+    }
+    if doc.version < CURVE_POINTS_VERSION && has_v103_curve_points(&doc.scene) {
+        return Err("Curve control-point lists require native version 103".into());
+    }
+    if doc.version < WARP_RGB_VERSION && has_v102_warp_rgb(&doc.scene) {
+        return Err("Warp RGB requires native version 102".into());
+    }
+    if doc.version < DENOISE_SETTINGS_VERSION && has_v101_denoise_settings(&doc.scene) {
+        return Err("Denoise method and knobs require native version 101".into());
+    }
+    if doc.version < LENS_FLARE_VERSION && has_v100_lens_flare(&doc.scene) {
+        return Err("Lens Flare settings require native version 100".into());
+    }
+    if doc.version < POST_GRADE_VERSION && has_v99_post_rows(&doc.scene) {
+        return Err(
+            "Blur, sharpen, white balance and curve settings require native version 99".into(),
+        );
+    }
+    if doc.version < LIGHT_SAMPLING_VERSION && has_v98_light_rows(&doc.scene) {
+        return Err("Light sampling settings require native version 98".into());
+    }
+    if doc.version < REALISTIC_POST_VERSION && has_v97_realistic_post(&doc.scene) {
+        return Err("Realistic lens and tetopath post settings require native version 97".into());
+    }
     if doc.version < MATERIAL_VALUE_OUTPUTS_VERSION && has_v52_material_values(&doc.scene) {
         return Err("Material-value Render Outputs require native version 52".into());
     }

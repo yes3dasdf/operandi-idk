@@ -18,6 +18,10 @@ pub struct MaterialTarget {
     /// Target face indices: the selection in selection order, or every
     /// surface polygon in index order when nothing is selected.
     faces: Vec<u32>,
+    /// The SDF item whose material tag is targeted, when the active item
+    /// is an SDF (its material is one tag for the whole surface, so
+    /// there are no faces to tag).
+    sdf_item: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialAssignment {
@@ -44,6 +48,16 @@ impl Editor {
             .active()
             .filter(|i| self.scene.shows(i))
             .ok_or("Select a visible mesh before Set Material")?;
+        // An SDF item's material is its one tag: the same dialog names it
+        // (the maintainer, 2026-12-10), ready to edit in the Node View.
+        if item.sdf.is_some() {
+            return Ok(MaterialTarget {
+                document: self.identities.document_token(),
+                scene: self.scene.clone(),
+                faces: Vec::new(),
+                sdf_item: Some(item.id),
+            });
+        }
         let faces = crate::tag_target_faces_in(&item.mesh, &self.scene.selection);
         // A Vertex or Edge selection tags no polygon but still creates the
         // material (decided Q-SM-01).
@@ -64,9 +78,18 @@ impl Editor {
             document: self.identities.document_token(),
             scene: self.scene.clone(),
             faces,
+            sdf_item: None,
         })
     }
     pub fn common_material(target: &MaterialTarget) -> Option<String> {
+        if let Some(id) = target.sdf_item {
+            let tag = target.scene.item(id)?.sdf.as_ref()?.material.trim();
+            return Some(if crate::material::is_default_name(tag) {
+                crate::material::DEFAULT_MATERIAL.to_owned()
+            } else {
+                tag.to_owned()
+            });
+        }
         let mesh = &target.scene.active()?.mesh;
         let mut names = target
             .faces
@@ -105,7 +128,8 @@ impl Editor {
         };
         let item = target.scene.active().ok_or("Select a mesh")?;
         let selected = &target.faces;
-        if !default {
+        let sdf_id = target.sdf_item;
+        if !default && sdf_id.is_none() {
             // A new name creates the tag; an existing one must be unambiguous.
             let ambiguous = item.mesh.faces.iter().enumerate().any(|(i, f)| {
                 !selected.contains(&(i as u32))
@@ -132,10 +156,21 @@ impl Editor {
                 materials.insert(key.to_owned(), material.clone());
             }
         }
-        let tags_unchanged = selected.iter().all(|&f| {
-            let face = &item.mesh.faces[f as usize];
-            face.material == tag && face.material_label == label
-        });
+        let tags_unchanged = if let Some(id) = sdf_id {
+            // The SDF's one tag (an empty/default name is the Default).
+            let current = target
+                .scene
+                .item(id)
+                .and_then(|i| i.sdf.as_ref())
+                .map(|s| s.material.trim().to_owned())
+                .unwrap_or_default();
+            (tag.is_empty() && crate::material::is_default_name(&current)) || current == tag
+        } else {
+            selected.iter().all(|&f| {
+                let face = &item.mesh.faces[f as usize];
+                face.material == tag && face.material_label == label
+            })
+        };
         // The material is created even when no polygon is tagged (a Vertex or
         // Edge selection, Q-SM-01): only an existing material is a no-op.
         let exists = self.scene.shader_tree.material_for_tag(key).is_some();
@@ -162,11 +197,22 @@ impl Editor {
             return Err(e);
         }
         if !tags_unchanged {
-            let mesh = &mut self.scene.active_mut().ok_or("Select a mesh")?.mesh;
-            for &f in selected {
-                let face = &mut mesh.faces[f as usize];
-                face.material = tag.clone();
-                face.material_label = label.clone();
+            if let Some(id) = sdf_id {
+                let sdf = &mut self
+                    .scene
+                    .item_mut(id)
+                    .ok_or("Select an SDF item")?
+                    .sdf
+                    .as_mut()
+                    .ok_or("Select an SDF item")?;
+                sdf.material = tag.clone();
+            } else {
+                let mesh = &mut self.scene.active_mut().ok_or("Select a mesh")?.mesh;
+                for &f in selected {
+                    let face = &mut mesh.faces[f as usize];
+                    face.material = tag.clone();
+                    face.material_label = label.clone();
+                }
             }
         }
         if let Err(e) = self

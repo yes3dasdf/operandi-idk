@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "tetopath/demo.h"
+#include "tetopath/image.h"
 #include "tetopath/material.h"
 #include "tetopath/plan.h"
 #include "tetopath/render.h"
@@ -1823,6 +1824,61 @@ int main() {
                   pp.meshes[0].mesh->tris[i].v0)
                      .len();
       ok(moved > 1e-4, "displacement moves the baked vertices");
+    }
+
+    // Image displacement: a TexImage height linked straight into
+    // `displacement` resolves, its image loads into the plan table before
+    // the bake, and the baked vertices move like a procedural height's.
+    {
+      const char* height_path = "tests/displacement_height_tmp.ppm";
+      unsigned char white[4 * 4 * 3];
+      for (auto& byte : white) byte = 255;
+      std::string write_err;
+      ok(write_ppm(height_path, 4, 4, white, &write_err),
+         "image displacement heightmap writes");
+      Scene img = make_h_scene();
+      remove_links_to(img, 5, "displacement");
+      auto& tex = img.add(14, "TexImage", "height");
+      tex.channel("file") = cstr(height_path);
+      tex.channel("wrap") = cstr("Repeat");
+      tex.channel("colorSpace") = cstr("Linear");
+      tex.channel("projection") = cstr("UV");
+      Link il;
+      il.from = {14, "output"};
+      il.to = {5, "displacement"};
+      img.links.push_back(il);
+      img.get(5)->channel("displacementAmount") = cflt(0.05);
+      img.get(5)->channel("displacementZero") = cflt(0.5);
+      rebuild(img);
+      EnginePlan ip;
+      std::string ierr;
+      ok(build(img, &ip, &ierr), "image displacement builds");
+      ok(ip.meshes.size() == 1, "image displacement mesh loads");
+      const PlanMaterial& im = ip.materials[ip.meshes[0].material];
+      ok(im.displacement_texture.kind == kTextureImage,
+         "displacement texture is TexImage");
+      ok(im.displacement_texture.image >= 0 &&
+             im.displacement_texture.image < int(ip.images.size()),
+         "the displacement image is in the plan table");
+      ok(ip.images[im.displacement_texture.image].path == height_path,
+         "the plan image records its authored path");
+      // Undisplaced control: the same scene with no displacement link.
+      Scene plain = make_h_scene();
+      remove_links_to(plain, 5, "displacement");
+      rebuild(plain);
+      EnginePlan pp;
+      std::string perr;
+      ok(build(plain, &pp, &perr), "undisplaced control builds again");
+      ok(ip.meshes[0].mesh->tris.size() == pp.meshes[0].mesh->tris.size(),
+         "image displacement keeps the triangle count");
+      double moved = 0.0;
+      for (size_t i = 0; i < ip.meshes[0].mesh->tris.size(); ++i)
+        moved += (ip.meshes[0].mesh->tris[i].v0 -
+                  pp.meshes[0].mesh->tris[i].v0)
+                     .len();
+      // Height 1.0, zero 0.5, amount 0.05: every vertex moves 0.025 m.
+      ok(moved > 1e-4, "image displacement moves the baked vertices");
+      std::remove(height_path);
     }
 
     // Seam regression: the bake samples each corner with its own UV and

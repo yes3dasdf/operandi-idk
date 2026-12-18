@@ -2,7 +2,21 @@
 
 One-screen queue. Scope, contracts, and decisions live in the owning design
 page (`design/32` for integration, `design/33` for import, `design/34` for the
-render-core overhaul); this page only tracks order and status.
+render-core overhaul); this page only tracks order and status. Landed entries
+stay as the record; **the open queue is this list, not the checkboxes below.**
+
+## Open queue at a glance
+
+Ordered; each line starts only when its scope/decision is written.
+
+**Renderer polish (Phase C residual — resume here)**
+1. **Viewport picker app wiring** — the PC8 core helper
+   (`pick_white_point`) landed; clicking a render-view pixel to write the
+   manual WhiteBalance `color` channel is the remaining piece.
+
+**Then, in the existing queue order:** OV5
+OSL runtime follow-ups → NV5+ app cutover → host-shader P6/P7 → polygon editor
+P2–P7 → decision-gated I3/I5/I6/I7. Kernel/compiler landed logs are below.
 
 ## Kernel (top of queue)
 
@@ -166,9 +180,8 @@ overhaul. Do these in order, with interleaved measurements from
       mrx export follow; `post_smoke` pins the kernel contract
       (radius/truncation, symmetry, energy, constant-frame preservation, step
       contrast, threshold suppression) plus parse/default/duplicate/range
-      gates. Residual Phase C work: white balance auto/picker, control-point
-      RGB curve and hue curve, LUT, depth-aware fog,
-      display-transform variants, and the firefly clamp.
+      gates. Residual Phase C work: white balance auto/picker and the
+      control-point RGB/hue curves.
 - [x] **PC2 — grading layers: white balance + curve** (2026-11-09,
       `design/14` §5): `WhiteBalance` follows `Sharpen` and takes the manual
       linear-light white point (`color`); the chosen color maps exactly to
@@ -182,8 +195,7 @@ overhaul. Do these in order, with interleaved measurements from
       `post_smoke` pins the gain/stop/contrast/saturation/gamma helpers,
       parse/default/duplicate/range gates, bit-identical defaults, and the
       white-point/step-edge pixel cases. Residual Phase C work: white balance
-      auto and viewport picker, control-point RGB curve and hue curve,
-      depth-aware fog, display-transform variants, and the firefly clamp.
+      auto and viewport picker, and the control-point RGB/hue curves.
 - [x] **PC3 — `.cube` LUT layer** (2026-11-09, `design/14` §5): `Lut` follows
       `Curve` and before exposure/tonemap. The host reader accepts the
       Resolve/Iridas text form (`TITLE`, `DOMAIN_MIN`/`DOMAIN_MAX`, and
@@ -197,10 +209,79 @@ overhaul. Do these in order, with interleaved measurements from
       export follow; `post_smoke` pins 1D/3D interpolation, domain mapping,
       reader rejections, duplicate/missing/range gates, amount-0 identity, and
       the 0/2 ramp pixel case.
-- [ ] **Phase C paused** (2026-11-09): paused after PC3 to work on the OSL/MSL
-      compiler (`design/osomsl.md`). Resume at the depth-aware `Fog` contract,
-      then the remaining items above. PC1/PC2/PC3 and their gates stay landed;
-      no Phase C work is in flight.
+- [x] **Phase C paused after PC3** (2026-11-09): paused to work on the OSL/MSL
+      compiler (`design/osomsl.md`). **Resumed 2026-12-08 with PC4 (`Fog`),
+      PC5 (display variants), PC6 (firefly clamp) and PC7 (fog height
+      falloff)**; PC1–PC7 and their gates stay landed. Remaining at that
+      point: white-balance auto/picker and the control-point RGB/hue curve
+      (landed as PC8 below).
+- [x] **PC5 — display variants** (2026-12-08, `design/14` §5): `sRGB709` (exact
+      piecewise IEC), `Filmic` (Hable fit, W = 11.2) and `AgX` (published
+      transform with Rec.2020 inset/outset and the default contrast curve) join
+      `Linear`/`sRGB`/`ACES`. Host-only: `gpu_display_eligible` refuses the
+      device `display_film` handoff so no transform is silently substituted;
+      CLI, settings enum and the app display cycle accept all six names.
+      `post_smoke` pins canonical parsing, per-transform anchors and
+      monotonicity; `settings_smoke` pins the enum options; `supervisor_smoke`
+      pins the host-only handoff gate. Device mirroring is a later slice.
+- [x] **PC4 — depth-aware `Fog` v1** (2026-12-08, `design/14` §5): linear-light
+      distance fog after `Lut`, reading the display stage's depth guide.
+      `T = exp(-density · max(0, depth - start))`, film blended toward the
+      in-scatter `color`; a depth-0 background pixel is unfogged. Disabled,
+      `density = 0`, and a missing/mismatched guide are exact identities, with
+      the last named in the post status. Host-only (`gpu_display_eligible`
+      rejects it), and the supervisor requests the depth AOV for Fog even when
+      denoise is off; the live file-save path refuses a Fog frame without a
+      depth pass instead of shipping a no-op. `post_smoke` pins
+      parse/default/duplicate/range gates, the background rule, distance
+      monotonicity, the color blend and the named identities; `outstage_smoke`
+      pins the depth requirement and the TGA output. Height falloff waits for a
+      world-position plane.
+- [x] **PC6 — transport firefly clamp** (2026-12-08, `design/14` §5,
+      `design/22`): `KernelSettings.clampFirefly` is an absolute Rec.709
+      luminance ceiling applied once per completed path sample, after the
+      volume composite and before the finite guard; RGB is scaled by the same
+      factor so hue is preserved. It is deliberately distinct from `giClamp`,
+      which bounds each indirect per-channel contribution. The value rides the
+      reserved `Frame.transport.w` lane, so the Frame layout and contract
+      version are unchanged. `0` disables it and is bit-identical; the knob is
+      opt-in until the doc-22 equal-time measurement lands. `settings_smoke`
+      pins the catalog default/range/reset; `gpu_parity` pins the off identity,
+      CPU/Metal parity, the threshold-bound mean envelope, and mean
+      monotonicity in the threshold.
+- [x] **PC7 — fog height falloff** (2026-12-08, `design/14` §5): a host-resolved
+      `position` AOV (primary hit world position reconstructed from the depth
+      plane and camera basis, exactly like `motion`) supplies the height that
+      `Fog` was missing. `height` is the world-Y base and `heightFalloff > 0`
+      scales the distance fog by `exp(-(hitY - height) / H)`; `0` is the exact
+      PC4 distance identity and a missing position plane is a named identity,
+      not a screen-space guess. The supervisor requests `position` whenever
+      height falloff is on (depth is already requested), `outstage` refuses a
+      height-fogged frame without it, and `gpu_display_eligible` still rejects
+      Fog so the device chain stays byte-identical when absent. `post_smoke`
+      pins parse/range/default gates, height monotonicity at equal depth, the
+      falloff-0 identity and the missing-plane status; `aov_smoke` and
+      `gpu_parity` pin the host-resolved plane and CPU/Metal parity.
+- [x] **PC8 — imager authoring surface** (2026-12-09, `design/14` §5,
+      `design/05` §2/§3): `WhiteBalance` gains `mode = manual|auto` (default
+      manual = PC2 behaviour) and `strength` 0..1. Auto is a grey-world
+      estimate over the film at the WhiteBalance slot: channel means map to
+      their Rec.709 luma (brightness preserved), gains raised to `strength`;
+      a neutral/zero frame is a named identity in
+      `PostWorkspace::white_balance_status`. `pick_white_point` is the core
+      picker seam (neighbourhood average → manual `color`); the viewport
+      app wiring remains open. `Curve` gains control-point string channels
+      `points` (master), `redPoints`/`greenPoints`/`bluePoints`, and
+      `huePoints` (hue degrees → shift degrees): `"x,y x,y ..."` text, ≤32
+      points, strictly increasing x, piecewise-linear with flat
+      extrapolation, empty = identity, running after saturation and before
+      the `rgbCurve` power; the hue shift uses a scale-free HSL walk so HDR
+      scale and achromatic pixels are preserved. Both layers stay host-only
+      (`gpu_display_eligible` already rejects them), so the device chain is
+      byte-identical when absent. `post_smoke` pins auto gains/strength and
+      named identities, picker clipping/degenerates, point parse/range/
+      monotonicity/cap gates, curve evaluation, hue rotation/round-trip,
+      and bit-identical defaults.
 - [x] **LT1 — path-budget control** (2026-11-02): `maxDiffuseDepth`,
       `maxGlossyDepth`, `maxSpecularDepth` (`-1` inherits `maxDepth`) and
       `pathTerminationPower`. `Frame` grew 384 → 416 B through the four-file
@@ -227,9 +308,25 @@ overhaul. Do these in order, with interleaved measurements from
       producer still counts, and the CPU oracle ignores votes
       bit-identically (`gpu_parity` 989 checks). The reference shell exposes
       Vote strength/cap and shows the lifetime total. Detail: `design/58` §2.
-- [ ] **LT3 — AI-light votes** (`design/43` S1, unchanged owner): per-light
-      importance votes over gathered radiance; reuse LT2's append-only
-      binding discipline when it lands.
+- [x] **LT3 — AI-light votes** (`design/43` S1, unchanged owner): per-light
+      importance votes over gathered radiance; LT2's append-only binding
+      discipline reused via the consolidated argument buffer (ids 71/72).
+      2026-12-08: **S1a landed** — portable bounded `(light, qlum)` vote ring,
+      float EMA + prefix-sum CDF (`include/tetopath/light_votes.h`), observed
+      NEE-contribution metric, three knobs (`light.sampling` default `uniform`,
+      `light.ai_update`, `light.ai_update_strength`), CPU oracle update between
+      the 4-spp warm-up and the query phase, `RenderStats` counters, and the
+      `lighting_smoke` unit/threshold/render gates. Default `uniform` is
+      byte-identical and scenes below 16 lights are identical in both modes.
+      2026-12-12: **S1b landed** — Metal transport ring writes after NEE, the
+      host folds each batch's ring into the EMA and rebuilds the CDF between
+      serialized batches (no separate update kernel: the resolve+wait per
+      `ai` pass is the synchronization point; `design/43` §4.4 S1b note),
+      repeated rebuilds each `kLightVoteBatchSpp` batch while
+      `light.ai_update` is on and a freeze after the first rebuild with it
+      off, CLI `bench`/`render` no longer force `ai` to the CPU oracle, and
+      `gpu_parity` ai gates at 8 spp (one rebuild), 16 spp (three, both
+      transports) and frozen. Detail: `design/43` §4.4.
 - [ ] **OV5 — OSL runtime** (deferred to last, after OV6; `design/29`,
       `design/34` §4 OV5): linked MSL, closure packet, SDF fast path, fused
       Stage A; a wavefront shade queue only for a measured `trace()` case.
@@ -701,9 +798,9 @@ overhaul. Do these in order, with interleaved measurements from
       removed by leaf-order emission, AS reuse keyed by a position hash,
       HW-vs-SW traversal + AS-reuse cases in `gpu_parity` (672 checks).
       Detail: `design/34` §4.0, §4 OV1.
-- [ ] **OV4–OV6** — see **Kernel (top of queue)** above for the ordered
-      kernel work. OV6/R1 display handoff landed 2026-11-03 (`design/34`
-      §4.0h); GPU post layers landed with PF6/PF8 (`design/64`), so region
+- [ ] **OV4–OV6 residual** — see **Kernel (top of queue)** above for the
+      ordered kernel work. OV6/R1 display handoff landed 2026-11-03 (`design/34`
+      §4.0h) and GPU post layers landed with PF6/PF8 (`design/64`); only region
       rendering and GPU AOV resolve remain.
       Detail: `design/34` §4.
 

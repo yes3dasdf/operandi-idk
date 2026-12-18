@@ -3,6 +3,7 @@
 #include <cctype>
 #include <vector>
 
+#include "tetopath/atrous.h"
 #include "tetopath/exr.h"
 #include "tetopath/post.h"
 #include "tetopath/render.h"
@@ -72,6 +73,8 @@ bool write_data_pass(const RenderFrame& frame, const AovPass& pass,
       }
       return write_exr_rgb(pass.path, w, h, rgb, err);
     }
+    case kAovPosition:
+      return write_exr_rgb(pass.path, w, h, aovs.position, err);
     default:
       if (err) *err = "unknown AOV channel in plan";
       return false;
@@ -112,8 +115,36 @@ bool write_render_files(const Scene& scene, const AovPlan& plan,
       if (err) *err = post_err;
       return false;
     }
+    // PC4/PC7: fog consumes the depth pass, and height falloff also consumes
+    // the world-position pass. The supervisor requests them whenever Fog is
+    // enabled; a frame without a matching plane is a named refusal rather than
+    // an unfogged image that claims the layer ran.
+    AtrousGuides guides;
+    if (post_requires_depth(post)) {
+      if (!frame.aovs || !(frame.aovs->mask & kAovBitDepth) ||
+          frame.aovs->width != w || frame.aovs->height != h) {
+        if (err) {
+          *err = "Fog requires the depth pass at the film extent; render "
+                 "through the supervisor (depth is requested automatically)";
+        }
+        return false;
+      }
+      guides.depth = frame.aovs->depth.data();
+      guides.width = w;
+      guides.height = h;
+      if (post_requires_position(post)) {
+        if (!(frame.aovs->mask & kAovBitPosition)) {
+          if (err) {
+            *err = "Fog height falloff requires the world-position pass at "
+                   "the film extent; render through the supervisor";
+          }
+          return false;
+        }
+        guides.position = frame.aovs->position.data();
+      }
+    }
     std::vector<unsigned char> bytes(size_t(w) * h * 3);
-    apply_post(frame.linear, w, h, post, bytes.data());
+    apply_post(frame.linear, w, h, post, &guides, bytes.data());
     if (!write_tga(plan.beauty_path, w, h, bytes.data(), err)) return false;
     if (display) *display = "display " + post.display;
   }

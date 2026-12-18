@@ -161,6 +161,20 @@ pub enum ShaderTreeEdit {
         group: NodeId,
         edit: crate::node_view::NodeEdit,
     },
+    /// One edit to a stored tetopath graph (its channels, items or
+    /// wires, from the Node View's teto editor): one undo step.
+    Tetograph {
+        graph: u64,
+        edit: crate::tetograph::TetographEdit,
+    },
+    /// Change a Shader layer into a tetopath Node Material carrying
+    /// `graph` (the Node View board's Tetopath menu): the layer keeps its
+    /// id, name and row settings; its Principled channels are replaced by
+    /// the graph. One undo step.
+    ConvertToTetograph {
+        node: NodeId,
+        graph: crate::tetograph::Tetograph,
+    },
 }
 
 /// Applies `edit` to `candidate` and returns the undo step's name. `fold`
@@ -289,6 +303,18 @@ fn apply_edit(
             format!("Edit {input}")
         }
         ShaderTreeEdit::Nodes { group, edit } => node_edit(candidate, fold, group, edit)?,
+        ShaderTreeEdit::Tetograph { graph, edit } => {
+            let stored = candidate
+                .shader_tree
+                .node_graphs
+                .get_mut(graph)
+                .ok_or("Missing node graph")?;
+            let teto = stored.tetograph.as_mut().ok_or("Not a tetopath graph")?;
+            teto.apply_edit(edit)?
+        }
+        ShaderTreeEdit::ConvertToTetograph { node, graph } => {
+            convert_to_tetograph(candidate, node, graph)?
+        }
         ShaderTreeEdit::AutoSize { layer } => auto_size(candidate, layer)?,
     })
 }
@@ -657,6 +683,51 @@ fn apply_scale(candidate: &mut crate::Scene, group: NodeId) -> crate::Result<Str
 }
 
 /// Import Node Material (NM-05).
+/// Change a Shader layer into a tetopath Node Material carrying `graph`:
+/// the graph joins the Nodes section under a fresh id and the layer
+/// becomes a Node Material using it, keeping its id, name and row
+/// settings (enable, blend, opacity). One undo step.
+fn convert_to_tetograph(
+    candidate: &mut crate::Scene,
+    node_id: NodeId,
+    graph: crate::tetograph::Tetograph,
+) -> crate::Result<String> {
+    graph.validate()?;
+    let label = format!("Tetopath {}", graph.name());
+    let tree = &mut candidate.shader_tree;
+    let node = tree
+        .get(node_id)
+        .ok_or("Missing shader tree layer")?
+        .clone();
+    if !matches!(
+        node.kind,
+        crate::shader_tree::NodeKind::Shader(_) | crate::shader_tree::NodeKind::Material(_)
+    ) {
+        return Err("Only a Shader or Material layer can change to a tetopath shader".into());
+    }
+    let gid = tree.node_graphs.next_id();
+    tree.node_graphs
+        .graphs
+        .push(crate::node_graph::StoredGraph {
+            id: gid,
+            material: graph.view(),
+            groups: Vec::new(),
+            source: serde_json::Value::Null,
+            licence: serde_json::Value::Null,
+            materialx: None,
+            tetograph: Some(graph),
+        });
+    // Directly, not through `replace`: a layer edit may not change type,
+    // and changing type is exactly this edit.
+    let i = tree.index(node_id).ok_or("Missing shader tree layer")?;
+    tree.nodes[i].kind =
+        crate::shader_tree::NodeKind::NodeMaterial(crate::shader_tree::NodeMaterialLayer {
+            graph: Some(gid),
+            overrides: std::collections::BTreeMap::new(),
+        });
+    Ok(label)
+}
+
 fn import_node_graphs(
     candidate: &mut crate::Scene,
     graphs: Vec<crate::node_graph::StoredGraph>,

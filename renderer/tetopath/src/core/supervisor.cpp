@@ -73,6 +73,9 @@ void fill_denoise_guides(const AovBuffers& aovs, AtrousGuides* guides) {
   // `noise` is not a film slot (it is derived from the adaptive estimator),
   // but it is the variance guide when the request included it.
   if (aovs.wants(kAovNoise)) guides->variance = aovs.noise.data();
+  // PC7: `position` is host-resolved from the depth plane, so it is not a film
+  // slot either. Fog height falloff consumes its world Y.
+  if (aovs.wants(kAovPosition)) guides->position = aovs.position.data();
 }
 
 // F4 display upsampler decision. Returns true when this publish should produce
@@ -154,16 +157,23 @@ void blend_region_display(const unsigned char* src, const unsigned char* prev,
   }
 }
 
-// OV6/R1 + PF6/PF8 display handoff eligibility. The device command buffer owns
-// the kernel-settings tail (exposure + display transform + dither + quantize)
+// PF1/PF4–PF8 display handoff eligibility. The device command buffer owns the
+// kernel-settings tail (exposure + display transform + dither + quantize)
 // and, since PF6/PF8, the energy family (bloom/lens flare/glare), chromatic
 // aberration (uniform or procedural-texture mask) and Vignette. Denoise,
-// hot-pixel repair, clamp and the PC1/PC2/PC3 host-only layers (Blur, Sharpen,
-// WhiteBalance, Curve, Lut) stay on `apply_post`, so any of those keeps the
-// historical path and therefore identical pixels.
+// hot-pixel repair, clamp, and the PC1/PC2/PC3/PC4 host-only layers (Blur,
+// Sharpen, WhiteBalance, Curve, Lut, Fog) stay on `apply_post`, so any of those
+// keeps the historical path and therefore identical pixels.
 bool gpu_display_eligible(const PostSettings& post) {
-  return !post.denoise && !post.hot_pixels && !post.clamp && !post.blur &&
-         !post.sharpen && !post.white_balance && !post.curve && !post.lut;
+  // PC5: the device `display_film` tail only knows indices 0/1/2 (Linear,
+  // sRGB, ACES). The new host transforms must never be handed to it —
+  // `display_transform_index` would otherwise silently fall back to sRGB.
+  const bool device_display = post.display == "Linear" ||
+                              post.display == "sRGB" ||
+                              post.display == "ACES";
+  return device_display && !post.denoise && !post.hot_pixels && !post.clamp &&
+         !post.blur && !post.sharpen && !post.white_balance && !post.curve &&
+         !post.lut && !post.fog;
 }
 
 // `build_post_settings` canonicalizes the display name, so the fallback branch
@@ -444,25 +454,43 @@ bool RenderSupervisor::republish_post(const Scene& scene,
   int out_h = height;
   // A region publish addresses film-extent coordinates; keep it on the
   // identity path so the region never has to be rescaled.
-  const bool upscaled =
+  bool upscaled =
       config.region.full_extent() &&
       display_upscale_now(config, width, height, display_w, display_h,
                           retained_samples, /*last=*/true, &out_w, &out_h);
+  // PC4/PC7: a fogged republish stays at film extent for the same reason as a
+  // live publish — its depth and position guides are film-extent.
+  const bool want_fog_depth = post_requires_depth(post);
+  const bool want_fog_position = post_requires_position(post);
+  if (upscaled && want_fog_depth) {
+    upscaled = false;
+    out_w = width;
+    out_h = height;
+  }
 
   PostWorkspace workspace;
   AtrousGuides republish_guides;
   const AtrousGuides* guides = nullptr;
   // Both guided backends read the retained planes here: à-trous consumes all
-  // of them, OIDN takes the albedo/normal pair (post.cpp selects). The retained
-  // set is only present when the generation resolved guide AOVs, so this check
-  // is enough to distinguish a guided republish from a plain one.
-  if (!upscaled && post.denoise && post.denoise_guides != "off" &&
+  // of them, OIDN takes the albedo/normal pair, and PC4 fog needs depth. The
+  // retained set is only present when the generation resolved guide AOVs, so
+  // this check is enough to distinguish a guided republish from a plain one.
+  if (!upscaled &&
+      ((post.denoise && post.denoise_guides != "off") || want_fog_depth) &&
       have_retained_guides) {
     fill_denoise_guides(retained_guides, &republish_guides);
-    if (republish_guides.normal || republish_guides.depth ||
+    const bool any_guide =
+        republish_guides.normal || republish_guides.depth ||
         republish_guides.material || republish_guides.albedo ||
-        republish_guides.variance)
-      guides = &republish_guides;
+        republish_guides.variance || republish_guides.position;
+    // Fog cannot run without depth; height falloff also needs position.
+    // Denoise keeps its any-subset behavior.
+    const bool fog_ready =
+        want_fog_position
+            ? (republish_guides.depth != nullptr &&
+               republish_guides.position != nullptr)
+            : republish_guides.depth != nullptr;
+    if (want_fog_depth ? fog_ready : any_guide) guides = &republish_guides;
   }
   std::vector<float> upscaled_linear;
   std::vector<unsigned char> display(size_t(out_w) * size_t(out_h) * 3);
@@ -527,12 +555,14 @@ bool RenderSupervisor::republish_post(const Scene& scene,
     status_.blend_key = blend;
     status_.plan_reused = true;  // the retained plan is still the render plan
     status_.denoise = workspace.denoise_status;
+    status_.fog = workspace.fog_status;
     status_.upsampler = upscaled ? "linear (host)" : "none";
     status_.display_width = out_w;
     status_.display_height = out_h;
     published = status_;
   }
   published.denoise = workspace.denoise_status;
+  published.fog = workspace.fog_status;
   published.upsampler = upscaled ? "linear (host)" : "none";
   published.display_width = out_w;
   published.display_height = out_h;
@@ -1268,17 +1298,24 @@ void RenderSupervisor::run(unsigned generation,
   // requested or consumed. "on" and "auto" keep the same request selection;
   // "on" only changes the post-layer status when a guide plane is missing.
   const bool guides_off = post.denoise && post.denoise_guides == "off";
+  // PC4 fog needs the same depth plane even when denoise is off; one guide
+  // request serves both consumers. PC7 height falloff additionally needs the
+  // host-resolved world-position plane.
+  const bool fog_depth = post_requires_depth(post);
+  const bool fog_position = post_requires_position(post);
   const unsigned kGuideAovMask =
       kAovBitNormal | kAovBitDepth | kAovBitMaterial | kAovBitAlbedo |
       kAovBitNoise;
   const unsigned kOidnGuideMask = kAovBitNormal | kAovBitAlbedo;
   const unsigned kMetalfxGuideMask =
       kAovBitNormal | kAovBitDepth | kAovBitAlbedo | kAovBitMotion;
-  const unsigned guide_mask =
+  unsigned guide_mask =
       guides_off ? 0u
                  : (metalfx_denoise ? kMetalfxGuideMask
                                     : (atrous_denoise ? kGuideAovMask
                                                       : (oidn_denoise ? kOidnGuideMask : 0u)));
+  if (fog_depth) guide_mask |= kAovBitDepth;
+  if (fog_position) guide_mask |= kAovBitPosition;
   opt.aov_mask = config.aov_mask | guide_mask;
   opt.aov_per_publish = guide_mask != 0;
   opt.previous_camera = config.previous_camera;
@@ -1593,10 +1630,20 @@ void RenderSupervisor::run(unsigned generation,
     int out_h = h;
     // Region publishes carry film-extent coordinates and stay on the identity
     // path; only a full-frame publish can show a larger display extent.
-    const bool upscaled =
+    bool upscaled =
         config.region.full_extent() &&
         display_upscale_now(config, w, h, display_w, display_h, samples,
                             generation_last, &out_w, &out_h);
+    // PC4/PC7: fog reads film-extent depth and world-position guides.
+    // Upsampling would need guide resampling, so a fogged publish stays at
+    // film extent rather than silently dropping the layer.
+    const bool want_fog_depth = post_requires_depth(post);
+    const bool want_fog_position = post_requires_position(post);
+    if (upscaled && want_fog_depth) {
+      upscaled = false;
+      out_w = w;
+      out_h = h;
+    }
     // Guide planes for the display-stage filter. `opt.aov_per_publish` makes
     // the Metal transport resolve these at every publish boundary; the CPU
     // oracle (single terminal publish) resolves them at the end. Guided OIDN
@@ -1605,13 +1652,21 @@ void RenderSupervisor::run(unsigned generation,
     AtrousGuides publish_guides;
     bool guides_ready = false;
     const bool guided_denoise = atrous_denoise || oidn_denoise;
-    if (guided_denoise && post.denoise_guides != "off" && denoise_now &&
-        aov_out && !upscaled && aov_buffers.width == w &&
-        aov_buffers.height == h) {
+    if (((guided_denoise && denoise_now) || want_fog_depth) &&
+        (want_fog_depth || post.denoise_guides != "off") && aov_out &&
+        !upscaled && aov_buffers.width == w && aov_buffers.height == h) {
       fill_denoise_guides(aov_buffers, &publish_guides);
-      guides_ready = publish_guides.normal || publish_guides.depth ||
-                     publish_guides.material || publish_guides.albedo ||
-                     publish_guides.variance;
+      // Fog needs depth, and height falloff also needs position; the
+      // denoisers accept any guide subset.
+      guides_ready =
+          want_fog_position
+              ? (publish_guides.depth != nullptr &&
+                 publish_guides.position != nullptr)
+              : (want_fog_depth
+                     ? publish_guides.depth != nullptr
+                     : (publish_guides.normal || publish_guides.depth ||
+                        publish_guides.material || publish_guides.albedo ||
+                        publish_guides.variance));
     }
     const AtrousGuides* guides = guides_ready ? &publish_guides : nullptr;
     // OV6/R1: hand the resolved film to the shell and let `display_film` own
@@ -1621,15 +1676,18 @@ void RenderSupervisor::run(unsigned generation,
         latest_snapshot.width == w && latest_snapshot.height == h &&
         latest_snapshot.pass == samples) {
       post_workspace.denoise_status = "off";
+      post_workspace.fog_status = "off";
       {
         std::lock_guard<std::mutex> lock(mu_);
         if (status_.generation == generation) status_.denoise = "off";
+        if (status_.generation == generation) status_.fog = "off";
       }
       SupervisorStatus st = snapshot();
       st.wipe_count = wipe_count;
       st.work_id = work_id;
       st.blend_key = live_blend;
       st.denoise = post_workspace.denoise_status;
+      st.fog = post_workspace.fog_status;
       GpuDisplayFrame frame;
       frame.snapshot = latest_snapshot;
       frame.params.exposure = float(post.exposure);
@@ -1704,6 +1762,7 @@ void RenderSupervisor::run(unsigned generation,
       std::lock_guard<std::mutex> lock(mu_);
       if (status_.generation == generation) {
         status_.denoise = post_workspace.denoise_status;
+        status_.fog = post_workspace.fog_status;
       }
     }
     {
@@ -1721,6 +1780,7 @@ void RenderSupervisor::run(unsigned generation,
     st.work_id = work_id;
     st.blend_key = live_blend;
     st.denoise = post_workspace.denoise_status;
+    st.fog = post_workspace.fog_status;
     st.upsampler = upscaled ? "linear (host)" : "none";
     st.display_width = out_w;
     st.display_height = out_h;

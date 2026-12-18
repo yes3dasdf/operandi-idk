@@ -13,7 +13,7 @@ which already has a dense `Volume` item; that is the route worth building.
 
 ## What Fireplay produces
 
-Fireplay (`/Users/a/fireplay`) is a Swift/Metal Eulerian fire solver with a
+Fireplay (`~/fireplay`) is a Swift/Metal Eulerian fire solver with a
 clean CLI (`./.build/out/Products/Release/fireplay-cli`):
 
 | Output | Contents | Useful here |
@@ -37,7 +37,7 @@ dressing it is perfectly usable.
 ### Steps
 
 ```sh
-cd /Users/a/fireplay
+cd ~/fireplay
 
 # 1. simulate and write a native OpenVDB (192³, 200 steps: 20 s, 89 MB)
 ./.build/out/Products/Release/fireplay-cli export-openvdb \
@@ -246,6 +246,6 @@ baked in Fireplay) is sketched in
 - `development/tetopath/src/include/tetopath/volume.h` and
   `docs/design/69-tetosim-volume-overhaul.md` — `.tpvol` and the `Volume`
   item.
-- `/Users/a/fireplay/docs/VDB.md`, `docs/BRIDGE.md`,
+- `~/fireplay/docs/VDB.md`, `docs/BRIDGE.md`,
   `docs/plans/PHASE_08_TETOPATH_LIVE.md`, `Sources/FireplayCore/
   FireplayVolume.swift` — Fireplay's exports and layouts.

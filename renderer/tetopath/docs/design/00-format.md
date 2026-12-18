@@ -129,11 +129,14 @@ scene.mrx container:
 12. **Output passes (additive v1 extension):** an output may carry a `passes`
     list of `{channel, filePath?, samples?}`. Channels are the closed set
     `beauty`, `normal`, `depth`, `material`, `albedo`, `noise`, `volumeDepth`,
-    `density`, `temperature`, `flame`, and `motion`. `volumeDepth`/`density`
+    `density`, `temperature`, `flame`, `motion`, and `position`.
+    `volumeDepth`/`density`
     are the TV1 volume passes (docs/design/69 §8; both are zero on a ray that
     misses the volume); `temperature`/`flame` are TV3. `motion` is the P4
     host-resolved guide (screen-space pixels, R=x/G=y; zero unless the CLI
-    supplies `--previous-camera`). Absent `passes` means
+    supplies `--previous-camera`). `position` is the PC7 host-resolved
+    world-space primary hit (RGB), used by Fog height falloff and also
+    available as a pass. Absent `passes` means
     legacy beauty-only output with output-level `post`. Only beauty runs
     `post`; data passes are linear raw float. `samples` is reserved and must
     be `0`/absent in Phase 4b. Details: `06-aov-pass-plan.md`.

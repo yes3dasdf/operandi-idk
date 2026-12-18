@@ -52,13 +52,22 @@ impl Operandi {
             }
             "operandi.nodematerial.showgraph" => {
                 let tree = &self.editor.scene.shader_tree;
+                // `popover`: the Node View as a popover by the pointer
+                // (UIC-181) instead of the docked panel; again closes it.
+                let popover = args[1..].iter().any(|a| {
+                    a.eq_ignore_ascii_case("popover") || a.eq_ignore_ascii_case("popover:true")
+                });
                 // A Material Group (named, else selected) shows as nodes.
                 let group = named("layer")
                     .and_then(|v| v.parse::<NodeId>().ok())
                     .or_else(|| self.shading.selected.last().copied())
                     .filter(|&g| matches!(tree.get(g).map(|n| &n.kind), Some(NodeKind::Group(_))));
                 if let Some(g) = group.filter(|_| named("graph").is_none()) {
-                    self.open_group_nodes(g);
+                    if popover {
+                        self.toggle_group_popover(g);
+                    } else {
+                        self.open_group_nodes(g);
+                    }
                     return true;
                 }
                 // Bare: the selected Node Material layer.
@@ -81,6 +90,7 @@ impl Operandi {
                     })
                     .or(self.shading.graph);
                 match graph.filter(|g| tree.node_graphs.get(*g).is_some()) {
+                    Some(g) if popover => self.toggle_graph_popover(g, layer),
                     Some(g) => self.open_graph_window(g, layer),
                     None => self.status = usage,
                 }

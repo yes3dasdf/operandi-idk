@@ -274,6 +274,16 @@ struct RenderStats {
   long long nrc_queries = 0;
   int nrc_training_samples = 0;
   int nrc_training_steps = 0;
+  // Light importance sampling (docs/design/43 §4, S1). "uniform" is the
+  // historical power CDF; "ai" is the observed-vote path. The counters are
+  // additive and stay zero for uniform or a scene below the vote threshold.
+  // `light_vote_dropped` is nonzero only when the bounded observation ring
+  // overflowed; the estimate keeps the earlier observations rather than
+  // silently rewriting them.
+  std::string light_sampling = "uniform";
+  int light_vote_updates = 0;
+  long long light_vote_observations = 0;
+  long long light_vote_dropped = 0;
 };
 
 // Renders `scene`. Path options: spp/resolution override is empty-string=use

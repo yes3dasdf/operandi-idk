@@ -1195,9 +1195,30 @@ fn shader_node_commands(r: &mut Commands) {
     });
     // The Shader Tree's Shader Nodes button and the one command behind it:
     // a polygon tag, an SDF item's tag, or the selected Shader Tree row.
+    // With the word popover (the viewport header's Shader Nodes button),
+    // the Node View opens as a popover instead of the docked panel.
     on_words(r, &["operandi.material.showNodes"], |a, c| {
+        let popover = c
+            .rest
+            .split_whitespace()
+            .any(|w| w.eq_ignore_ascii_case("popover"));
         let item_id = named_word(c.rest, "item", 0).and_then(|w| w.parse().ok());
-        let tag = named_word(c.rest, "tag", 0).or_else(|| {
+        // The bare word popover is this form's flag, not a tag: without an
+        // explicit tag: it would be taken as the positional tag (and a
+        // group made for it). Skip it when picking the positional tag.
+        let has_explicit_tag = c
+            .rest
+            .split_whitespace()
+            .any(|w| w.len() >= 4 && w[..4].eq_ignore_ascii_case("tag:"));
+        let tag = if popover && !has_explicit_tag {
+            c.rest
+                .split_whitespace()
+                .find(|w| !w.contains(':') && !w.eq_ignore_ascii_case("popover"))
+                .map(|w| w.trim_matches('"').to_owned())
+        } else {
+            named_word(c.rest, "tag", 0)
+        }
+        .or_else(|| {
             item_id
                 .and_then(|id| a.editor.scene.item(id))
                 .and_then(|item| {
@@ -1213,7 +1234,11 @@ fn shader_node_commands(r: &mut Commands) {
                 })
         });
         if let Some(tag) = tag {
-            a.open_material_nodes(&tag);
+            a.open_material_nodes_form(&tag, popover);
+            return;
+        }
+        if popover {
+            a.toggle_shader_nodes_popover();
             return;
         }
         // No tag named: a Shader Tree selection opens its own Material
@@ -2260,6 +2285,23 @@ fn snapping_and_view_phrases(r: &mut Commands) {
     on(r, &["open render window"], |a, _| a.open_render_window());
     on(r, &["preview"], |a, _| a.open_preview());
     on(r, &["preview snapshot"], |a, _| a.preview_snapshot());
+    on(r, &["operandi.camera.petzval"], |a, _| {
+        let cameras: Vec<u64> = a
+            .common_targets()
+            .into_iter()
+            .filter(|id| a.editor.scene.item(*id).is_some_and(|i| i.camera.is_some()))
+            .collect();
+        if cameras.is_empty() {
+            a.status = "Petzval Lens: select a camera first".into();
+            return;
+        }
+        for id in cameras {
+            a.run(Command::EditCamera {
+                item: id,
+                edit: operandi_core::camera_light::CameraEdit::LensPetzval,
+            });
+        }
+    });
     on(r, &["frame selection"], |a, _| a.frame(true));
     on(r, &["zoom in"], |a, _| a.zoom_step(true));
     on(r, &["zoom out"], |a, _| a.zoom_step(false));

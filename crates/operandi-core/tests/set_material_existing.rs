@@ -76,3 +76,31 @@ fn assigning_an_existing_material_keeps_its_settings() {
     assert_eq!(channels(&e, id), before);
     assert_eq!(e.scene.active().unwrap().mesh.faces[1].material, "");
 }
+
+/// Set Material (M) on a selected SDF item names its material tag in the
+/// same undo step, and the tag's Shader Tree group exists for the Node
+/// View to edit (the maintainer, 2026-12-10).
+#[test]
+fn set_material_on_an_sdf_item_tags_it() {
+    let mut e = Editor::default();
+    let id = e
+        .scene
+        .add_sdf(operandi_core::sdf::SdfProgram::Quaternion, None)
+        .unwrap();
+    e.scene.select_item(Some(id));
+    e.synchronize_identities().unwrap();
+    let target = e.set_material_target().unwrap();
+    assert_eq!(Editor::common_material(&target).as_deref(), Some("Default"));
+    e.dispatch(Command::SetMaterial(MaterialAssignment {
+        name: "Paint".into(),
+        expected: None,
+        material: Some(Material::default()),
+    }))
+    .unwrap();
+    let sdf = &e.scene.item(id).unwrap().sdf.as_ref().unwrap();
+    assert_eq!(sdf.material, "Paint");
+    assert!(e.scene.shader_tree.material_for_tag("Paint").is_some());
+    e.dispatch(Command::Undo).unwrap();
+    let sdf = &e.scene.item(id).unwrap().sdf.as_ref().unwrap();
+    assert_eq!(sdf.material, "");
+}

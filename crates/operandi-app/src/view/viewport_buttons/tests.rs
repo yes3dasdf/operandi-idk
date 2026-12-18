@@ -390,10 +390,10 @@ fn ht18_weightmaps_and_distortion_grey_out_in_wireframe() {
 fn each_view_keeps_its_own_transparency_and_toggles() {
     // XR-3 / HT-10: per view, like the other viewport properties. Two
     // views side by side in a window wide enough for the header's corner
-    // buttons and left menus: at the usual 1440 the branch's Render button
-    // leaves the group a few pixels short, so it drops out by design
-    // (N17: the group goes before the menus).
-    const WIDE: Vec2 = vec2(1520., 900.);
+    // buttons and left menus: at the usual 1440 the branch's Render, Shader
+    // Nodes and Preview buttons leave the group a few pixels short, so it
+    // drops out by design (N17: the group goes before the menus).
+    const WIDE: Vec2 = vec2(1800., 900.);
     let mut a = box_app();
     a.camera.view = View::Perspective;
     let ctx = Context::default();
@@ -1122,6 +1122,66 @@ fn the_buttons_run_pan_rotate_zoom_maximise_left_to_right() {
     let _ = ctx;
 }
 
+/// Shader Nodes and Preview lead the header's right cluster (left of Pan,
+/// the spot the maintainer circled): Preview opens the Preview window;
+/// Shader Nodes pops the selected group's nodes, again closes it.
+#[test]
+fn shader_nodes_and_preview_lead_the_header_cluster() {
+    let (mut a, ctx) = one_view();
+    let view = a.active_view;
+    let nodes = a.corner.rects[&(view, Corner::ShaderNodes)];
+    let preview = a.corner.rects[&(view, Corner::Preview)];
+    let pan = a.corner.rects[&(view, Corner::Pan)];
+    assert!(
+        nodes.right() <= preview.left() && preview.right() <= pan.left(),
+        "Shader Nodes, Preview, then Pan: {nodes:?} {preview:?} {pan:?}"
+    );
+    assert!(
+        nodes.width() > 40.,
+        "Shader Nodes carries its label: {nodes:?}"
+    );
+    assert!(
+        preview.width() > 40.,
+        "Preview carries its label: {preview:?}"
+    );
+    click(&mut a, &ctx, preview.center());
+    assert!(a.preview.open, "{}", a.status);
+    use operandi_core::shader_tree::{NewLayer, NodeKind, ShaderTreeEdit};
+    a.editor
+        .dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
+            layer: NewLayer::Group,
+            selected: None,
+        }))
+        .unwrap();
+    let group = a
+        .editor
+        .scene
+        .shader_tree
+        .nodes
+        .iter()
+        .rfind(|n| matches!(n.kind, NodeKind::Group(_)))
+        .expect("a material group")
+        .id;
+    a.shading.selected = vec![group];
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let panel = crate::panel_popover::PopPanel::Kind(crate::panel_registry::PanelKind::NodeView);
+    click(&mut a, &ctx, nodes.center());
+    assert!(a.panel_popover_open(panel), "{}", a.status);
+    assert_eq!(a.graph_window.group, Some(group));
+    assert!(!a.graph_window.reveal, "a popover, not the docked panel");
+    // The popover opened over the button (panel popovers open at the
+    // pointer), so rolling off closes it; the button then opens it again.
+    draw(
+        &mut a,
+        &ctx,
+        SIZE,
+        vec![Event::PointerMoved(pos2(10., SIZE.y - 10.))],
+    );
+    assert!(!a.panel_popover_open(panel), "rolled off: {}", a.status);
+    click(&mut a, &ctx, nodes.center());
+    assert!(a.panel_popover_open(panel), "{}", a.status);
+}
+
 #[test]
 fn ortho_views_have_no_rotate_and_perspective_adds_it() {
     // VB-T4.
@@ -1618,9 +1678,10 @@ fn views_have_no_tab_bars_and_the_view_menu_has_their_commands() {
             "{view}"
         );
     }
-    // Only the view type and Display menus besides the corner buttons.
-    // (Narrow views here may drop even those.)
-    assert!(a.corner.header_hits[&a.active_view].len() <= 2 + 5);
+    // Only the view type and Display menus besides the corner buttons
+    // (the arrow plus eight: Shader Nodes, Preview, Pan, Rotate, Zoom,
+    // Maximise, Render, Properties). Narrow views may drop even the menus.
+    assert!(a.corner.header_hits[&a.active_view].len() <= 2 + 7);
     // The View menu: framing, split, tear off, close, navigation help.
     let view = a.active_view;
     a.camera.distance = 40.;

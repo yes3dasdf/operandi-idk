@@ -52,6 +52,34 @@ impl Projection {
     }
 }
 
+/// The glass prescription a realistic lens traces through (tetopath's
+/// `lensPreset` camera knob, in the renderer's own names). `Off` is a loud
+/// error in tetopath while Realistic Lens is on; the packet turns the
+/// realistic lens off with a note instead of failing the render.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LensPreset {
+    Off,
+    #[default]
+    Petzval100mm,
+    Petzval85mm,
+}
+
+impl LensPreset {
+    pub const ALL: [LensPreset; 3] = [
+        LensPreset::Off,
+        LensPreset::Petzval100mm,
+        LensPreset::Petzval85mm,
+    ];
+    /// The panel label, which is tetopath's own preset name.
+    pub fn label(self) -> &'static str {
+        match self {
+            LensPreset::Off => "Off",
+            LensPreset::Petzval100mm => "Petzval 100mm",
+            LensPreset::Petzval85mm => "Petzval 85mm",
+        }
+    }
+}
+
 /// How the film back is matched to a picture of another shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FilmFit {
@@ -150,6 +178,16 @@ pub struct CameraSettings {
     /// Seidel field curvature, -1..1 (0 neutral).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub field_curvature: f64,
+    /// Realistic lens (tetopath): trace the primary rays through a glass
+    /// prescription instead of the thin lens. The glass supplies
+    /// distortion, aberrations and mechanical vignetting, so Lens
+    /// Distortion, the Seidel set and the optical vignette must be off
+    /// while this is on (the packet turns the synthetics off with a note).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub realistic_lens: bool,
+    /// The glass prescription used while `realistic_lens` is on.
+    #[serde(default, skip_serializing_if = "is_default_lens_preset")]
+    pub lens_preset: LensPreset,
     /// CP-E01..E07 Depth of Field (renders only, CP-Q6).
     #[serde(default)]
     pub dof: crate::camera_props::DepthOfField,
@@ -254,6 +292,8 @@ impl Default for CameraSettings {
             coma: 0.0,
             astigmatism: 0.0,
             field_curvature: 0.0,
+            realistic_lens: false,
+            lens_preset: LensPreset::default(),
             dof: Default::default(),
             resolution: Default::default(),
             background: Default::default(),
@@ -290,6 +330,9 @@ fn is_one(v: &f64) -> bool {
 }
 fn is_false(v: &bool) -> bool {
     !*v
+}
+fn is_default_lens_preset(v: &LensPreset) -> bool {
+    *v == LensPreset::default()
 }
 
 /// Angle of View across the film width: 2·atan(Film Width / (2·Focal Length)).
@@ -1276,6 +1319,15 @@ pub enum CameraEdit {
     ClipNear(f64),
     ClipFar(f64),
     LensDistortion(f64),
+    /// Realistic lens on/off (tetopath glass prescription tracing).
+    RealisticLens(bool),
+    /// The realistic-lens glass preset (tetopath only).
+    LensPreset(LensPreset),
+    /// Apply tetopath's Petzval 100mm glass prescription in one step:
+    /// Realistic Lens on with that preset, and the synthetic Lens
+    /// Distortion, Seidel set and optical vignette cleared (the glass
+    /// supplies all three, and tetopath refuses them together).
+    LensPetzval,
     /// tetopath lens shape: X:Y aperture ratio.
     ApertureAspect(f64),
     /// Aperture roundedness, 0..1.
@@ -1399,6 +1451,9 @@ impl CameraEdit {
             CameraEdit::ClipNear(_) => "Clipping Distance",
             CameraEdit::ClipFar(_) => "Far Clip",
             CameraEdit::LensDistortion(_) => "Lens Distortion",
+            CameraEdit::RealisticLens(_) => "Realistic Lens",
+            CameraEdit::LensPreset(_) => "Lens Preset",
+            CameraEdit::LensPetzval => "Petzval Lens",
             CameraEdit::ApertureAspect(_) => "Aperture Aspect",
             CameraEdit::ApertureRoundedness(_) => "Aperture Roundedness",
             CameraEdit::ApertureEdge(_) => "Aperture Edge",
@@ -1692,6 +1747,20 @@ impl CameraSettings {
             CameraEdit::ClipNear(v) => next.clip_near = v,
             CameraEdit::ClipFar(v) => next.clip_far = v,
             CameraEdit::LensDistortion(v) => next.lens_distortion = v,
+            CameraEdit::RealisticLens(v) => next.realistic_lens = v,
+            CameraEdit::LensPreset(v) => next.lens_preset = v,
+            CameraEdit::LensPetzval => {
+                next.realistic_lens = true;
+                next.lens_preset = LensPreset::Petzval100mm;
+                next.lens_distortion = 0.0;
+                next.seidel_aberrations = false;
+                next.spherical_aberration = 0.0;
+                next.coma = 0.0;
+                next.astigmatism = 0.0;
+                next.field_curvature = 0.0;
+                next.optical_vignette_distance = 0.0;
+                next.optical_vignette_scale = 1.0;
+            }
             CameraEdit::ApertureAspect(v) => next.aperture_aspect = v,
             CameraEdit::ApertureRoundedness(v) => next.aperture_roundedness = v,
             CameraEdit::ApertureEdge(v) => next.aperture_edge = v,

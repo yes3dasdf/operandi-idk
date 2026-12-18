@@ -13,7 +13,7 @@ use operandi_core::material::{DEFAULT_MATERIAL, is_default_name};
 use operandi_core::osl::{OslRole, OslShader};
 use operandi_core::sdf::{
     MAX_SDF_WARPS, SdfEdit, SdfItem, SdfPeriodicSurface, SdfPlanarRelief, SdfPolyhedron,
-    SdfProgram, SdfRow, SdfVariant, SdfWarp, WarpAxis, WarpKind,
+    SdfProgram, SdfRow, SdfVariant, SdfWarp, SdfWorldPlacement, WarpAxis, WarpKind,
 };
 
 /// The Properties tab name for an SDF item (Mandelbulb, Menger Sponge, ...).
@@ -27,6 +27,21 @@ impl Operandi {
             return;
         };
         let mut next = current.clone();
+        // One shared placement definition (sdf.rs) also feeds the viewport
+        // box, picking and the renderer; the readout and note below show the
+        // same effective scale and refusal reason.
+        let world = self
+            .editor
+            .scene
+            .world_matrix(item.id)
+            .unwrap_or_else(|_| item.transform.matrix());
+        let placement = current.world_placement(world);
+        // UIC-112: the shape rows are animation channels (`sdf_channels`),
+        // so each gets its status light like the Item Transform rows; the
+        // fresh item of this program is the default a Constant light
+        // compares against. Rows with no channel (Variant, Rotate, Warps,
+        // Bounds, the material tag) keep no circle.
+        let fresh = SdfItem::for_program(current.program);
         let tab = current.program.label();
         crate::form::rows::section(ui, tab, true, |ui| {
             ui.gated_ui(
@@ -43,6 +58,7 @@ impl Operandi {
                     if current.program.uses(SdfRow::Power) {
                         let julia =
                             matches!(current.program, SdfProgram::Julia | SdfProgram::Quaternion);
+                        self.anim_row("power", current.power != fresh.power);
                         number(
                             ui,
                             "Power",
@@ -58,6 +74,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::Iterations) {
+                        self.anim_row("iterations", current.iterations != fresh.iterations);
                         count(
                             ui,
                             "Iterations",
@@ -86,6 +103,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::Bailout) {
+                        self.anim_row("bailout", current.bailout != fresh.bailout);
                         number(
                             ui,
                             "Bailout",
@@ -120,6 +138,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::Polyhedron) {
+                        self.anim_row("polyhedron", current.polyhedron != fresh.polyhedron);
                         ui.horizontal(|ui| {
                             crate::option_row::label(ui, "Polyhedron");
                             crate::option_row::fill(ui, |ui| {
@@ -143,6 +162,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::Surface) {
+                        self.anim_row("surface", current.periodic_surface != fresh.periodic_surface);
                         ui.horizontal(|ui| {
                             crate::option_row::label(ui, "Surface");
                             crate::option_row::fill(ui, |ui| {
@@ -165,6 +185,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::Frequency) {
+                        self.anim_row("frequency", current.power != fresh.power);
                         number(
                             ui,
                             "Frequency",
@@ -177,6 +198,7 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::PlanarKind) {
+                        self.anim_row("planarKind", current.planar_relief != fresh.planar_relief);
                         ui.horizontal(|ui| {
                             crate::option_row::label(ui, "Set");
                             crate::option_row::fill(ui, |ui| {
@@ -217,6 +239,10 @@ impl Operandi {
                             } else {
                                 "Quaternion constant of the Julia set"
                             };
+                            self.anim_row(
+                                ["juliaCx", "juliaCy", "juliaCz", "juliaCw"][index],
+                                current.julia_c[index] != fresh.julia_c[index],
+                            );
                             number(
                                 ui,
                                 label,
@@ -229,6 +255,7 @@ impl Operandi {
                         }
                     }
                     if current.program.uses(SdfRow::SliceW) {
+                        self.anim_row("sliceW", current.slice_w() != fresh.slice_w());
                         if current.program == SdfProgram::BicomplexJulia {
                             number(
                                 ui,
@@ -254,6 +281,7 @@ impl Operandi {
                     }
                     if current.program.uses(SdfRow::FoldScale) {
                         let polyhedral = current.program == SdfProgram::Polyhedral;
+                        self.anim_row("foldScale", current.fold_scale != fresh.fold_scale);
                         number(
                             ui,
                             "Fold Scale",
@@ -272,6 +300,7 @@ impl Operandi {
                             },
                         );
                         if current.program.uses(SdfRow::MinRadius) {
+                            self.anim_row("minRadius", current.min_radius != fresh.min_radius);
                             number(
                                 ui,
                                 "Min Radius",
@@ -283,6 +312,7 @@ impl Operandi {
                             );
                         }
                         if current.program.uses(SdfRow::FixedRadius) {
+                            self.anim_row("fixedRadius", current.fixed_radius != fresh.fixed_radius);
                             number(
                                 ui,
                                 "Fixed Radius",
@@ -298,6 +328,10 @@ impl Operandi {
                             // iteration; each solid has a framing preset.
                             for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)]
                             {
+                                self.anim_row(
+                                    ["offsetX", "offsetY", "offsetZ"][index],
+                                    current.julia_c[index] != fresh.julia_c[index],
+                                );
                                 number(
                                     ui,
                                     label,
@@ -311,6 +345,7 @@ impl Operandi {
                         }
                     }
                     if current.program.uses(SdfRow::BoxLimit) {
+                        self.anim_row("boxLimit", current.box_limit != fresh.box_limit);
                         number(
                             ui,
                             "Box Limit",
@@ -331,6 +366,10 @@ impl Operandi {
                     }
                     if current.program.uses(SdfRow::RotationAxis) {
                         for (label, index) in [("Rotation X", 0), ("Rotation Y", 1), ("Rotation Z", 2)] {
+                            self.anim_row(
+                                ["rotationX", "rotationY", "rotationZ"][index],
+                                current.rotation_axis[index] != fresh.rotation_axis[index],
+                            );
                             number(
                                 ui,
                                 label,
@@ -343,6 +382,7 @@ impl Operandi {
                         }
                     }
                     if current.program.uses(SdfRow::RotationAngle) {
+                        self.anim_row("rotationAngle", current.rotation_angle != fresh.rotation_angle);
                         number(
                             ui,
                             "Rotation Angle",
@@ -354,12 +394,13 @@ impl Operandi {
                         );
                     }
                     if current.program.uses(SdfRow::InversionRadius) {
-                        inversion_rows(ui, &mut next);
+                        self.inversion_rows(ui, &mut next, &fresh);
                     }
                     if current.program.uses(SdfRow::HalfThickness) {
                         // The Koch prism's slab and the periodic surface's
                         // shell half-thickness ride the unused `julia_c[0]`
                         // (tetopath reads `juliaC.x`).
+                        self.anim_row("halfThickness", current.julia_c[0] != fresh.julia_c[0]);
                         number(
                             ui,
                             "Half Thickness",
@@ -377,6 +418,7 @@ impl Operandi {
                     if current.program.uses(SdfRow::FoldOffset) {
                         // The Menger sponge's fold period (the catalogue's
                         // "fold offset"); 2 is the classic sponge.
+                        self.anim_row("foldOffset", current.menger_fold != fresh.menger_fold);
                         number(
                             ui,
                             "Fold Offset",
@@ -388,6 +430,7 @@ impl Operandi {
                             "Menger fold period; 2 is the classic sponge, lower widens the tunnels",
                         );
                     }
+                    self.anim_row("epsilon", current.epsilon != fresh.epsilon);
                     number(
                         ui,
                         "Epsilon",
@@ -395,8 +438,9 @@ impl Operandi {
                         1e-6..=1.0,
                         0.001,
                         " m",
-                        "March stop distance",
+                        "March stop distance in field units; scales with Field Scale and item scale",
                     );
+                    self.anim_row("maxSteps", current.max_steps != fresh.max_steps);
                     count(
                         ui,
                         "Max Steps",
@@ -405,6 +449,7 @@ impl Operandi {
                         1.0,
                         "Most march steps per ray",
                     );
+                    self.anim_row("maxDistance", current.max_distance != fresh.max_distance);
                     number(
                         ui,
                         "Max Distance",
@@ -412,8 +457,9 @@ impl Operandi {
                         0.001..=1e6,
                         1.0,
                         " m",
-                        "Longest march before the ray gives up",
+                        "Longest march in field units; scales with Field Scale and item scale",
                     );
+                    self.anim_row("stepScale", current.step_scale != fresh.step_scale);
                     number(
                         ui,
                         "Step Scale",
@@ -423,6 +469,7 @@ impl Operandi {
                         "",
                         "March step as a fraction of the distance estimate; lower is safer and slower",
                     );
+                    self.anim_row("scale", current.scale != fresh.scale);
                     number(
                         ui,
                         "Field Scale",
@@ -430,11 +477,12 @@ impl Operandi {
                         0.001..=1e6,
                         0.05,
                         "",
-                        "World size of the field before the item's own uniform scale",
+                        "Formula size of the field before the item's own Scale Factor; multiplies with Item Transform → Scale Factor",
                     );
                 },
             );
         });
+        crate::form::rows::note(ui, &effective_scale_readout(&current, &placement));
         crate::form::rows::section(ui, "Warps", false, |ui| {
             ui.gated_ui(
                 crate::unavailable::unless(
@@ -847,12 +895,13 @@ impl Operandi {
                 },
             );
         });
-        if let Some(why) = current.placement_problem(&item.transform) {
+        if let Some(why) = &placement.problem {
             crate::form::rows::note(
                 ui,
                 &format!(
-                    "This item's placement can't be rendered: {why}. Move and scale it \
-                     uniformly to draw it; tetopath's field has no rotation."
+                    "This item's placement can't be rendered: {why}. tetopath's field is \
+                     isotropic: it draws only with a positive uniform item scale and no \
+                     rotation or shear (including on parents)."
                 ),
             );
         }
@@ -1045,45 +1094,83 @@ fn warp_edits(from: &[SdfWarp], to: &[SdfWarp]) -> Vec<SdfEdit> {
     edits
 }
 
-fn inversion_rows(ui: &mut Ui, next: &mut SdfItem) {
-    number(
-        ui,
-        "Inversion Radius",
-        &mut next.inversion_radius,
-        0.001..=10.0,
-        0.01,
-        "",
-        "Radius of the sphere the limit set inverts in",
-    );
-    number(
-        ui,
-        "Similarity Scale",
-        &mut next.similarity_scale,
-        0.001..=10.0,
-        0.01,
-        "",
-        "Scale of the similarity step; 2 is the classic Kleinian and Apollonian value",
-    );
-    for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)] {
+impl Operandi {
+    /// The Kleinian/Apollonian rows (inversion, similarity, offset, clamp),
+    /// each a channel with its UIC-112 light.
+    fn inversion_rows(&self, ui: &mut Ui, next: &mut SdfItem, fresh: &SdfItem) {
+        self.anim_row(
+            "inversionRadius",
+            next.inversion_radius != fresh.inversion_radius,
+        );
         number(
             ui,
-            label,
-            &mut next.julia_c[index],
-            -2.0..=2.0,
-            0.005,
+            "Inversion Radius",
+            &mut next.inversion_radius,
+            0.001..=10.0,
+            0.01,
             "",
-            "Translation offset of the similarity step",
+            "Radius of the sphere the limit set inverts in",
+        );
+        self.anim_row(
+            "similarityScale",
+            next.similarity_scale != fresh.similarity_scale,
+        );
+        number(
+            ui,
+            "Similarity Scale",
+            &mut next.similarity_scale,
+            0.001..=10.0,
+            0.01,
+            "",
+            "Scale of the similarity step; 2 is the classic Kleinian and Apollonian value",
+        );
+        for (label, index) in [("Offset X", 0), ("Offset Y", 1), ("Offset Z", 2)] {
+            self.anim_row(
+                ["offsetX", "offsetY", "offsetZ"][index],
+                next.julia_c[index] != fresh.julia_c[index],
+            );
+            number(
+                ui,
+                label,
+                &mut next.julia_c[index],
+                -2.0..=2.0,
+                0.005,
+                "",
+                "Translation offset of the similarity step",
+            );
+        }
+        self.anim_row("minRadius", next.min_radius != fresh.min_radius);
+        number(
+            ui,
+            "Min Radius",
+            &mut next.min_radius,
+            0.001..=10.0,
+            0.001,
+            "",
+            "Inversion clamp radius; keeps the distance derivative finite",
         );
     }
-    number(
-        ui,
-        "Min Radius",
-        &mut next.min_radius,
-        0.001..=10.0,
-        0.001,
-        "",
-        "Inversion clamp radius; keeps the distance derivative finite",
-    );
+}
+
+/// SDF-SC-3: the read-only line under the shape section. Names both scale
+/// controls, their product and the resulting world bounds; a refused
+/// placement says why the effective scale is unavailable instead of
+/// showing a fallback number as if it rendered.
+fn effective_scale_readout(current: &SdfItem, placement: &SdfWorldPlacement) -> String {
+    if let Some(why) = &placement.problem {
+        return format!("Effective world scale unavailable: {why}.");
+    }
+    let extent = placement.bounds_max - placement.bounds_min;
+    let n = crate::window_layout::workspace::number_text;
+    format!(
+        "Effective scale {} = Field Scale {} × item scale {}. World bounds: {} × {} × {}.",
+        n(placement.field_scale, ""),
+        n(current.scale, ""),
+        n(placement.item_scale, ""),
+        n(extent.x, " m"),
+        n(extent.y, " m"),
+        n(extent.z, " m"),
+    )
 }
 
 fn number(
@@ -1347,6 +1434,48 @@ mod tests {
         );
     }
 
+    /// UIC-112: the SDF shape rows are animation channels with status
+    /// lights like the Item Transform rows, and clicking a light keys it.
+    #[test]
+    fn sdf_shape_rows_key_like_item_transform_rows() {
+        use operandi_core::animation::ChannelKey;
+        let mut a = Operandi::empty();
+        let id = a.editor.scene.add_menger_sponge(None).unwrap();
+        a.editor.scene.selection.item = Some(id);
+        a.run(Command::Mode(Mode::Item));
+        // The panel's rows for this program (Iterations, Fold Offset and the
+        // always-shown tail) each stand for a channel of the selected item.
+        for name in [
+            "iterations",
+            "foldOffset",
+            "epsilon",
+            "maxSteps",
+            "maxDistance",
+            "stepScale",
+            "scale",
+        ] {
+            let key = ChannelKey::new(id, name);
+            assert!(
+                a.row_light(std::slice::from_ref(&key)).is_some(),
+                "{name} has no status light"
+            );
+            assert_eq!(
+                a.row_channels(name),
+                [ChannelKey::new(id, name)],
+                "{name} is not keyable"
+            );
+        }
+        // The light click's line keys the channel at the current time.
+        let key = ChannelKey::new(id, "foldOffset");
+        assert!(!a.editor.scene.animation.is_animated(&key));
+        a.execute(&format!("operandi.key.toggle channels:{id}:foldOffset"));
+        assert!(a.editor.scene.animation.is_animated(&key));
+        assert_eq!(
+            operandi_core::channel_state::state(&a.editor.scene, &key, a.editor.key_time()),
+            operandi_core::channel_state::ChannelState::Key
+        );
+    }
+
     #[test]
     fn open_shader_nodes_creates_the_group_and_opens_it() {
         let mut a = Operandi::empty();
@@ -1403,6 +1532,55 @@ mod tests {
                 .shader_tree
                 .material_for_tag("test")
                 .is_none()
+        );
+    }
+
+    /// M (Set Material) on a selected SDF item opens the dialog for its
+    /// tag (it used to refuse: "Select a visible mesh"), and assigning
+    /// names the SDF's material for the Node View to edit.
+    #[test]
+    fn set_material_on_a_selected_sdf_item_tags_it() {
+        let mut a = Operandi::empty();
+        let id = a
+            .editor
+            .scene
+            .add_sdf(SdfProgram::Quaternion, None)
+            .unwrap();
+        a.editor.scene.select_item(Some(id));
+        a.open_set_material();
+        assert!(a.set_material.is_some(), "{}", a.status);
+        a.set_material = None;
+        assert!(a.assign_material("Paint".into(), None), "{}", a.status);
+        assert_eq!(
+            a.editor
+                .scene
+                .item(id)
+                .unwrap()
+                .sdf
+                .as_ref()
+                .unwrap()
+                .material,
+            "Paint"
+        );
+        assert!(
+            a.editor
+                .scene
+                .shader_tree
+                .material_for_tag("Paint")
+                .is_some(),
+            "the tag's group exists for the Node View"
+        );
+        a.execute("undo");
+        assert_eq!(
+            a.editor
+                .scene
+                .item(id)
+                .unwrap()
+                .sdf
+                .as_ref()
+                .unwrap()
+                .material,
+            ""
         );
     }
 
@@ -1522,5 +1700,30 @@ mod tests {
         // Naming the tag does the same and finds the existing group.
         a.execute("operandi.material.showNodes tag:poly");
         assert!(a.status.starts_with("Showing 'poly'"), "{}", a.status);
+    }
+
+    /// SDF-SC-3: the read-only readout names Field Scale, item scale, their
+    /// effective product and the world bounds; refused placements state why.
+    #[test]
+    fn the_effective_scale_readout_shows_both_scales_and_world_bounds() {
+        let sdf = SdfItem {
+            scale: 2.0,
+            ..Default::default()
+        };
+        let placement = sdf.world_placement(glam::DMat4::from_scale(glam::DVec3::splat(3.0)));
+        let text = effective_scale_readout(&sdf, &placement);
+        assert!(text.contains("Effective scale 6"), "{text}");
+        assert!(text.contains("Field Scale 2"), "{text}");
+        assert!(text.contains("item scale 3"), "{text}");
+        assert!(text.contains("World bounds: 18"), "{text}");
+
+        let transform = operandi_core::scene::Transform {
+            rotation: glam::DVec3::new(0.0, 0.3, 0.0),
+            ..Default::default()
+        };
+        let refused = sdf.world_placement(transform.matrix());
+        let text = effective_scale_readout(&sdf, &refused);
+        assert!(text.contains("unavailable"), "{text}");
+        assert!(text.contains("rotation"), "{text}");
     }
 }

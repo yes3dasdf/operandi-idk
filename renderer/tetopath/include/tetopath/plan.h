@@ -1,6 +1,7 @@
 // tetopath — public engine plan: the single scene-walk shared by the CPU path
 // and the Metal device (Phase 2 contract-first policy, doc 05 §2).
 #pragma once
+#include <cctype>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -319,6 +320,374 @@ inline bool plan_material_visible(const PlanMaterial& m) {
   return m.opacity >= m.opacity_threshold;
 }
 
+// Light importance sampling (docs/design/43 §4, S1). `uniform` samples the
+// historical power CDF; `ai` folds observed per-light contribution luminance
+// into an EMA and samples the rebuilt CDF. Both modes are byte-identical below
+// `kLightVoteMinLights` and `uniform` is the default.
+enum PlanLightSampling {
+  kPlanLightSamplingUniform = 0,
+  kPlanLightSamplingAi = 1,
+};
+
+// ── Realistic lens (docs/design/25 §6g) ────────────────────────────────────
+// A sequential spherical-surface prescription, front vertex first and film
+// last. `radius_mm` is positive when the centre of curvature lies on the film
+// side; 0 means a plane. `thickness_mm` is the vertex-to-vertex distance to
+// the next surface and `ior_after` is the medium on the film side of this
+// surface. The public preset is the Kidger/COMSOL 100 mm f/2.4 Petzval with a
+// field flattener; the 85 mm preset scales the same geometry.
+struct LensSurface {
+  double radius_mm = 0.0;
+  double thickness_mm = 0.0;
+  double ior_after = 1.0;
+  double clear_radius_mm = 0.0;
+};
+
+struct LensPrescription {
+  std::string name;                    // canonical preset name
+  double design_fstop = 2.4;           // f-number of the authored stop
+  int stop_index = 0;
+  double image_clear_radius_mm = 0.0;
+  std::vector<LensSurface> surfaces;   // front vertex → film
+  std::vector<double> vertex_mm;       // cumulative front-vertex distance
+  double back_focal_mm = 0.0;          // front vertex → film at infinity
+  double efl_mm = 0.0;                 // paraxial effective focal length
+};
+
+inline std::string lens_normalize_name(const std::string& name) {
+  std::string out;
+  out.reserve(name.size());
+  for (char c : name) {
+    if (c == ' ' || c == '-' || c == '_') continue;
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out;
+}
+
+// Paraxial ABCD matrix from the front vertex to a plane `film_mm` behind it
+// (prescription +z, index 1 on the object side). Used for the preset's EFL,
+// the focus solve, and the film→stop pupil map.
+inline void lens_matrix(const LensPrescription& lens, double film_mm,
+                        double* A, double* B, double* C, double* D) {
+  double a = 1, b = 0, c = 0, d = 1;
+  double zc = 0.0, n = 1.0;
+  for (size_t i = 0; i < lens.surfaces.size(); ++i) {
+    const LensSurface& s = lens.surfaces[i];
+    const double dz = lens.vertex_mm[i] - zc;
+    a += dz * c;
+    b += dz * d;
+    zc = lens.vertex_mm[i];
+    const double n_after = s.ior_after;
+    const double phi = (s.radius_mm == 0.0) ? 0.0 : (n_after - n) / s.radius_mm;
+    const double ca = a, cb = b, cc = c, cd = d;
+    c = (-phi * ca + n * cc) / n_after;
+    d = (-phi * cb + n * cd) / n_after;
+    n = n_after;
+  }
+  const double dz = film_mm - zc;
+  *A = a + dz * c;
+  *B = b + dz * d;
+  *C = c;
+  *D = d;
+}
+
+// Resolve a lens preset name. `Off`, `None`, and empty are the inert preset
+// (no surfaces). Unknown names are a loud error, matching the camera plan's
+// other enum channels.
+inline bool lens_preset(const std::string& requested, LensPrescription* out,
+                        std::string* err) {
+  if (!out) return false;
+  *out = LensPrescription{};
+  const std::string key = lens_normalize_name(requested);
+  if (key.empty() || key == "off" || key == "none") {
+    out->name = "Off";
+    return true;
+  }
+  double scale = 1.0;
+  if (key == "petzval100mm" || key == "petzval100" || key == "petzval") {
+    out->name = "Petzval 100mm";
+  } else if (key == "petzval85mm" || key == "petzval85") {
+    out->name = "Petzval 85mm";
+    scale = 0.85;
+  } else {
+    if (err)
+      *err = "unknown lens preset '" + requested +
+             "' (expected Off, Petzval 100mm, or Petzval 85mm)";
+    return false;
+  }
+  // Surface: radius (mm), thickness (mm), index after, clear radius (mm).
+  // Planes use radius 0. Surface 3 is the aperture stop.
+  static const LensSurface kPetzval100[] = {
+      {99.56266, 13.00000, 1.51680, 28.478},
+      {-86.84002, 4.00000, 1.669979, 26.276},
+      {-1187.63858, 40.00000, 1.00000, 22.020},
+      {0.0, 40.00000, 1.00000, 16.631},
+      {57.47191, 12.00000, 1.60738, 20.543},
+      {-54.61865, 3.00000, 1.67270, 20.074},
+      {-614.68633, 46.82210, 1.00000, 16.492},
+      {-38.17110, 2.00000, 1.67270, 17.297},
+      {0.0, 1.87179, 1.00000, 18.940},
+  };
+  out->design_fstop = 2.4;
+  out->stop_index = 3;
+  out->image_clear_radius_mm = 17.904 * scale;
+  out->surfaces.reserve(9);
+  double z = 0.0;
+  for (const LensSurface& s : kPetzval100) {
+    LensSurface t = s;
+    t.radius_mm = (s.radius_mm == 0.0) ? 0.0 : s.radius_mm * scale;
+    t.thickness_mm = s.thickness_mm * scale;
+    t.clear_radius_mm = s.clear_radius_mm * scale;
+    out->surfaces.push_back(t);
+    out->vertex_mm.push_back(z);
+    z += t.thickness_mm;
+  }
+  out->back_focal_mm = z;
+  double A = 1, B = 0, C = 0, D = 1;
+  lens_matrix(*out, out->back_focal_mm, &A, &B, &C, &D);
+  out->efl_mm = (std::fabs(C) > 1e-12) ? -1.0 / C : 0.0;
+  return true;
+}
+
+// Rear-group map used to start the reverse surface trace: a film point `y`
+// and film-side slope `u` reach the stop plane at `y_stop = A*y + B*u`.
+// Returns `k_chief` and `k_pupil` so the caller solves `u` directly.
+inline void lens_paraxial_to_stop(const LensPrescription& lens,
+                                  double film_from_front_mm,
+                                  double* k_chief, double* k_pupil) {
+  const int stop = lens.stop_index;
+  auto run = [&](double y, double u) {
+    double zc = 0.0;
+    for (int i = int(lens.surfaces.size()) - 1; i > stop; --i) {
+      const LensSurface& s = lens.surfaces[size_t(i)];
+      const double zv =
+          (film_from_front_mm - lens.vertex_mm[size_t(i)]) / 1000.0;
+      y += u * (zv - zc);
+      zc = zv;
+      const double Rw = (s.radius_mm == 0.0) ? 0.0 : -s.radius_mm / 1000.0;
+      const double n_from = s.ior_after;
+      const double n_to =
+          (i > 0) ? lens.surfaces[size_t(i - 1)].ior_after : 1.0;
+      const double phi = (Rw == 0.0) ? 0.0 : (n_to - n_from) / Rw;
+      u = (n_from * u - y * phi) / n_to;
+    }
+    const double zv_stop =
+        (film_from_front_mm - lens.vertex_mm[size_t(stop)]) / 1000.0;
+    return y + u * (zv_stop - zc);
+  };
+  const double a = run(1.0, 0.0);
+  const double b = run(0.0, 1.0);
+  *k_pupil = (std::fabs(b) > 1e-12) ? 1.0 / b : 0.0;
+  *k_chief = -*k_pupil * a;
+}
+
+// Film extension that brings `focus_dist_m` (measured from the camera/film
+// position) into focus. `*ok = false` means the request is closer than the
+// preset's minimum focus; the caller turns that into a loud plan error.
+inline double lens_focus_shift_mm(const LensPrescription& lens,
+                                  double focus_dist_m, bool* ok) {
+  *ok = true;
+  if (!(focus_dist_m > 0.0)) {
+    *ok = false;
+    return 0.0;
+  }
+  const double kInfinityM = 1.0e7;  // 10,000 km is optically at infinity
+  if (focus_dist_m >= kInfinityM) return 0.0;
+  const double film_inf = lens.back_focal_mm;
+  auto residual = [&](double delta_mm) {
+    double A = 1, B = 0, C = 0, D = 1;
+    lens_matrix(lens, film_inf + delta_mm, &A, &B, &C, &D);
+    const double do_mm = focus_dist_m * 1000.0 - (film_inf + delta_mm);
+    return A * do_mm + B;
+  };
+  double prev = 0.0;
+  double fprev = residual(0.0);
+  const double step = 0.25;      // mm
+  const double max_delta = 2000.0;
+  for (double d = step; d <= max_delta; d += step) {
+    const double f = residual(d);
+    if (fprev == 0.0) return prev;
+    if ((fprev < 0.0) != (f < 0.0)) {
+      double lo = prev, hi = d;
+      double flo = fprev;
+      for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const double fm = residual(mid);
+        if ((flo < 0.0) != (fm < 0.0)) {
+          hi = mid;
+        } else {
+          lo = mid;
+          flo = fm;
+        }
+      }
+      return 0.5 * (lo + hi);
+    }
+    prev = d;
+    fprev = f;
+  }
+  *ok = false;
+  return 0.0;
+}
+
+// Stop radius for a requested f-number. The iris can close below the authored
+// f/2.4 but cannot open past the prescription's stop; fStop 0 is a pinhole.
+inline double lens_stop_radius_mm(const LensPrescription& lens, double fstop) {
+  if (lens.surfaces.empty()) return 0.0;
+  const double r0 = lens.surfaces[size_t(lens.stop_index)].clear_radius_mm;
+  if (!(fstop > 0.0)) return 1e-7;
+  if (fstop <= lens.design_fstop) return r0;
+  return r0 * lens.design_fstop / fstop;
+}
+
+// Everything the transports need for one focus/f-stop pair. The host resolves
+// this once in `build_engine_plan`; the CPU takes the values directly and the
+// Metal host ships them in `Frame.lens_meta*`. Focusing is the only root
+// solve, and it stays on the host in double precision.
+struct LensSetup {
+  bool active = false;
+  double film_from_front_mm = 0.0;  // front vertex → film at this focus
+  double k_chief = 0.0;             // film height → stop height
+  double k_pupil = 0.0;             // launch slope per stop height
+  double stop_radius_m = 1e-7;      // physical iris radius (pinhole sentinel)
+  bool pinhole = true;
+};
+
+inline bool lens_setup(const LensPrescription& lens, double fstop,
+                       double focus_dist_m, LensSetup* out,
+                       std::string* err) {
+  if (!out) return false;
+  *out = LensSetup{};
+  if (lens.surfaces.empty()) return true;
+  bool ok = false;
+  const double delta = lens_focus_shift_mm(lens, focus_dist_m, &ok);
+  if (!ok) {
+    if (err)
+      *err = "the " + lens.name +
+             " prescription cannot focus that close (raise focusDistance)";
+    return false;
+  }
+  out->active = true;
+  out->film_from_front_mm = lens.back_focal_mm + delta;
+  lens_paraxial_to_stop(lens, out->film_from_front_mm, &out->k_chief,
+                        &out->k_pupil);
+  out->pinhole = !(fstop > 0.0);
+  out->stop_radius_m = lens_stop_radius_mm(lens, fstop) / 1000.0;
+  return true;
+}
+
+inline bool lens_intersect(double z_vertex, double radius_mm, const Vec3& o,
+                           const Vec3& d, Vec3* p, Vec3* n) {
+  if (radius_mm == 0.0) {  // plane
+    if (std::fabs(d.z) < 1e-15) return false;
+    const double t = (z_vertex - o.z) / d.z;
+    if (!(t > 1e-9)) return false;
+    *p = o + d * t;
+    *n = Vec3{0, 0, -1.0};
+    return true;
+  }
+  const double R = -radius_mm / 1000.0;  // local signed radius
+  const Vec3 c{0, 0, z_vertex + R};
+  const Vec3 oc = o - c;
+  const double b = 2.0 * oc.dot(d);
+  const double cc = oc.dot(oc) - R * R;
+  const double disc = b * b - 4.0 * cc;
+  if (!(disc >= 0.0)) return false;
+  const double sq = std::sqrt(disc);
+  double t = (-b - sq) * 0.5;
+  if (!(t > 1e-9)) t = (-b + sq) * 0.5;
+  if (!(t > 1e-9)) return false;
+  *p = o + d * t;
+  *n = (*p - c) * (1.0 / R);
+  if (n->dot(d) > 0.0) *n = *n * -1.0;
+  return true;
+}
+
+inline Vec3 lens_refract(const Vec3& d, const Vec3& n, double n1, double n2) {
+  const double cosi = -d.dot(n);
+  const double eta = n1 / n2;
+  const double k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+  if (!(k >= 0.0)) return Vec3{0, 0, 0};
+  const double s = eta * cosi - std::sqrt(k);
+  return (d * eta + n * s).normalize();
+}
+
+// Trace only to the stop plane; used by the fixed-Jacobian aperture solve.
+inline bool lens_stop_point(const LensPrescription& lens,
+                            double film_from_front_mm, const Vec3& film_point,
+                            double ux, double uy, double* sx, double* sy) {
+  Vec3 d{ux, uy, 1.0};
+  d = d.normalize();
+  Vec3 o = film_point;
+  for (int i = int(lens.surfaces.size()) - 1; i >= lens.stop_index; --i) {
+    const LensSurface& s = lens.surfaces[size_t(i)];
+    const double zv =
+        (film_from_front_mm - lens.vertex_mm[size_t(i)]) / 1000.0;
+    Vec3 p, n;
+    if (!lens_intersect(zv, s.radius_mm, o, d, &p, &n)) return false;
+    if (i == lens.stop_index) {
+      *sx = p.x;
+      *sy = p.y;
+      return true;
+    }
+    const double n_from = s.ior_after;
+    const double n_to =
+        (i > 0) ? lens.surfaces[size_t(i - 1)].ior_after : 1.0;
+    d = lens_refract(d, n, n_from, n_to);
+    if (d.x == 0.0 && d.y == 0.0 && d.z == 0.0) return false;
+    o = p;
+  }
+  return false;
+}
+
+struct LensTrace {
+  bool valid = false;
+  Vec3 origin;            // exit point on the front surface (local, metres)
+  Vec3 dir;               // exit direction (local, unit)
+  double stop_x = 0.0;    // stop-plane hit (metres)
+  double stop_y = 0.0;
+};
+
+// Full film→object trace. Local coordinates: film at z=0, +z toward the
+// object, surface vertices and signed radii matching the GPU record.
+inline LensTrace lens_trace(const LensPrescription& lens,
+                            double film_from_front_mm,
+                            const Vec3& film_point, double ux, double uy,
+                            double stop_radius_m, bool pinhole) {
+  LensTrace out;
+  Vec3 d{ux, uy, 1.0};
+  d = d.normalize();
+  Vec3 o = film_point;
+  for (int i = int(lens.surfaces.size()) - 1; i >= 0; --i) {
+    const LensSurface& s = lens.surfaces[size_t(i)];
+    const double zv =
+        (film_from_front_mm - lens.vertex_mm[size_t(i)]) / 1000.0;
+    Vec3 p, n;
+    if (!lens_intersect(zv, s.radius_mm, o, d, &p, &n)) return out;
+    if (i == lens.stop_index) {
+      out.stop_x = p.x;
+      out.stop_y = p.y;
+      if (!pinhole && std::hypot(p.x, p.y) > stop_radius_m + 1e-9)
+        return out;
+    } else if (s.clear_radius_mm > 0.0 &&
+               std::hypot(p.x, p.y) > s.clear_radius_mm * 0.001 + 1e-9) {
+      // Mechanical vignetting: the ray leaves the clear aperture of an
+      // element or window. This is what gives a real lens its cat's-eye
+      // pupil and corner falloff; a blocked sample contributes black.
+      return out;
+    }
+    const double n_from = s.ior_after;
+    const double n_to =
+        (i > 0) ? lens.surfaces[size_t(i - 1)].ior_after : 1.0;
+    d = lens_refract(d, n, n_from, n_to);
+    if (d.x == 0.0 && d.y == 0.0 && d.z == 0.0) return out;
+    o = p;
+  }
+  out.valid = true;
+  out.origin = o;
+  out.dir = d;
+  return out;
+}
+
 struct EnginePlan {
   std::string error;
   PlanSphere sphere;
@@ -360,6 +729,10 @@ struct EnginePlan {
   int adaptive_min_samples = 16;    // floor before the gate may stop a pixel
   bool gi_clamp = false; // clamp indirect radiance per sample
   double gi_clamp_value = 1.0;
+  // Transport-side firefly clamp (design/14 §5, design/22): absolute linear
+  // luminance ceiling per path sample, 0 = off. Distinct from giClamp's
+  // per-channel indirect-only clamp; default-off keeps every image unchanged.
+  double clamp_firefly = 0.0;
   // Ray-cone mip filtering for image textures (apple-silicon CSV item 8,
   // docs/design/13 §2). Opt-in: the CPU oracle samples level 0 only, so this
   // is a bounded GPU filtering delta, not a per-pixel parity claim.
@@ -371,6 +744,12 @@ struct EnginePlan {
   bool nrc_enabled = false;
   int nrc_warmup_spp = 64;
   bool nrc_online_training = false;
+  // Light importance sampling (docs/design/43 §4, S1). `ai` is the vote path
+  // in light_votes.h; `uniform` keeps the OV3 power table. The update weight is
+  // the EMA blend for one batch of observations, in (0, 1].
+  int light_sampling = kPlanLightSamplingUniform;
+  bool light_ai_update = true;
+  double light_ai_update_strength = 0.25;
   // Render-time subdivision ceiling (Spectral `P_MAX_SUBD_LEVEL`, mapped from
   // the LXOB render item's `oc_MaxsubdLevel`). Meshes whose source asks for
   // render-time refinement (`MeshRef.renderSubdivision`) consume it: an
@@ -462,6 +841,20 @@ struct EnginePlan {
   // only valid on a circular aperture (`aperture_blades == 0`).
   double aperture_edge = 0.0;
   double central_obstruction = 0.0;
+  // Realistic lens (docs/design/25 §6g). Inactive by default, so the thin-lens
+  // path above stays bit-identical. When active, `lens` carries the
+  // prescription and the prepared focus/pupil scalars. The glass supplies
+  // distortion, aberrations, and mechanical vignetting, so the synthetic
+  // `lensDistortion`, Seidel set, and optical-vignette channels are plan
+  // errors in this mode. `cam_pos` remains the film-plane centre.
+  bool realistic_lens = false;
+  std::string lens_name;              // resolved preset (status/docs)
+  LensPrescription lens;
+  double lens_film_mm = 0.0;          // front vertex → film at this focus
+  double lens_k_chief = 0.0;          // film height → stop height
+  double lens_k_pupil = 0.0;          // launch slope per stop height
+  double lens_stop_radius_m = 1e-7;   // physical iris radius
+  bool lens_pinhole = true;
   int res_w = 640, res_h = 480;
 };
 

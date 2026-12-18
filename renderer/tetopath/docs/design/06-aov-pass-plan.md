@@ -36,6 +36,15 @@ when no previous camera is supplied, so the default image and the existing
 reprojection origin; the EXR stores the x component in R and y in G (B stays
 zero). See `phase.md` P4 and `include/tetopath/aov.h`.
 
+**PC7 extension (fog height falloff, 2026-12-08):** `position` is an eighth,
+host-resolved pass. It reuses the same depth plane and camera basis as
+`motion`: `resolve_position_aov` reconstructs the pixel-centre primary hit in
+world space (`origin + direction * depth`) and leaves a background pixel at
+(0,0,0). It is a post guide for `Fog` height falloff and an ordinary EXR data
+pass; it is not a transport film slot and is not in `kAovBitAll`, so the
+design/60 film layout is unchanged. Requesting `position` alone forces the
+internal depth write, just like `motion`.
+
 The pass *set* is closed. Unknown names fail the plan.
 
 ## 2. Why a fused kernel first
@@ -276,6 +285,8 @@ cover the slice (the suite also carries the later adaptive gate):
 - object/render-layer IDs, Cryptomatte, deep output;
 - motion vectors are **landed** as the P4 host-resolved `motion` pass; a
   temporal consumer (history, disocclusion) is still out of scope;
+- world position is **landed** as the PC7 host-resolved `position` pass for
+  Fog height falloff; a separate info-channel traversal is still out of scope;
 - light 1–8 / diffuse / reflection split passes;
 - multi-layer EXR, PNG 16-bit, deep EXR;
 - denoiser guidance use of albedo/normal (the buffers exist; the consumer
