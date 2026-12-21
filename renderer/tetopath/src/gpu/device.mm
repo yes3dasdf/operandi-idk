@@ -2862,6 +2862,14 @@ bool gpu_display_encode(void* command_buffer, const GpuFilmSnapshot& film,
       if (!fill_zero(low_offset, base_floats)) return false;
       df.seed_offset = low_offset;
       df.stage_gate = float(post.flare_min_brightness);
+      // PostFlareSources precomputes the primary footprint weight sums from
+      // the aperture shape; every flare field must be staged before it runs.
+      df.flare_strength = float(post.flare_strength);
+      df.flare_extent = float(post.flare_extent);
+      df.flare_aspect = float(post.flare_aperture_aspect);
+      df.flare_blades = uint32_t(std::max(0, post.flare_aperture_blades));
+      df.flare_rotation = float(post.flare_aperture_rotation);
+      df.flare_roundedness = float(post.flare_aperture_roundedness);
       if (!dispatch_post(shader::Entry::PostSeed, df, bw, bh)) return false;
       if (!dispatch_post(shader::Entry::PostFlareSources, df, 1, 1))
         return false;
@@ -2869,12 +2877,6 @@ bool gpu_display_encode(void* command_buffer, const GpuFilmSnapshot& film,
       if (!dispatch_post(shader::Entry::PostBox3, df, bw, bh)) return false;
       df.stage_flags = 0u;  // scratch -> low
       if (!dispatch_post(shader::Entry::PostBox3, df, bw, bh)) return false;
-      df.flare_strength = float(post.flare_strength);
-      df.flare_extent = float(post.flare_extent);
-      df.flare_aspect = float(post.flare_aperture_aspect);
-      df.flare_blades = uint32_t(std::max(0, post.flare_aperture_blades));
-      df.flare_rotation = float(post.flare_aperture_rotation);
-      df.flare_roundedness = float(post.flare_aperture_roundedness);
       if (!dispatch_post(shader::Entry::PostFlareAdd, df, fw, fh))
         return false;
     }

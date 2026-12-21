@@ -84,6 +84,12 @@ pub fn apply_scene_post(scene: &Scene, settings: &mut Settings) {
     settings.warp_direction = p.warp_rgb.direction;
     settings.warp_smoothing = p.warp_rgb.smoothing;
     settings.warp_wrap = p.warp_rgb.wrap.tetopath_name().to_string();
+    settings.warp_channel_spread = p.warp_rgb.channel_spread;
+    settings.warp_channel_phase = p.warp_rgb.channel_phase;
+    settings.warp_ripple = p.warp_rgb.ripple;
+    settings.warp_ripple_period = p.warp_rgb.ripple_period;
+    settings.warp_ripple_phase = p.warp_rgb.ripple_phase;
+    settings.warp_ripple_falloff = p.warp_rgb.ripple_falloff;
 
     // The Render item's Denoise switch and its method/knobs. The Preview
     // overrides the master/method from its own settings afterwards.

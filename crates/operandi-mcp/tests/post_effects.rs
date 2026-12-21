@@ -113,19 +113,37 @@ fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
     assert_eq!(got["warp_direction"], 0.0);
     assert_eq!(got["warp_smoothing"], 1.0);
     assert_eq!(got["warp_wrap"], "Clamp");
+    assert_eq!(got["warp_channel_spread"], 0.0);
+    assert_eq!(got["warp_channel_phase"], 0.0);
+    assert_eq!(got["warp_ripple"], 0.0);
+    assert_eq!(got["warp_ripple_period"], 0.08);
+    assert_eq!(got["warp_ripple_phase"], 0.0);
+    assert_eq!(got["warp_ripple_falloff"], 0.0);
     assert!(
         got["units"]["warp_amount"]
             .as_str()
             .unwrap()
             .contains("0-1")
     );
+    let near = |got: &Value, key: &str, want: f64| {
+        assert!(
+            (got[key].as_f64().unwrap() - want).abs() < 1e-12,
+            "{key}: got {}, want {want}",
+            got[key]
+        );
+    };
     call(
         &mut b,
         "render_settings_set",
         json!({"warp_rgb": true, "warp_amount": 0.4, "warp_red": 2.0,
                "warp_green": 0.5, "warp_blue": 3.0,
                "warp_direction": std::f64::consts::FRAC_PI_2,
-               "warp_smoothing": 4.0, "warp_wrap": "repeat"}),
+               "warp_smoothing": 4.0, "warp_wrap": "repeat",
+               "warp_channel_spread": 2.0 * std::f64::consts::FRAC_PI_3,
+               "warp_channel_phase": 0.25, "warp_ripple": 0.8,
+               "warp_ripple_period": 0.12,
+               "warp_ripple_phase": std::f64::consts::FRAC_PI_4,
+               "warp_ripple_falloff": 1.5}),
     )
     .unwrap();
     let got = get(&mut b);
@@ -138,6 +156,16 @@ fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
     assert!((got["warp_direction"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
     assert_eq!(got["warp_smoothing"], 4.0);
     assert_eq!(got["warp_wrap"], "Repeat");
+    near(
+        &got,
+        "warp_channel_spread",
+        2.0 * std::f64::consts::FRAC_PI_3,
+    );
+    near(&got, "warp_channel_phase", 0.25);
+    near(&got, "warp_ripple", 0.8);
+    near(&got, "warp_ripple_period", 0.12);
+    near(&got, "warp_ripple_phase", std::f64::consts::FRAC_PI_4);
+    near(&got, "warp_ripple_falloff", 1.5);
     let info = call(&mut b, "scene_info", json!({})).unwrap();
     assert_eq!(
         info["undo"].as_array().unwrap().last().unwrap(),
@@ -155,6 +183,19 @@ fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
         json!({"warp_wrap": "tile"}),
         json!({"warp_rgb": "yes"}),
         json!({"warp_amount": "much"}),
+        json!({"warp_channel_spread": 4.0}),
+        json!({"warp_channel_spread": -4.0}),
+        json!({"warp_channel_phase": -0.1}),
+        json!({"warp_channel_phase": 1.1}),
+        json!({"warp_ripple": -0.1}),
+        json!({"warp_ripple": 1.1}),
+        json!({"warp_ripple_period": 0.009}),
+        json!({"warp_ripple_period": 0.51}),
+        json!({"warp_ripple_phase": -0.1}),
+        json!({"warp_ripple_phase": 6.3}),
+        json!({"warp_ripple_falloff": -0.1}),
+        json!({"warp_ripple_falloff": 4.1}),
+        json!({"warp_ripple": "much"}),
     ] {
         assert!(
             call(&mut b, "render_settings_set", bad.clone()).is_err(),
@@ -178,6 +219,16 @@ fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
     assert_eq!(got["warp_blue"], 3.0);
     assert_eq!(got["warp_smoothing"], 4.0);
     assert_eq!(got["warp_wrap"], "Repeat");
+    near(
+        &got,
+        "warp_channel_spread",
+        2.0 * std::f64::consts::FRAC_PI_3,
+    );
+    near(&got, "warp_channel_phase", 0.25);
+    near(&got, "warp_ripple", 0.8);
+    near(&got, "warp_ripple_period", 0.12);
+    near(&got, "warp_ripple_phase", std::f64::consts::FRAC_PI_4);
+    near(&got, "warp_ripple_falloff", 1.5);
     let _ = std::fs::remove_dir_all(&dir);
     // Undo returns to the defaults; redo brings Warp RGB back.
     call(&mut b, "undo", json!({})).unwrap();
@@ -186,11 +237,14 @@ fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
     assert_eq!(got["warp_amount"], 0.25);
     assert_eq!(got["warp_red"], 0.5);
     assert_eq!(got["warp_wrap"], "Clamp");
+    assert_eq!(got["warp_ripple"], 0.0);
+    assert_eq!(got["warp_ripple_period"], 0.08);
     call(&mut b, "redo", json!({})).unwrap();
     let got = get(&mut b);
     assert_eq!(got["warp_rgb"], true);
     assert_eq!(got["warp_amount"], 0.4);
     assert_eq!(got["warp_wrap"], "Repeat");
+    near(&got, "warp_ripple", 0.8);
 }
 
 #[test]
@@ -263,4 +317,33 @@ fn warp_rgb_boundaries_negative_direction_and_reflect() {
     let got = get(&mut b);
     assert_eq!(got["warp_smoothing"], 0.0);
     assert_eq!(got["warp_wrap"], "Clamp");
+    // Modifier boundary values round-trip in radians and fractions.
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_channel_spread": std::f64::consts::PI,
+               "warp_channel_phase": 1.0, "warp_ripple": 1.0,
+               "warp_ripple_period": 0.5,
+               "warp_ripple_phase": std::f64::consts::TAU,
+               "warp_ripple_falloff": 4.0}),
+    )
+    .unwrap();
+    let got = get(&mut b);
+    near(&got, "warp_channel_spread", std::f64::consts::PI);
+    near(&got, "warp_channel_phase", 1.0);
+    near(&got, "warp_ripple", 1.0);
+    near(&got, "warp_ripple_period", 0.5);
+    near(&got, "warp_ripple_phase", std::f64::consts::TAU);
+    near(&got, "warp_ripple_falloff", 4.0);
+    assert!(
+        call(
+            &mut b,
+            "render_settings_set",
+            json!({"warp_ripple_phase": 6.4})
+        )
+        .is_err(),
+        "6.4 rad is past a full turn"
+    );
+    let got = get(&mut b);
+    near(&got, "warp_ripple_phase", std::f64::consts::TAU);
 }

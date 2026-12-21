@@ -106,8 +106,10 @@ BUILD_LABEL="$COMMIT $(date '+%b %d %H:%M')"
 if [ -n "${OPERANDI_DEV_DATA:-}" ]; then
     /usr/libexec/PlistBuddy -c "Add :LSEnvironment:OPERANDI_DEV_DATA string $OPERANDI_DEV_DATA" "$PLIST"
 fi
-for lib in "$STAGED_BUNDLE"/Contents/Frameworks/*.dylib; do
-    [ -e "$lib" ] || continue
+# OIDN's runtime sits in Frameworks/oidn/lib, so sign every framework dylib,
+# not only the top-level ones.
+find "$STAGED_BUNDLE/Contents/Frameworks" -type f -name '*.dylib' 2>/dev/null |
+while IFS= read -r lib; do
     codesign --force --sign - "$lib"
 done
 # Python's extension modules are code too.

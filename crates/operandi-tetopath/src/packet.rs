@@ -186,6 +186,92 @@ fn gate_realistic_lens(
     }
 }
 
+/// PFX-3: provisional Warp RGB layer. Off, amount 0, or all channel
+/// weights 0 is the exact identity and omitted. The optional channel
+/// spread/phase and ripple knobs are written only when non-neutral, so an
+/// old Warp RGB packet keeps the same channels and bytes.
+fn warp_rgb_item(settings: &Settings) -> Option<Value> {
+    let warp_weights = settings.warp_weights;
+    if !(settings.warp_rgb && settings.warp_amount > 0.0 && warp_weights.iter().any(|w| *w != 0.0))
+    {
+        return None;
+    }
+    let mut channels = Map::new();
+    channels.insert(
+        "amount".into(),
+        channel("float", json!(settings.warp_amount.clamp(0.0, 1.0))),
+    );
+    channels.insert(
+        "warpRed".into(),
+        channel("float", json!(warp_weights[0].clamp(0.0, 4.0))),
+    );
+    channels.insert(
+        "warpGreen".into(),
+        channel("float", json!(warp_weights[1].clamp(0.0, 4.0))),
+    );
+    channels.insert(
+        "warpBlue".into(),
+        channel("float", json!(warp_weights[2].clamp(0.0, 4.0))),
+    );
+    channels.insert(
+        "direction".into(),
+        channel("float", json!(settings.warp_direction.clamp(-360.0, 360.0))),
+    );
+    channels.insert(
+        "smoothing".into(),
+        channel("float", json!(settings.warp_smoothing.clamp(0.0, 64.0))),
+    );
+    channels.insert(
+        "wrap".into(),
+        channel("string", json!(settings.warp_wrap.as_str())),
+    );
+    if settings.warp_channel_spread != 0.0 {
+        channels.insert(
+            "channelSpread".into(),
+            channel(
+                "float",
+                json!(settings.warp_channel_spread.clamp(-180.0, 180.0)),
+            ),
+        );
+    }
+    if settings.warp_channel_phase != 0.0 {
+        channels.insert(
+            "channelPhase".into(),
+            channel("float", json!(settings.warp_channel_phase.clamp(0.0, 1.0))),
+        );
+    }
+    if settings.warp_ripple != 0.0 {
+        channels.insert(
+            "ripple".into(),
+            channel("float", json!(settings.warp_ripple.clamp(0.0, 1.0))),
+        );
+    }
+    if settings.warp_ripple_period != operandi_core::post_effects::WARP_DEFAULT_RIPPLE_PERIOD {
+        channels.insert(
+            "ripplePeriod".into(),
+            channel("float", json!(settings.warp_ripple_period.clamp(0.01, 0.5))),
+        );
+    }
+    if settings.warp_ripple_phase != 0.0 {
+        channels.insert(
+            "ripplePhase".into(),
+            channel("float", json!(settings.warp_ripple_phase.clamp(0.0, 360.0))),
+        );
+    }
+    if settings.warp_ripple_falloff != 0.0 {
+        channels.insert(
+            "rippleFalloff".into(),
+            channel("float", json!(settings.warp_ripple_falloff.clamp(0.0, 4.0))),
+        );
+    }
+    Some(json!({
+        "id": 1_000_113,
+        "name": "warpRgb",
+        "type": "WarpRgb",
+        "channels": channels,
+    }))
+}
+
 /// Tetopath-native depth-aware fog (PC4/PC7) as a post item, or none at
 /// density 0 (tetopath's layer is then the exact identity, like the
 /// chromatic aberration and vignette items at zero). The ranges mirror
@@ -932,30 +1018,8 @@ pub fn build_packet(
             },
         }));
     }
-    // PFX-3: provisional Warp RGB layer. Off, amount 0, or all channel
-    // weights 0 is the exact identity and omitted.
-    let warp_weights = settings.warp_weights;
-    if settings.warp_rgb && settings.warp_amount > 0.0 && warp_weights.iter().any(|w| *w != 0.0) {
-        items.push(json!({
-            "id": 1_000_113,
-            "name": "warpRgb",
-            "type": "WarpRgb",
-            "channels": {
-                "amount": channel("float", json!(settings.warp_amount.clamp(0.0, 1.0))),
-                "warpRed": channel("float", json!(warp_weights[0].clamp(0.0, 4.0))),
-                "warpGreen": channel("float", json!(warp_weights[1].clamp(0.0, 4.0))),
-                "warpBlue": channel("float", json!(warp_weights[2].clamp(0.0, 4.0))),
-                "direction": channel(
-                    "float",
-                    json!(settings.warp_direction.clamp(-360.0, 360.0)),
-                ),
-                "smoothing": channel(
-                    "float",
-                    json!(settings.warp_smoothing.clamp(0.0, 64.0)),
-                ),
-                "wrap": channel("string", json!(settings.warp_wrap.as_str())),
-            },
-        }));
+    if let Some(warp) = warp_rgb_item(settings) {
+        items.push(warp);
     }
     // PFX-5: `.cube` LUT layer; off or amount 0 is omitted. An enabled
     // layer with a path is sent even if the file is missing so tetopath's
@@ -3139,23 +3203,27 @@ fn sky_item(
         });
     };
     use operandi_core::environment::EnvironmentType;
-    let four_color = layer.material.kind == EnvironmentType::FourColor;
+    // Four Color Gradient, Overcast and Physically-based Daylight all share
+    // `EnvironmentMaterial::color_at_height`'s two-hemisphere curve. Overcast
+    // is exactly that curve with exponent 1, `sky = zenith / 3` above the
+    // horizon and the nadir below it; Physical without a Sun Light uses its
+    // four colours and exponents exactly. A Physical sky with a Sun Light is
+    // still sent as this gradient and reported as missing the scattering sky.
+    let gradient = matches!(
+        layer.material.kind,
+        EnvironmentType::FourColor | EnvironmentType::Overcast | EnvironmentType::Physical
+    );
     let hdri = hdri_image(layer, report);
     if hdri.is_none() {
         note_approximated_sky(layer, report);
     }
     let mut channels = Map::new();
-    if four_color {
+    if gradient {
         // ENV §4: the four colours are exact. Material Invert/Opacity,
         // linear Constant-layer blends and Intensity commute with the
         // gradient's interpolation, so transforming the four corner colours
         // keeps the whole curve exact.
-        let bases = [
-            layer.material.color_at_height(1.0),  // zenith
-            layer.material.color_at_height(0.0),  // sky at the horizon
-            layer.material.ground,                // ground at the horizon
-            layer.material.color_at_height(-1.0), // nadir
-        ];
+        let (bases, sky_exponent, ground_exponent) = gradient_corners(layer);
         let mut corners = [[0.0; 3]; 4];
         let mut nonlinear_layer = false;
         for (slot, base) in corners.iter_mut().zip(bases) {
@@ -3165,7 +3233,7 @@ fn sky_item(
         }
         if nonlinear_layer && hdri.is_none() {
             report.note(
-                "a Constant environment layer blends non-linearly; the 4 Color Gradient is exact at its four colours and approximated between them"
+                "a Constant environment layer blends non-linearly; the gradient is exact at its corner colours and approximated between them"
                     .to_string(),
             );
         }
@@ -3173,20 +3241,25 @@ fn sky_item(
         channels.insert("skyColor".into(), color(corners[1]));
         channels.insert("groundColor".into(), color(corners[2]));
         channels.insert("nadirColor".into(), color(corners[3]));
-        channels.insert(
-            "skyExponent".into(),
-            channel("float", json!(layer.material.sky_exponent)),
-        );
+        channels.insert("skyExponent".into(), channel("float", json!(sky_exponent)));
         channels.insert(
             "groundExponent".into(),
-            channel("float", json!(layer.material.ground_exponent)),
+            channel("float", json!(ground_exponent)),
         );
     } else {
         // tetopath's legacy two-lobe sky is `sky * up + ground * (1 - up)`,
-        // which is exactly Cycles' 2 Color Gradient. Overcast and Physical
-        // sky still keep their poles and are stated as approximated.
+        // which is exactly Cycles' 2 Color Gradient (and a Constant sky).
         let sky = f64s(layer.radiance(glam::DVec3::Y));
         let ground = f64s(layer.radiance(glam::DVec3::NEG_Y));
+        if hdri.is_none()
+            && layer.material.kind == EnvironmentType::TwoColor
+            && has_nonlinear_constant_layer(layer)
+        {
+            report.note(
+                "a Constant environment layer blends non-linearly; the gradient is exact at its corner colours and approximated between them"
+                    .to_string(),
+            );
+        }
         channels.insert("skyColor".into(), color(sky));
         channels.insert("groundColor".into(), color(ground));
     }
@@ -3348,22 +3421,58 @@ fn transformed_gradient_color(layer: &EnvironmentLayer, base: [f64; 3]) -> ([f64
     (out, nonlinear)
 }
 
+/// The four corner colours and the two exponents that encode a layered
+/// environment gradient (`color_at_height`). Overcast's formula is the same
+/// curve with exponent 1, horizon sky `zenith / 3` and a flat nadir below.
+fn gradient_corners(layer: &EnvironmentLayer) -> ([[f64; 3]; 4], f64, f64) {
+    use operandi_core::environment::EnvironmentType;
+    let m = &layer.material;
+    if m.kind == EnvironmentType::Overcast {
+        (
+            [
+                m.color_at_height(1.0),
+                m.color_at_height(0.0),
+                m.color_at_height(-1.0),
+                m.color_at_height(-1.0),
+            ],
+            1.0,
+            1.0,
+        )
+    } else {
+        (
+            [
+                m.color_at_height(1.0),
+                m.color_at_height(0.0),
+                m.ground,
+                m.color_at_height(-1.0),
+            ],
+            m.sky_exponent,
+            m.ground_exponent,
+        )
+    }
+}
+
+// Whether an enabled Constant layer mixes non-linearly (Difference, Darken,
+// Lighten, Overlay). Those blends are exact at the gradient corners and
+// approximated between them, so the packet names the omission.
+fn has_nonlinear_constant_layer(layer: &EnvironmentLayer) -> bool {
+    layer.layers.iter().any(|texture| {
+        matches!(texture.source, EnvironmentTextureSource::Constant(_))
+            && texture.opacity > 0.0
+            && !matches!(
+                environment_texture_mix(texture.mix),
+                Mix::Blend | Mix::Add | Mix::Multiply | Mix::Screen
+            )
+    })
+}
+
 fn note_approximated_sky(layer: &EnvironmentLayer, report: &mut Report) {
     use operandi_core::environment::EnvironmentType;
-    match layer.material.kind {
-        EnvironmentType::Constant | EnvironmentType::TwoColor | EnvironmentType::FourColor => {}
-        EnvironmentType::Overcast => report.note(
-            "an Overcast environment is drawn as a two-colour sky; its curve is approximated"
+    if layer.material.kind == EnvironmentType::Physical && layer.sky.is_some() {
+        report.note(
+            "Physically-based Daylight with a Sun Light is drawn as its 4 Color Gradient; tetopath has no scattering sky or sun disc"
                 .to_string(),
-        ),
-        EnvironmentType::Physical => report.note(
-            if layer.sky.is_some() {
-                "Physically-based Daylight is drawn as its colour gradient; tetopath has no scattering sky or sun disc"
-            } else {
-                "Physically-based Daylight is drawn as a two-colour sky; its gradient is approximated"
-            }
-            .to_string(),
-        ),
+        );
     }
 }
 
@@ -3428,6 +3537,12 @@ mod tests {
             warp_direction: 0.0,
             warp_smoothing: 1.0,
             warp_wrap: "clamp".into(),
+            warp_channel_spread: 0.0,
+            warp_channel_phase: 0.0,
+            warp_ripple: 0.0,
+            warp_ripple_period: 0.08,
+            warp_ripple_phase: 0.0,
+            warp_ripple_falloff: 0.0,
             lut: false,
             lut_amount: 1.0,
             lut_file: String::new(),
@@ -6095,6 +6210,12 @@ mod tests {
         cfg.warp_direction = 30.0;
         cfg.warp_smoothing = 4.0;
         cfg.warp_wrap = "repeat".into();
+        cfg.warp_channel_spread = 120.0;
+        cfg.warp_channel_phase = 0.25;
+        cfg.warp_ripple = 0.8;
+        cfg.warp_ripple_period = 0.12;
+        cfg.warp_ripple_phase = 45.0;
+        cfg.warp_ripple_falloff = 1.5;
         cfg.lut = true;
         cfg.lut_amount = 0.5;
         cfg.lut_file = "looks/film.cube".into();
@@ -6133,6 +6254,12 @@ mod tests {
         assert_eq!(warp["channels"]["direction"]["v"], 30.0);
         assert_eq!(warp["channels"]["smoothing"]["v"], 4.0);
         assert_eq!(warp["channels"]["wrap"]["v"], "repeat");
+        assert_eq!(warp["channels"]["channelSpread"]["v"], 120.0);
+        assert_eq!(warp["channels"]["channelPhase"]["v"], 0.25);
+        assert_eq!(warp["channels"]["ripple"]["v"], 0.8);
+        assert_eq!(warp["channels"]["ripplePeriod"]["v"], 0.12);
+        assert_eq!(warp["channels"]["ripplePhase"]["v"], 45.0);
+        assert_eq!(warp["channels"]["rippleFalloff"]["v"], 1.5);
         let lut = item_of(&scene, "Lut");
         assert_eq!(lut["channels"]["amount"]["v"], 0.5);
         assert_eq!(lut["channels"]["file"]["v"], "looks/film.cube");
@@ -6217,6 +6344,20 @@ mod tests {
         assert_eq!(warp["channels"]["direction"]["v"], -45.0);
         assert_eq!(warp["channels"]["smoothing"]["v"], 0.0);
         assert_eq!(warp["channels"]["wrap"]["v"], "reflect");
+        // Neutral modifiers keep the old packet: no new channels are written.
+        for key in [
+            "channelSpread",
+            "channelPhase",
+            "ripple",
+            "ripplePeriod",
+            "ripplePhase",
+            "rippleFalloff",
+        ] {
+            assert!(
+                warp["channels"].get(key).is_none(),
+                "neutral modifier {key} written"
+            );
+        }
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -7195,6 +7336,244 @@ mod tests {
             .color_at_height(-1e-12)
             .map(|v| v * 2.0);
         assert!(below[0] > 0.3, "{below:?}");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Rebuild the four corner colours/exponents a gradient SkyLight carries
+    /// and evaluate it at height `s` the way tetopath does.
+    fn gradient_at(sky: &Value, s: f64) -> [f64; 3] {
+        let channel = |name: &str| -> [f64; 3] {
+            sky["channels"][name]["v"]
+                .as_array()
+                .expect(name)
+                .iter()
+                .map(|v| v.as_f64().expect(name))
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        };
+        let zenith = channel("zenithColor");
+        let horizon_sky = channel("skyColor");
+        let horizon_ground = channel("groundColor");
+        let nadir = channel("nadirColor");
+        let sky_exp = sky["channels"]["skyExponent"]["v"].as_f64().unwrap();
+        let ground_exp = sky["channels"]["groundExponent"]["v"].as_f64().unwrap();
+        let (pole, horizon, t) = if s >= 0.0 {
+            (zenith, horizon_sky, (1.0 - s).powf(sky_exp))
+        } else {
+            (nadir, horizon_ground, (1.0 + s).powf(ground_exp))
+        };
+        [0, 1, 2].map(|i| pole[i] + (horizon[i] - pole[i]) * t)
+    }
+
+    #[test]
+    fn an_overcast_environment_is_sent_exactly_as_a_gradient() {
+        use operandi_core::environment::{EnvironmentType, environment_mix};
+        use operandi_render::{EnvironmentTexture, EnvironmentTextureSource};
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::Overcast;
+        layer.material.zenith = [0.9, 0.6, 0.3];
+        layer.material.nadir = [0.05, 0.1, 0.15];
+        layer.material.sky = [9.0, 9.0, 9.0]; // unused by Overcast
+        layer.material.ground = [8.0, 8.0, 8.0];
+        layer.material_opacity = 0.7;
+        layer.material_invert = true;
+        layer.intensity = 1.5;
+        layer.layers = vec![EnvironmentTexture {
+            source: EnvironmentTextureSource::Constant([0.25, 0.5, 0.75]),
+            opacity: 0.4,
+            mix: environment_mix(operandi_core::shader_tree::BlendMode::Screen).cycles_code(),
+            invert: false,
+            to_image: glam::DMat3::IDENTITY,
+            light_probe: false,
+        }];
+        let mut settings = settings();
+        settings.world = vec![layer.clone()];
+        let dir = temp_dir("sky-overcast");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(packet.report.unsupported.is_empty(), "{:?}", packet.report);
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        assert_eq!(sky["channels"]["skyExponent"]["v"], 1.0);
+        assert_eq!(sky["channels"]["groundExponent"]["v"], 1.0);
+        assert!(sky["channels"].get("horizonColor").is_none());
+        for s in [-1.0f64, -0.75, -1e-9, 1e-9, 0.25, 0.5, 0.75, 1.0] {
+            let r = (1.0 - s * s).max(0.0).sqrt();
+            let want = layer.radiance(glam::DVec3::new(r, s, 0.0));
+            let got = gradient_at(sky, s);
+            for i in 0..3 {
+                assert!(
+                    (got[i] - f64::from(want[i])).abs() < 2e-5,
+                    "Overcast s={s} channel {i}: {} != {}",
+                    got[i],
+                    want[i]
+                );
+            }
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn physical_daylight_without_a_sun_uses_its_four_colours_exactly() {
+        use operandi_core::environment::EnvironmentType;
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::Physical;
+        layer.material.zenith = [0.85, 0.80, 0.95];
+        layer.material.sky = [0.30, 0.45, 0.80];
+        layer.material.ground = [0.70, 0.40, 0.15];
+        layer.material.nadir = [0.04, 0.05, 0.06];
+        layer.material.sky_exponent = 2.5;
+        layer.material.ground_exponent = 1.5;
+        layer.intensity = 2.0;
+        let mut settings = settings();
+        settings.world = vec![layer.clone()];
+        let dir = temp_dir("sky-physical-no-sun");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("Physically-based Daylight")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        assert_eq!(sky["channels"]["skyExponent"]["v"], 2.5);
+        assert_eq!(sky["channels"]["groundExponent"]["v"], 1.5);
+        for s in [-1.0f64, -0.5, -1e-9, 1e-9, 0.35, 0.8, 1.0] {
+            let r = (1.0 - s * s).max(0.0).sqrt();
+            let want = layer.radiance(glam::DVec3::new(r, s, 0.0));
+            let got = gradient_at(sky, s);
+            for i in 0..3 {
+                assert!(
+                    (got[i] - f64::from(want[i])).abs() < 2e-5,
+                    "Physical s={s} channel {i}: {} != {}",
+                    got[i],
+                    want[i]
+                );
+            }
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn physical_daylight_with_a_sun_sends_its_gradient_and_names_the_missing_sky() {
+        use operandi_core::environment::EnvironmentType;
+        use operandi_render::PhysicalSky;
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::Physical;
+        layer.material.zenith = [0.85, 0.80, 0.95];
+        layer.material.sky = [0.30, 0.45, 0.80];
+        layer.material.ground = [0.70, 0.40, 0.15];
+        layer.material.nadir = [0.04, 0.05, 0.06];
+        layer.material.sky_exponent = 2.5;
+        layer.material.ground_exponent = 1.5;
+        layer.sky = Some(PhysicalSky {
+            toward_sun: glam::DVec3::new(0.0, 0.5, 0.866),
+            sun_size: 0.01,
+            ground_albedo: 0.5,
+            aerosol: 1.0,
+        });
+        let mut settings = settings();
+        settings.world = vec![layer.clone()];
+        let dir = temp_dir("sky-physical-sun");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("Physically-based Daylight")
+                    && n.contains("no scattering sky")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        for s in [-1.0f64, -0.5, 1e-9, 0.35, 0.8, 1.0] {
+            let r = (1.0 - s * s).max(0.0).sqrt();
+            let want = layer.radiance(glam::DVec3::new(r, s, 0.0));
+            let got = gradient_at(sky, s);
+            for i in 0..3 {
+                assert!(
+                    (got[i] - f64::from(want[i])).abs() < 2e-5,
+                    "Physical+Sun s={s} channel {i}: {} != {}",
+                    got[i],
+                    want[i]
+                );
+            }
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_two_colour_environment_with_a_nonlinear_layer_is_reported() {
+        use operandi_core::environment::{EnvironmentType, environment_mix};
+        use operandi_render::{EnvironmentTexture, EnvironmentTextureSource};
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::TwoColor;
+        layer.material.zenith = [0.8, 0.7, 0.6];
+        layer.material.nadir = [0.1, 0.2, 0.3];
+        layer.layers = vec![EnvironmentTexture {
+            source: EnvironmentTextureSource::Constant([0.25, 0.5, 0.75]),
+            opacity: 1.0,
+            mix: environment_mix(operandi_core::shader_tree::BlendMode::Difference).cycles_code(),
+            invert: false,
+            to_image: glam::DMat3::IDENTITY,
+            light_probe: false,
+        }];
+        let mut settings = settings();
+        settings.world = vec![layer];
+        let dir = temp_dir("sky-two-colour-nonlinear");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(
+            packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("Constant environment layer") && n.contains("non-linearly")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        assert!(sky["channels"].get("zenithColor").is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_constant_environment_with_a_nonlinear_layer_is_not_reported() {
+        use operandi_core::environment::{EnvironmentType, environment_mix};
+        use operandi_render::{EnvironmentTexture, EnvironmentTextureSource};
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::Constant;
+        layer.material.zenith = [0.4, 0.5, 0.6];
+        layer.layers = vec![EnvironmentTexture {
+            source: EnvironmentTextureSource::Constant([0.25, 0.5, 0.75]),
+            opacity: 1.0,
+            mix: environment_mix(operandi_core::shader_tree::BlendMode::Difference).cycles_code(),
+            invert: false,
+            to_image: glam::DMat3::IDENTITY,
+            light_probe: false,
+        }];
+        let mut settings = settings();
+        settings.world = vec![layer];
+        let dir = temp_dir("sky-constant-nonlinear");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("Constant environment layer")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        assert!(sky["channels"].get("zenithColor").is_none());
         fs::remove_dir_all(dir).ok();
     }
 

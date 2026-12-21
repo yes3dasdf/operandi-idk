@@ -37,7 +37,7 @@ sh build.sh
 ```
 
 Run the gates with `sh build.sh --test`. Optional OIDN is picked up from
-`third_party/oidn` when present.
+`third_party/oidn` or a fetched release (`sh scripts/fetch_oidn.sh`).
 
 ## Layout
 

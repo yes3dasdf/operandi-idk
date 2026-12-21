@@ -413,6 +413,16 @@ impl WarpWrap {
     }
 }
 
+/// Warp RGB's extra displacement modifiers (provisional, own design).
+/// Ranges mirror the tetopath reader and the panel rows.
+pub const WARP_MAX_CHANNEL_SPREAD: f64 = 180.0;
+pub const WARP_MAX_CHANNEL_PHASE: f64 = 1.0;
+pub const WARP_MAX_RIPPLE: f64 = 1.0;
+pub const WARP_RIPPLE_PERIOD_RANGE: std::ops::RangeInclusive<f64> = 0.01..=0.5;
+pub const WARP_DEFAULT_RIPPLE_PERIOD: f64 = 0.08;
+pub const WARP_MAX_RIPPLE_PHASE: f64 = 360.0;
+pub const WARP_MAX_RIPPLE_FALLOFF: f64 = 4.0;
+
 /// Warp RGB (provisional, PFX-3): displaces each channel along a
 /// direction by the smoothed luminance gradient of the linear film,
 /// weighted per channel. Off, amount 0 or all channel weights 0 are the
@@ -434,6 +444,33 @@ pub struct WarpRgb {
     pub smoothing: f64,
     /// Sampling rule outside the film.
     pub wrap: WarpWrap,
+    /// Rotates channel push directions apart, degrees (-180..180):
+    /// red by -spread, green 0, blue +spread. 0 keeps them parallel.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub channel_spread: f64,
+    /// Shifts the ripple phase between channels, cycles (0..1):
+    /// red by -phase, green 0, blue +phase. Inert while ripple is 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub channel_phase: f64,
+    /// Depth of the radial displacement-length modulation, 0..1
+    /// (0 is off). The factor stays in [0, 1], so it never flips direction.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub ripple: f64,
+    /// Distance between ripple rings as a share of the film's long side,
+    /// 0.01..0.5. Inert while ripple is 0.
+    #[serde(skip_serializing_if = "is_warp_ripple_period_default")]
+    pub ripple_period: f64,
+    /// Phase offset of the ripple rings, degrees (0..360).
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub ripple_phase: f64,
+    /// Exponential radial decay of the ripple depth, 0..4 (0 is uniform
+    /// across the film). Inert while ripple is 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub ripple_falloff: f64,
+}
+
+fn is_warp_ripple_period_default(v: &f64) -> bool {
+    *v == WARP_DEFAULT_RIPPLE_PERIOD
 }
 
 impl Default for WarpRgb {
@@ -441,7 +478,9 @@ impl Default for WarpRgb {
         // A visible preset for the first time the switch is turned on:
         // blue is pushed furthest, red least, so the channels separate
         // like a lens fringe. The layer still starts switched off, so
-        // default scenes and packets are unchanged.
+        // default scenes and packets are unchanged. The extra modifiers
+        // start neutral, so an old scene's Warp RGB pixels and packet do
+        // not move.
         Self {
             enabled: false,
             amount: 0.25,
@@ -451,6 +490,12 @@ impl Default for WarpRgb {
             direction: 0.0,
             smoothing: 1.0,
             wrap: WarpWrap::Clamp,
+            channel_spread: 0.0,
+            channel_phase: 0.0,
+            ripple: 0.0,
+            ripple_period: WARP_DEFAULT_RIPPLE_PERIOD,
+            ripple_phase: 0.0,
+            ripple_falloff: 0.0,
         }
     }
 }
@@ -467,6 +512,17 @@ impl WarpRgb {
     }
     pub fn channel_weights(&self) -> [f64; 3] {
         [self.warp_red, self.warp_green, self.warp_blue]
+    }
+    /// True when every extra modifier (channel spread/phase and ripple)
+    /// is at its neutral value, so old scenes keep their file version and
+    /// packet bytes.
+    pub fn modifiers_are_neutral(&self) -> bool {
+        self.channel_spread == 0.0
+            && self.channel_phase == 0.0
+            && self.ripple == 0.0
+            && self.ripple_period == WARP_DEFAULT_RIPPLE_PERIOD
+            && self.ripple_phase == 0.0
+            && self.ripple_falloff == 0.0
     }
 }
 
@@ -655,6 +711,31 @@ impl PostEffects {
         }
         if !(w.smoothing.is_finite() && (0.0..=64.0).contains(&w.smoothing)) {
             return Err("Warp RGB Smoothing must be 0 to 64 pixels".into());
+        }
+        if !(w.channel_spread.is_finite()
+            && (-WARP_MAX_CHANNEL_SPREAD..=WARP_MAX_CHANNEL_SPREAD).contains(&w.channel_spread))
+        {
+            return Err("Warp RGB Channel Spread must be -180 to 180 degrees".into());
+        }
+        if !(w.channel_phase.is_finite()
+            && (0.0..=WARP_MAX_CHANNEL_PHASE).contains(&w.channel_phase))
+        {
+            return Err("Warp RGB Channel Phase must be 0 to 1 cycle".into());
+        }
+        if !(w.ripple.is_finite() && (0.0..=WARP_MAX_RIPPLE).contains(&w.ripple)) {
+            return Err("Warp RGB Ripple must be 0 to 100 %".into());
+        }
+        if !(w.ripple_period.is_finite() && WARP_RIPPLE_PERIOD_RANGE.contains(&w.ripple_period)) {
+            return Err("Warp RGB Ripple Period must be 0.01 to 0.5".into());
+        }
+        if !(w.ripple_phase.is_finite() && (0.0..=WARP_MAX_RIPPLE_PHASE).contains(&w.ripple_phase))
+        {
+            return Err("Warp RGB Ripple Phase must be 0 to 360 degrees".into());
+        }
+        if !(w.ripple_falloff.is_finite()
+            && (0.0..=WARP_MAX_RIPPLE_FALLOFF).contains(&w.ripple_falloff))
+        {
+            return Err("Warp RGB Ripple Falloff must be 0 to 4".into());
         }
         Ok(())
     }

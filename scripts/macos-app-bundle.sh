@@ -116,13 +116,20 @@ PLIST
     if [ -n "${TETOPATH_INSTALL:-}" ]; then
         mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources"
         cp "$TETOPATH_INSTALL"/lib/*.dylib "$app/Contents/Frameworks/"
+        # Optional OIDN runtime, kept in its release layout under
+        # Frameworks/oidn/lib; liboperandi_tetopath.dylib finds it through its
+        # @loader_path/oidn/lib rpath and OIDN's own @loader_path/../lib rpath
+        # resolves inside that folder.
+        if [ -d "$TETOPATH_INSTALL/lib/oidn" ]; then
+            cp -R "$TETOPATH_INSTALL/lib/oidn" "$app/Contents/Frameworks/"
+        fi
         cp "$TETOPATH_INSTALL"/share/tetopath/tetopath.metallib \
            "$TETOPATH_INSTALL"/share/tetopath/shader_manifest.json \
            "$app/Contents/Resources/"
         mkdir -p "$app/Contents/Resources/licenses/tetopath"
         cp renderer/tetopath/LICENSE "$app/Contents/Resources/licenses/tetopath/LICENSE"
-        # What the dylib links statically (OpenSubdiv, MaterialX), staged by
-        # scripts/build-tetopath.sh.
+        # What the dylib links statically (OpenSubdiv, MaterialX) and the OIDN
+        # runtime's notices, staged by scripts/build-tetopath.sh.
         if [ -d "$TETOPATH_INSTALL/share/tetopath/licenses" ]; then
             cp -R "$TETOPATH_INSTALL/share/tetopath/licenses/." \
                   "$app/Contents/Resources/licenses/tetopath/"

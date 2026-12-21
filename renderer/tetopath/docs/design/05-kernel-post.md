@@ -95,7 +95,7 @@ Validation is loud, matching the material-plan honesty contract:
 | `Blur` | `enabled`, `sigma`, `maxRadius` | on, 0.0 / 0 | 0..64 / 0..128 | separable Gaussian on linear light, fixed 3·sigma support, `0` radius = auto (PC1) |
 | `Bloom` | `enabled`, `power`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / pair below / (1,1,1) | 0..1 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | quarter-res mip pyramid, power-normalized accumulate, optional rainbow tint (PF2); `tint` multiplies the glow colour (white is neutral, PFX-6) |
 | `Glare` | `enabled`, `power`, `rayAmount`, `angle`, `angleBlur`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / 5 / 0° / 4° / pair below / (1,1,1) | 0..1 / 1..64 / any / 0..180 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | half-circle streak rays on the shared mip ladder, fan width, power-normalized accumulate (PF3); `tint` multiplies the streak colour (PFX-6) |
-| `WarpRgb` | `enabled`, `amount`, `warpRed`, `warpGreen`, `warpBlue`, `direction`, `smoothing`, `wrap` | on, 0.25 / 0.5,1,1.5 / 0° / 1.0 / `clamp` | 0..1 / each 0..4 / -360..360 / 0..64 / clamp\|repeat\|reflect | provisional clean-room channel warp after Clamp before Blur; luminance-gradient displacement, bilinear sample (§10, PFX-3) |
+| `WarpRgb` | `enabled`, `amount`, `warpRed`, `warpGreen`, `warpBlue`, `direction`, `smoothing`, `wrap`, optional `channelSpread`, `channelPhase`, `ripple`, `ripplePeriod`, `ripplePhase`, `rippleFalloff` | on, 0.25 / 0.5,1,1.5 / 0° / 1.0 / `clamp`; modifiers 0 / 0 / 0 / 0.08 / 0° / 0 | 0..1 / each 0..4 / -360..360 / 0..64 / clamp\|repeat\|reflect; -180..180 / 0..1 / 0..1 / 0.01..0.5 / 0..360 / 0..4 | provisional clean-room channel warp after Clamp before Blur; luminance-gradient displacement, bilinear sample; optional per-channel spread/phase and radial ripple (§10, PFX-3) |
 | `ChromaAberration` | `enabled`, `amount`, `mask` | on, 0.10 / 1.0 | 0..1 / 0..1 | radial R/B separation, bilinear; normalized split (PF1), per-pixel mask input with a uniform fallback (PF5) |
 | `Vignette` | `enabled`, `strength` | on, 0.0 | 0..1 | radial gain after CA, before tonemap; smoothstep falloff, gain floored at 1/255 (PF7) |
 | `Sharpen` | `enabled`, `amount`, `sigma`, `threshold` | on, 0.0 / 1.0 / 0.0 | 0..1 / 0.01..64 / ≥ 0 | unsharp mask after Vignette, threshold gates the detail term (PC1) |
@@ -560,6 +560,16 @@ to true. Channels:
 | `direction` | 0° | -360..360 (`kWarpMaxDirectionDegrees`) | Turns the gradient push, degrees counter-clockwise from +x. |
 | `smoothing` | 1.0 px | 0..64 (`kWarpMaxSmoothingPx`) | Square box-smoothing radius on the luminance plane; 0 uses the raw luminance. A positive value rounds to at least 1 px. |
 | `wrap` | `"clamp"` | `clamp`, `repeat`, `reflect` | Sampling rule outside the film. |
+| `channelSpread` | 0° | -180..180 (`kWarpMaxChannelSpreadDegrees`) | Rotates the channel push directions apart: red by `-spread`, green 0, blue by `+spread`, same counter-clockwise sense as `direction`. 0 keeps them parallel. |
+| `channelPhase` | 0 cycles | 0..1 (`kWarpMaxChannelPhase`) | Shifts the ripple phase between channels: red by `-360·p`°, green 0, blue by `+360·p`°. Inert while `ripple` is 0. |
+| `ripple` | 0 | 0..1 (`kWarpMaxRipple`) | Depth of the radial displacement-length modulation around the film centre; 0 is off. |
+| `ripplePeriod` | 0.08 | 0.01..0.5 (`kWarpMinRipplePeriod`..`kWarpMaxRipplePeriod`) | Distance between ripple rings as a share of the film's long side. Inert while `ripple` is 0. |
+| `ripplePhase` | 0° | 0..360 (`kWarpMaxRipplePhaseDegrees`) | Moves the ripple rings relative to the film centre, degrees. Inert while `ripple` is 0. |
+| `rippleFalloff` | 0 | 0..4 (`kWarpMaxRippleFalloff`) | Exponential radial decay of the ripple depth; 0 is uniform across the film. Inert while `ripple` is 0. |
+
+The six modifier channels are optional in a packet: the host omits each
+while it holds its neutral value (0, 0, 0, 0.08, 0°, 0), so packets written
+before them keep the same channels and bytes.
 
 **Field derivation.** There is one film in our post stack (no second lens
 input), so the warp field is derived from the film itself:
@@ -584,6 +594,24 @@ input), so the warp field is derived from the film itself:
    `dx = cos(angle)·dist`, `dy = sin(angle)·dist`; non-finite inputs or a
    non-positive extent give no displacement, and a zero distance copies the
    source pixel exactly.
+   With modifiers (provisional, own design; neutral values keep the original
+   shared unit vector and bit-identical pixels): channel `c`'s push angle is
+   `atan2(gy, gx) + direction + spread[c]`, with `spread = [-channelSpread,
+   0, +channelSpread]` in degrees. Its base distance `d` (the formula above
+   before `weight[c]`) is multiplied by the ripple factor
+   `f_c = 1 − ripple · exp(−rippleFalloff · r) · 0.5 · (1 + sin(2π·r/ripplePeriod + phase_c))`,
+   where `r = hypot(x − (w−1)/2, y − (h−1)/2) / max(w, h)` is the radius
+   from the film centre as a share of the long side and `phase_c` is
+   `ripplePhase + [-360·channelPhase, 0, +360·channelPhase]` converted to
+   radians. The factor stays in `[0, 1]` (depth is at most 1), so the ripple
+   only weakens or strengthens the push and never flips it. The packet
+   reader rejects out-of-range values and non-finite values (like the other
+   Warp RGB channels); the helpers and the layer also clamp direct
+   out-of-range settings and fall back to neutral on non-finite ones.
+   `channelPhase`, `ripplePeriod`,
+   `ripplePhase` and `rippleFalloff` have no effect while `ripple` is 0.
+   `dist_c = f_c · d · weight[c]`, then `dx_c = cos(angle_c)·dist_c`,
+   `dy_c = sin(angle_c)·dist_c`.
 5. Each channel is sampled at `(x + dx, y + dy)` from the unmodified source
    film with bilinear interpolation and the wrap rule: `clamp` clamps to the
    edge, `repeat` tiles pixel centres modulo `limit` (so a sample landing
@@ -595,14 +623,18 @@ input), so the warp field is derived from the film itself:
    allocates nothing.
 
 **Identity.** Off, `amount = 0`, all three channel weights 0, or a frame
-smaller than 2×2 leaves the film bit-identical. The host omits the item in
-all identity cases, so an old scene's packet is unchanged.
+smaller than 2×2 leaves the film bit-identical; the modifiers never change
+that identity. The host omits the item in all identity cases, so an old
+scene's packet is unchanged. With the modifiers neutral, the old Warp RGB
+fields and pixels are bit-identical to before they were added.
 
 **Status and delivery.** WarpRgb is a host-only CPU layer in the post stack
 (like HotPixels and Clamp); the device path reads the post-processed host
 film, so there is no GPU mirror to diverge. `warp_rgb_offset`,
-`warp_wrap_coordinate`, `warp_sample_channel` and `parse_warp_wrap` are
-exposed in `post.h` so `post_smoke` can test the contract apart from pixels.
+`warp_rgb_channel_spread_deg`, `warp_rgb_channel_phase_deg`,
+`warp_rgb_ripple_factor`, `warp_wrap_coordinate`, `warp_sample_channel`
+and `parse_warp_wrap` are exposed in `post.h` so `post_smoke` can test the
+contract apart from pixels.
 
 ## Open questions
 

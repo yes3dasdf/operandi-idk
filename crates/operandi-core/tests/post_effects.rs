@@ -203,11 +203,42 @@ fn pfx_groups_round_trip_and_older_readers_refuse_them() {
                 s.post.glare.angle_blur = 12.0;
             }),
         ),
+        (
+            106,
+            "106",
+            Box::new(|s| {
+                s.post.warp_rgb.enabled = true;
+                s.post.warp_rgb.channel_spread = 120.0;
+                s.post.warp_rgb.channel_phase = 0.25;
+                s.post.warp_rgb.ripple = 0.8;
+                s.post.warp_rgb.ripple_period = 0.12;
+                s.post.warp_rgb.ripple_phase = 45.0;
+                s.post.warp_rgb.ripple_falloff = 1.5;
+            }),
+        ),
     ];
     for (v, needle, edit) in cases {
         let bytes = with_feature(&e, edit);
         assert_eq!(version(&bytes), v as u64, "version {v}");
+        if v == 102 {
+            // A Warp RGB scene without the new modifiers keeps its old
+            // version and writes none of the modifier fields.
+            let text = String::from_utf8_lossy(&bytes);
+            for key in [
+                "channel_spread",
+                "channel_phase",
+                "ripple",
+                "ripple_period",
+                "ripple_phase",
+                "ripple_falloff",
+            ] {
+                assert!(!text.contains(&format!("\"{key}\"")), "{key} written");
+            }
+        }
         let back = persistence::decode(&bytes).unwrap();
+        if v == 102 {
+            assert!(back.render.post.warp_rgb.modifiers_are_neutral());
+        }
         let again = persistence::encode(&back).unwrap();
         assert_eq!(version(&again), v as u64, "reopen version {v}");
         refused_at_version(&bytes, v - 1, needle);
@@ -249,7 +280,7 @@ fn pfx_new_rows_validate_their_ranges() {
     use operandi_core::post_effects::{CurvePoints, DenoiseSettings, WarpWrap};
     let mut e = Editor::default();
     let before = e.scene.render.clone();
-    let bad: [fn(&mut render_settings::RenderSettings); 25] = [
+    let bad: Vec<fn(&mut render_settings::RenderSettings)> = vec![
         |s| s.denoise_settings.strength = 1.5,
         |s| s.post.hot_pixels.threshold = 0.0,
         |s| s.post.clamp.max = -1.0,
@@ -270,6 +301,24 @@ fn pfx_new_rows_validate_their_ranges() {
         |s| s.post.warp_rgb.direction = -400.0,
         |s| s.post.warp_rgb.direction = f64::NAN,
         |s| s.post.warp_rgb.smoothing = -1.0,
+        |s| s.post.warp_rgb.channel_spread = 181.0,
+        |s| s.post.warp_rgb.channel_spread = -181.0,
+        |s| s.post.warp_rgb.channel_spread = f64::NAN,
+        |s| s.post.warp_rgb.channel_phase = -0.1,
+        |s| s.post.warp_rgb.channel_phase = 1.1,
+        |s| s.post.warp_rgb.channel_phase = f64::INFINITY,
+        |s| s.post.warp_rgb.ripple = -0.1,
+        |s| s.post.warp_rgb.ripple = 1.1,
+        |s| s.post.warp_rgb.ripple = f64::NAN,
+        |s| s.post.warp_rgb.ripple_period = 0.009,
+        |s| s.post.warp_rgb.ripple_period = 0.51,
+        |s| s.post.warp_rgb.ripple_period = f64::INFINITY,
+        |s| s.post.warp_rgb.ripple_phase = -1.0,
+        |s| s.post.warp_rgb.ripple_phase = 361.0,
+        |s| s.post.warp_rgb.ripple_phase = f64::NAN,
+        |s| s.post.warp_rgb.ripple_falloff = -0.1,
+        |s| s.post.warp_rgb.ripple_falloff = 4.1,
+        |s| s.post.warp_rgb.ripple_falloff = f64::INFINITY,
         |s| s.post.curve_points = CurvePoints(vec![[1.0, 1.0], [1.0, 2.0]]),
         |s| s.post.curve_hue = CurvePoints(vec![[400.0, 0.0]]),
         |s| s.post.bloom.spread_start = 0.5,
@@ -297,14 +346,32 @@ fn pfx_new_rows_validate_their_ranges() {
     edge.post.warp_rgb.warp_blue = 4.0;
     edge.post.warp_rgb.direction = -360.0;
     edge.post.warp_rgb.smoothing = 64.0;
+    edge.post.warp_rgb.channel_spread = -180.0;
+    edge.post.warp_rgb.channel_phase = 0.0;
+    edge.post.warp_rgb.ripple = 1.0;
+    edge.post.warp_rgb.ripple_period = 0.01;
+    edge.post.warp_rgb.ripple_phase = 0.0;
+    edge.post.warp_rgb.ripple_falloff = 0.0;
     assert!(e.dispatch(Command::SetRenderSettings(edge.clone())).is_ok());
     assert_eq!(e.scene.render.post.warp_rgb.direction, -360.0);
     edge.post.warp_rgb.direction = 360.0;
     edge.post.warp_rgb.smoothing = 0.0;
     edge.post.warp_rgb.amount = 0.0;
+    edge.post.warp_rgb.channel_spread = 180.0;
+    edge.post.warp_rgb.channel_phase = 1.0;
+    edge.post.warp_rgb.ripple = 0.0;
+    edge.post.warp_rgb.ripple_period = 0.5;
+    edge.post.warp_rgb.ripple_phase = 360.0;
+    edge.post.warp_rgb.ripple_falloff = 4.0;
     assert!(e.dispatch(Command::SetRenderSettings(edge)).is_ok());
     assert_eq!(e.scene.render.post.warp_rgb.direction, 360.0);
     assert_eq!(e.scene.render.post.warp_rgb.smoothing, 0.0);
+    assert_eq!(e.scene.render.post.warp_rgb.channel_spread, 180.0);
+    assert_eq!(e.scene.render.post.warp_rgb.channel_phase, 1.0);
+    assert_eq!(e.scene.render.post.warp_rgb.ripple, 0.0);
+    assert_eq!(e.scene.render.post.warp_rgb.ripple_period, 0.5);
+    assert_eq!(e.scene.render.post.warp_rgb.ripple_phase, 360.0);
+    assert_eq!(e.scene.render.post.warp_rgb.ripple_falloff, 4.0);
 
     // DenoiseSettings itself checks its strength, and every name maps
     // to tetopath's own.
@@ -330,11 +397,22 @@ fn pfx_new_rows_validate_their_ranges() {
     assert!(!d.enabled);
     assert_eq!(d.amount, 0.25);
     assert_eq!(d.channel_weights(), [0.5, 1.0, 1.5]);
+    assert!(d.modifiers_are_neutral());
+    assert_eq!(d.channel_spread, 0.0);
+    assert_eq!(d.channel_phase, 0.0);
+    assert_eq!(d.ripple, 0.0);
+    assert_eq!(d.ripple_period, 0.08);
+    assert_eq!(d.ripple_phase, 0.0);
+    assert_eq!(d.ripple_falloff, 0.0);
     let mut w = operandi_core::post_effects::WarpRgb {
         enabled: true,
         amount: 1.0,
         ..Default::default()
     };
+    assert!(!w.is_identity());
+    w.channel_spread = 120.0;
+    w.ripple = 1.0;
+    assert!(!w.modifiers_are_neutral());
     assert!(!w.is_identity());
     w.warp_red = 0.0;
     w.warp_green = 0.0;

@@ -444,39 +444,43 @@ tests render a checker quad (every quadrant's cell and zone colour) and a
 noise quad (a varying field, with the report naming tetopath's own noise), so
 the two items and links are exercised by the real planner too.
 
-**M2 environment slice (landed 2026-12-03).** Every environment layer becomes
-one `SkyLight` item in Cycles' order, with an `aspects` mask taken from the
-layer's camera, indirect, reflection and refraction visibility. tetopath
-flattens its stack per aspect (the first layer claiming a ray kind wins), which
-is exactly Cycles' "first visible layer" rule, so a hidden layer claims
-nothing and the next one shows. A single full-opacity equirectangular image
-layer becomes tetopath's HDRI slot: the file path, the layer's Intensity, and a
-yaw converted from the image frame (tetopath's equirectangular u starts 90°
-round from Operandi's, and it turns the lookup the other way). A Constant or
-2 Color Gradient maps exactly onto tetopath's two-lobe sky. A 4 Color
-Gradient is sent exactly (2026-12-20): `SkyLight` carries `zenithColor`,
-`skyColor`, `groundColor`, `nadirColor`, `skyExponent` and `groundExponent`;
-tetopath evaluates each hemisphere's `lerp(pole, horizon, (1 - |y|)^exponent)`
-on CPU and Metal, including the hard horizon when sky and ground differ.
-Material Invert/Opacity, Intensity and Constant layers with linear mixes
-(Blend, Add, Multiply, Screen) fold into the four corner colours
-transform-invariantly; non-linear constant mixes (Difference, Darken, Lighten,
-Overlay) are exact at the corners and reported between them. The
-`EnvRecord`/`GEnvRecord` layout grew 112 → 144 B (contract version 24) with
-the zenith/nadir lanes, and the environment CDF sits after the four records.
-Overcast and Physically-based Daylight keep their poles but are reported as
-approximated, and tetopath's horizon channel is deliberately not used. Light
-probes, a stack with more than one texture, a blended or inverted image, an
-unreadable format and a tilted image frame are reported and fall back to the
-gradient. An empty world still writes one black item claiming every aspect,
-because with no `SkyLight` tetopath falls back to its engine sky. World
-Lights Diffuse off clears the indirect bit from every layer, the same rays
-Cycles hides the world from (`world_hidden_from_diffuse`); an aspect no
-layer claims is black. CPU-oracle tests render an equirectangular image along
-+X and −X (red and blue halves, proving the yaw and the V frame) and a 2 Color
-Gradient above and below the horizon; `environment_stack_smoke` checks a
-4 Color Gradient's poles, heights, hard horizon and CDF, and `gpu_parity`
-checks the same 4 Color Gradient on Metal.
+**M2 environment slice (landed 2026-12-03, gradients completed 2026-12-21).**
+Every environment layer becomes one `SkyLight` item in Cycles' order, with an
+`aspects` mask taken from the layer's camera, indirect, reflection and
+refraction visibility. tetopath flattens its stack per aspect (the first layer
+claiming a ray kind wins), which is exactly Cycles' "first visible layer" rule,
+so a hidden layer claims nothing and the next one shows. A single full-opacity
+equirectangular image layer becomes tetopath's HDRI slot: the file path, the
+layer's Intensity, and a yaw converted from the image frame (tetopath's
+equirectangular u starts 90° round from Operandi's, and it turns the lookup the
+other way). A Constant or 2 Color Gradient maps exactly onto tetopath's
+two-lobe sky. 4 Color Gradient, Overcast and Physically-based Daylight are
+sent through the same exact gradient channels: `SkyLight` carries
+`zenithColor`, `skyColor`, `groundColor`, `nadirColor`, `skyExponent` and
+`groundExponent`; tetopath evaluates each hemisphere's
+`lerp(pole, horizon, (1 - |y|)^exponent)` on CPU and Metal, including the hard
+horizon when sky and ground differ. Overcast's curve is that gradient with
+exponent 1, horizon sky `zenith / 3` and a flat nadir below; Physically-based
+Daylight without a Sun Light uses its four colours and exponents exactly, and
+with a Sun Light draws the same gradient while the report names the missing
+scattering sky and sun disc. Material Invert/Opacity, Intensity and Constant
+layers with linear mixes (Blend, Add, Multiply, Screen) fold into the four
+corner colours transform-invariantly; non-linear constant mixes (Difference,
+Darken, Lighten, Overlay) are exact at the corners and reported between them
+on every gradient type. The `EnvRecord`/`GEnvRecord` layout grew 112 → 144 B
+(contract version 24) with the zenith/nadir lanes, and the environment CDF
+sits after the four records. tetopath's horizon channel is deliberately not
+used. Light probes, a stack with more than one texture, a blended or inverted
+image, an unreadable format and a tilted image frame are reported and fall
+back to the gradient. An empty world still writes one black item claiming
+every aspect, because with no `SkyLight` tetopath falls back to its engine
+sky. World Lights Diffuse off clears the indirect bit from every layer, the
+same rays Cycles hides the world from (`world_hidden_from_diffuse`); an aspect
+no layer claims is black. CPU-oracle tests render an equirectangular image
+along +X and −X (red and blue halves, proving the yaw and the V frame) and a
+2 Color Gradient above and below the horizon; `environment_stack_smoke`
+checks a 4 Color Gradient's poles, heights, hard horizon and CDF, and
+`gpu_parity` checks the same 4 Color Gradient on Metal.
 
 **M2 surface relief slice (landed 2026-12-03).** A Bump layer's height map
 becomes a `TexImage` linked into tetopath's `bump` channel, with the folded

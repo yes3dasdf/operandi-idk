@@ -380,6 +380,12 @@ double warp_rgb_clamped_weight(double weight) {
   return std::max(0.0, std::min(kWarpMaxChannelWeight, weight));
 }
 
+double warp_rgb_clamped_parameter(double value, double lo, double hi,
+                                  double fallback) {
+  if (!std::isfinite(value)) return fallback;
+  return std::max(lo, std::min(hi, value));
+}
+
 // PFX-3 provisional Warp RGB. The displacement field is derived from the
 // luminance gradient of the current linear film; `warp_luma` holds the
 // (optionally box-smoothed) luminance plane. `scratch` becomes the unmodified
@@ -450,9 +456,30 @@ void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
     }
   }
   const WarpWrap wrap = s.warp_wrap;
+  // Extra modifiers: malformed values fall back to neutral (no spread, no
+  // ripple), so a hostile or non-finite setting cannot corrupt the field.
+  const double channel_spread = warp_rgb_clamped_parameter(
+      s.warp_channel_spread, -kWarpMaxChannelSpreadDegrees,
+      kWarpMaxChannelSpreadDegrees, 0.0);
+  const double channel_phase = warp_rgb_clamped_parameter(
+      s.warp_channel_phase, 0.0, kWarpMaxChannelPhase, 0.0);
+  const double ripple = warp_rgb_clamped_parameter(
+      s.warp_ripple, 0.0, kWarpMaxRipple, 0.0);
+  const double ripple_period = warp_rgb_clamped_parameter(
+      s.warp_ripple_period, kWarpMinRipplePeriod, kWarpMaxRipplePeriod,
+      kWarpDefaultRipplePeriod);
+  const double ripple_phase = warp_rgb_clamped_parameter(
+      s.warp_ripple_phase, 0.0, kWarpMaxRipplePhaseDegrees, 0.0);
+  const double ripple_falloff = warp_rgb_clamped_parameter(
+      s.warp_ripple_falloff, 0.0, kWarpMaxRippleFalloff, 0.0);
+  const bool ripple_on = ripple > 0.0;
+  const bool spread_on = channel_spread != 0.0;
+  const double pi = 3.14159265358979323846;
   // The film's long side: the gradient reaches the offset helper in
   // film-relative units, so the warp does not fade as the film grows.
   const double extent_px = double(std::max(w, h));
+  const double centre_x = (double(w) - 1.0) * 0.5;
+  const double centre_y = (double(h) - 1.0) * 0.5;
   for (int y = 0; y < h; ++y) {
     const int ym = std::max(0, y - 1);
     const int yp = std::min(h - 1, y + 1);
@@ -470,13 +497,37 @@ void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
       const bool has_field =
           warp_rgb_base_offset(gx, gy, s.warp_amount, s.warp_direction,
                                extent_px, &ux, &uy, &base);
+      double ripple_factors[3] = {1.0, 1.0, 1.0};
+      if (ripple_on && has_field) {
+        const double rx = double(x) - centre_x;
+        const double ry = double(y) - centre_y;
+        const double radius_frac = std::sqrt(rx * rx + ry * ry) / extent_px;
+        for (int c = 0; c < 3; ++c) {
+          const double phase =
+              ripple_phase + warp_rgb_channel_phase_deg(c, channel_phase);
+          ripple_factors[c] = warp_rgb_ripple_factor(
+              radius_frac, ripple, ripple_period, phase, ripple_falloff);
+        }
+      }
       for (int c = 0; c < 3; ++c) {
         if (!has_field || !(weights[c] > 0.0)) {
           (*img)[i + c] = src[i + c];
           continue;
         }
-        const double dx = ux * base * weights[c];
-        const double dy = uy * base * weights[c];
+        double channel_ux = ux;
+        double channel_uy = uy;
+        if (spread_on) {
+          const double radians =
+              warp_rgb_channel_spread_deg(c, channel_spread) * pi / 180.0;
+          const double cs = std::cos(radians);
+          const double sn = std::sin(radians);
+          channel_ux = ux * cs - uy * sn;
+          channel_uy = ux * sn + uy * cs;
+        }
+        double distance = base;
+        if (ripple_on) distance *= ripple_factors[c];
+        const double dx = channel_ux * distance * weights[c];
+        const double dy = channel_uy * distance * weights[c];
         if (dx == 0.0 && dy == 0.0) {
           (*img)[i + c] = src[i + c];
         } else {
@@ -1558,6 +1609,48 @@ void warp_rgb_offset(double grad_x, double grad_y, double amount,
   *dy = uy * base * weight;
 }
 
+double warp_rgb_channel_spread_deg(int channel, double spread_deg) {
+  if (channel < 0 || channel > 2 || !std::isfinite(spread_deg)) return 0.0;
+  const double spread = std::max(-kWarpMaxChannelSpreadDegrees,
+                                 std::min(kWarpMaxChannelSpreadDegrees,
+                                          spread_deg));
+  if (channel == 0) return -spread;
+  if (channel == 2) return spread;
+  return 0.0;
+}
+
+double warp_rgb_channel_phase_deg(int channel, double channel_phase) {
+  if (channel < 0 || channel > 2 || !std::isfinite(channel_phase)) return 0.0;
+  const double phase =
+      std::max(0.0, std::min(kWarpMaxChannelPhase, channel_phase));
+  if (channel == 0) return -phase * 360.0;
+  if (channel == 2) return phase * 360.0;
+  return 0.0;
+}
+
+double warp_rgb_ripple_factor(double radius_frac, double ripple,
+                              double period_frac, double phase_deg,
+                              double falloff) {
+  if (!std::isfinite(radius_frac) || !std::isfinite(ripple) ||
+      !std::isfinite(period_frac) || !std::isfinite(phase_deg) ||
+      !std::isfinite(falloff)) {
+    return 1.0;
+  }
+  if (!(period_frac > 0.0)) return 1.0;
+  const double depth_scale = std::max(0.0, std::min(kWarpMaxRipple, ripple));
+  if (!(depth_scale > 0.0)) return 1.0;
+  const double r = std::max(0.0, radius_frac);
+  const double period = std::max(kWarpMinRipplePeriod,
+                                 std::min(kWarpMaxRipplePeriod, period_frac));
+  const double decay = std::max(0.0, std::min(kWarpMaxRippleFalloff, falloff));
+  const double pi = 3.14159265358979323846;
+  const double wave =
+      std::sin(2.0 * pi * r / period + phase_deg * pi / 180.0);
+  const double depth = depth_scale * std::exp(-decay * r);
+  const double factor = 1.0 - depth * 0.5 * (1.0 + wave);
+  return std::max(0.0, std::min(1.0, factor));
+}
+
 double warp_sample_channel(const float* src, int w, int h, double x, double y,
                            int channel, WarpWrap wrap) {
   if (!src || w <= 0 || h <= 0 || channel < 0 || channel > 2) return 0.0;
@@ -2334,6 +2427,28 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         }
         return false;
       }
+      if (!read_range(scene, item, "channelSpread", 0.0,
+                      -kWarpMaxChannelSpreadDegrees,
+                      kWarpMaxChannelSpreadDegrees, &out->warp_channel_spread,
+                      err))
+        return false;
+      if (!read_range(scene, item, "channelPhase", 0.0, 0.0,
+                      kWarpMaxChannelPhase, &out->warp_channel_phase, err))
+        return false;
+      if (!read_range(scene, item, "ripple", 0.0, 0.0, kWarpMaxRipple,
+                      &out->warp_ripple, err))
+        return false;
+      if (!read_range(scene, item, "ripplePeriod", kWarpDefaultRipplePeriod,
+                      kWarpMinRipplePeriod, kWarpMaxRipplePeriod,
+                      &out->warp_ripple_period, err))
+        return false;
+      if (!read_range(scene, item, "ripplePhase", 0.0, 0.0,
+                      kWarpMaxRipplePhaseDegrees, &out->warp_ripple_phase,
+                      err))
+        return false;
+      if (!read_range(scene, item, "rippleFalloff", 0.0, 0.0,
+                      kWarpMaxRippleFalloff, &out->warp_ripple_falloff, err))
+        return false;
     } else if (item.type == "Blur") {
       if (!enabled) continue;
       if (++blur > 1) {

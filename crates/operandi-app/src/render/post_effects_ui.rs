@@ -18,7 +18,9 @@ use operandi_core::post_effects::{
     CURVE_MAX_SATURATION, CURVE_MIN_GAMMA, Clamp, CurvePoints, FLARE_EXTENT_RANGE,
     FLARE_MAX_THRESHOLD, FOG_MAX_DENSITY, FOG_MAX_HEIGHT, FOG_MAX_START, Glare, HotPixels,
     LENGTH_RANGE, LensFlare, Lut, MAX_THRESHOLD, PostEffects, RADIUS_RANGE, SHARPEN_MAX_THRESHOLD,
-    SHARPEN_MIN_SIGMA, STREAK_CHOICES, WarpRgb, WarpWrap, WhiteBalanceMode,
+    SHARPEN_MIN_SIGMA, STREAK_CHOICES, WARP_MAX_CHANNEL_PHASE, WARP_MAX_CHANNEL_SPREAD,
+    WARP_MAX_RIPPLE, WARP_MAX_RIPPLE_FALLOFF, WARP_MAX_RIPPLE_PHASE, WARP_RIPPLE_PERIOD_RANGE,
+    WarpRgb, WarpWrap, WhiteBalanceMode,
 };
 
 impl Operandi {
@@ -392,6 +394,7 @@ fn warp_rgb_section(ui: &mut Ui, w: &mut WarpRgb, d: &WarpRgb, note: &mut impl F
                     &options,
                     "How samples outside the film are wrapped",
                 ));
+                warp_rgb_modifier_rows(ui, w, d, note);
             },
         );
         rows::note(
@@ -399,6 +402,81 @@ fn warp_rgb_section(ui: &mut Ui, w: &mut WarpRgb, d: &WarpRgb, note: &mut impl F
             "Warp RGB is a provisional Operandi layer derived from the film itself; it renders through tetopath on the next render, not on this picture.",
         );
     });
+}
+
+/// Warp RGB's displacement modifiers: channel spread, radial ripple and the
+/// ripple-only rows it gates (UIC-117).
+fn warp_rgb_modifier_rows(
+    ui: &mut Ui,
+    w: &mut WarpRgb,
+    d: &WarpRgb,
+    note: &mut impl FnMut(Response),
+) {
+    note(number_keyed_d(
+        ui,
+        "Warp Channel Spread",
+        "Channel Spread",
+        &mut w.channel_spread,
+        d.channel_spread,
+        Unit::Angle,
+        -WARP_MAX_CHANNEL_SPREAD..=WARP_MAX_CHANNEL_SPREAD,
+        "Rotates the channel directions apart, degrees: red by -spread, green 0, blue by +spread",
+    ));
+    note(number_keyed_d(
+        ui,
+        "Warp Ripple",
+        "Ripple",
+        &mut w.ripple,
+        d.ripple,
+        Unit::Scalar,
+        0.0..=WARP_MAX_RIPPLE,
+        "Depth of the radial displacement-length ripple; 0 is off. The ring wave only weakens or strengthens the push, never flips it",
+    ));
+    ui.gated_ui(
+        crate::unavailable::unless(w.ripple > 0.0, "Ripple is off"),
+        |ui| {
+            note(number_keyed_d(
+                ui,
+                "Warp Channel Phase",
+                "Channel Phase",
+                &mut w.channel_phase,
+                d.channel_phase,
+                Unit::Scalar,
+                0.0..=WARP_MAX_CHANNEL_PHASE,
+                "Shifts the ripple phase between channels, cycles: red by -phase, green 0, blue by +phase",
+            ));
+            note(number_keyed_d(
+                ui,
+                "Warp Ripple Period",
+                "Ripple Period",
+                &mut w.ripple_period,
+                d.ripple_period,
+                Unit::Scalar,
+                WARP_RIPPLE_PERIOD_RANGE,
+                "Distance between ripple rings as a share of the film's long side",
+            ));
+            note(number_keyed_d(
+                ui,
+                "Warp Ripple Phase",
+                "Ripple Phase",
+                &mut w.ripple_phase,
+                d.ripple_phase,
+                Unit::Angle,
+                0.0..=WARP_MAX_RIPPLE_PHASE,
+                "Moves the ripple rings relative to the film centre, degrees",
+            ));
+            note(number_keyed_d(
+                ui,
+                "Warp Ripple Falloff",
+                "Ripple Falloff",
+                &mut w.ripple_falloff,
+                d.ripple_falloff,
+                Unit::Scalar,
+                0.0..=WARP_MAX_RIPPLE_FALLOFF,
+                "Exponential radial decay of the ripple depth; 0 is uniform across the film",
+            ));
+        },
+    );
 }
 
 fn bloom_section(ui: &mut Ui, b: &mut Bloom, d: &Bloom, note: &mut impl FnMut(Response)) {

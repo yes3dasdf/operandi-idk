@@ -307,8 +307,16 @@ xcrun clang++ $CXXFLAGS -Iinclude -Isrc $CORE $SUPERVISOR build/obj/shell.o buil
   -Wl,-rpath,@executable_path/../Frameworks/oidn/lib \
   -o build/tetopath.app/Contents/MacOS/tetopath $OSD_LIBS $MX_LIBS $OIDN_LIBS
 if [ -n "$OIDN_LIBS" ]; then
-  mkdir -p build/tetopath.app/Contents/Frameworks/oidn/lib
+  mkdir -p build/tetopath.app/Contents/Frameworks/oidn/lib \
+           build/tetopath.app/Contents/Resources/licenses/oidn
   cp -L "$OIDN_PREFIX"/lib/*.dylib build/tetopath.app/Contents/Frameworks/oidn/lib/
+  rm -f build/tetopath.app/Contents/Resources/licenses/oidn/*
+  for lease in "$OIDN_PREFIX"/doc/LICENSE* \
+               "$OIDN_PREFIX"/doc/third-party-programs*.txt; do
+    if [ -f "$lease" ]; then
+      cp "$lease" build/tetopath.app/Contents/Resources/licenses/oidn/
+    fi
+  done
 fi
 cp Info.plist build/tetopath.app/Contents/
 cp build/tetopath.metallib build/tetopath.app/Contents/Resources/

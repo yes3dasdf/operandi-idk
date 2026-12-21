@@ -621,6 +621,30 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
         "warp_wrap",
         "Warp Wrap: Clamp, Repeat or Reflect, how samples outside the picture are wrapped (default Clamp)",
     ),
+    (
+        "warp_channel_spread",
+        "Warp Channel Spread in radians, -pi..pi (default 0): rotates channel push directions apart, red -s, green 0, blue +s",
+    ),
+    (
+        "warp_channel_phase",
+        "Warp Channel Phase in cycles, 0-1 (default 0; inert while warp_ripple is 0): shifts ripple phase, red -p, green 0, blue +p",
+    ),
+    (
+        "warp_ripple",
+        "Warp Ripple as a 0-1 depth (default 0 = off): radial modulation of displacement length around the film centre",
+    ),
+    (
+        "warp_ripple_period",
+        "Warp Ripple Period as a 0.01-0.5 share of the film's long side (default 0.08; inert while warp_ripple is 0)",
+    ),
+    (
+        "warp_ripple_phase",
+        "Warp Ripple Phase in radians, 0..2*pi (default 0; inert while warp_ripple is 0): moves the ripple rings from the film centre",
+    ),
+    (
+        "warp_ripple_falloff",
+        "Warp Ripple Falloff, 0-4 (default 0 = uniform; inert while warp_ripple is 0): exponential radial decay of ripple depth",
+    ),
 ];
 
 /// `render_settings_get`: the scene's render settings and picture size.
@@ -687,6 +711,18 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         m.insert("warp_direction".into(), json!(w.direction.to_radians()));
         m.insert("warp_smoothing".into(), json!(w.smoothing));
         m.insert("warp_wrap".into(), json!(w.wrap.label()));
+        m.insert(
+            "warp_channel_spread".into(),
+            json!(w.channel_spread.to_radians()),
+        );
+        m.insert("warp_channel_phase".into(), json!(w.channel_phase));
+        m.insert("warp_ripple".into(), json!(w.ripple));
+        m.insert("warp_ripple_period".into(), json!(w.ripple_period));
+        m.insert(
+            "warp_ripple_phase".into(),
+            json!(w.ripple_phase.to_radians()),
+        );
+        m.insert("warp_ripple_falloff".into(), json!(w.ripple_falloff));
     }
     Ok(out)
 }
@@ -873,6 +909,24 @@ fn warp_rgb_set(
     if let Some(v) = get("warp_wrap") {
         use operandi_core::post_effects::WarpWrap;
         w.wrap = pick(&WarpWrap::ALL, WarpWrap::label, "warp_wrap", v)?;
+    }
+    if let Some(v) = get("warp_channel_spread") {
+        w.channel_spread = number("warp_channel_spread", v)?.to_degrees();
+    }
+    if let Some(v) = get("warp_channel_phase") {
+        w.channel_phase = number("warp_channel_phase", v)?;
+    }
+    if let Some(v) = get("warp_ripple") {
+        w.ripple = number("warp_ripple", v)?;
+    }
+    if let Some(v) = get("warp_ripple_period") {
+        w.ripple_period = number("warp_ripple_period", v)?;
+    }
+    if let Some(v) = get("warp_ripple_phase") {
+        w.ripple_phase = number("warp_ripple_phase", v)?.to_degrees();
+    }
+    if let Some(v) = get("warp_ripple_falloff") {
+        w.ripple_falloff = number("warp_ripple_falloff", v)?;
     }
     Ok(())
 }

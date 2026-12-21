@@ -614,6 +614,39 @@ int main() {
     ok(cdf.valid(), "4-color environment CDF is valid");
   }
 
+  // ── 13. Overcast encoded as the 4 Color Gradient ───────────────────────
+  {
+    Scene scene = make_demo_scene();
+    darken(&scene);
+    Item* sky = find_sky_light(&scene);
+    ok(sky != nullptr, "overcast scene has an environment");
+    const Vec3 zenith{0.9, 0.6, 0.3};
+    const Vec3 nadir{0.05, 0.1, 0.15};
+    // What packet.rs sends for Overcast: exponent 1, horizon sky zenith/3
+    // and the nadir as both the ground corner and the lower pole.
+    sky->channel("zenithColor") = ccolor(zenith);
+    sky->channel("skyColor") = ccolor(zenith * (1.0 / 3.0));
+    sky->channel("groundColor") = ccolor(nadir);
+    sky->channel("nadirColor") = ccolor(nadir);
+    sky->channel("skyExponent") = cfloat(1.0);
+    sky->channel("groundExponent") = cfloat(1.0);
+    sky->channel("intensity") = cfloat(1.0);
+    sky->channel("aspects") = cint(static_cast<long long>(kAll));
+    sky->channel("enabled") = cbool(true);
+    const EnginePlan plan = plan_of(scene);
+    const PlanEnvironment& env = plan.environments.aspect[0];
+    ok(env.selected && env.emits && env.advanced && env.four_color,
+       "overcast gradient reaches the flattened plan");
+    for (double s : {-1.0, -0.5, -1e-9, 0.0, 0.25, 0.5, 0.75, 1.0}) {
+      const double r = std::sqrt(std::max(0.0, 1.0 - s * s));
+      const Vec3 got = environment_radiance(env, Vec3{r, s, 0.0}, {});
+      const Vec3 want = s >= 0.0 ? zenith * ((1.0 + 2.0 * s) / 3.0) : nadir;
+      ok(near(got.x, want.x, 1e-9) && near(got.y, want.y, 1e-9) &&
+             near(got.z, want.z, 1e-9),
+         "overcast gradient matches (1 + 2s)/3 above and nadir below");
+    }
+  }
+
   std::printf("environment_stack_smoke: PASS (%d checks)\n", checks);
   return 0;
 }

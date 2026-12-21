@@ -227,7 +227,7 @@ fn parser_and_bad_files() {
     assert!(persistence::decode(&bytes[..bytes.len() / 2]).is_err());
     let text = String::from_utf8(bytes)
         .unwrap()
-        .replace("\"version\": 4", "\"version\": 106");
+        .replace("\"version\": 4", "\"version\": 107");
     assert!(persistence::decode(text.as_bytes()).is_err());
 }
 #[test]

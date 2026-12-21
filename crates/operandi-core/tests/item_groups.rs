@@ -194,7 +194,7 @@ fn files_of_versions_16_and_17_still_load() {
             "version {version}"
         );
     }
-    let future = text.replacen(&format!("\"version\": {written}"), "\"version\": 106", 1);
+    let future = text.replacen(&format!("\"version\": {written}"), "\"version\": 107", 1);
     assert!(persistence::decode(future.as_bytes()).is_err());
 }
 

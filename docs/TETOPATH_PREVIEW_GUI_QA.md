@@ -70,8 +70,11 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
     to 2 Color Gradient: the sky/ground split shows. Set it to 4 Color Gradient:
     the zenith, sky, ground and nadir colours and both exponents show exactly,
     including a hard horizon when Sky and Ground differ, with no approximation
-    badge. Set it to Physically-based Daylight: the ⚠ badge says the gradient
-    is approximated. Add a second
+    badge. Set it to Overcast: the horizon sky is a third of the zenith and the
+    lower hemisphere is the nadir, with no approximation badge. Set it to
+    Physically-based Daylight: with no Sun Light its four colours and exponents
+    show exactly; with a Sun Light the ⚠ badge says the gradient is drawn
+    without a scattering sky or sun disc. Add a second
     environment visible only to reflections: the camera still shows the
     first, and a reflection shows the second, in both engines.
 12. Add a Bump layer with a greyscale height image (UV projection) to a
@@ -636,8 +639,12 @@ machine, so no QA app build); covered by `post_effects_ui_tests`,
   clickable.
 - **Warp RGB** (provisional, host CPU layer): tick it, raise **Amount** and
   adjust **Red/Green/Blue**, **Direction** and **Smoothing**; switch **Wrap**
-  between Clamp/Repeat/Reflect. Render: channels separate according to their
-  weights, and Amount 0 / all weights 0 give the unwarped film.
+  between Clamp/Repeat/Reflect. Set **Channel Spread**, raise **Ripple** and
+  edit the now-enabled **Channel Phase**, **Ripple Period**, **Ripple Phase**
+  and **Ripple Falloff** (they stay greyed with the reason "Ripple is off"
+  while Ripple is 0). Render: channels separate according to their weights
+  and directions, the radial ripple modulates their push, and Amount 0 / all
+  weights 0 give the unwarped film.
 - **Curve** point rows: type `0,0 0.5,0.8 1,1` into **Master Points**; a bad
   list (`0,0 0,0`) shows the parse error and leaves the curve unchanged.
   Repeat for Red/Green/Blue/Hue.

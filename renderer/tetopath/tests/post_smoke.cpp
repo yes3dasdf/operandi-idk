@@ -2210,6 +2210,58 @@ int main() {
     warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, std::nan(""), &dx, &dy);
     ok(dx == 0.0 && dy == 0.0, "PFX-3: a malformed extent gives zero offset");
 
+    // Extra displacement modifiers: channel spread/phase fixed mapping and
+    // the radial ripple factor (bounded [0, 1], film-relative period,
+    // exponential falloff, malformed inputs identity).
+    ok(near(warp_rgb_channel_spread_deg(0, 120.0), -120.0, 1e-12) &&
+           warp_rgb_channel_spread_deg(1, 120.0) == 0.0 &&
+           near(warp_rgb_channel_spread_deg(2, 120.0), 120.0, 1e-12),
+       "PFX-3: channel spread rotates red -s, green 0, blue +s");
+    ok(near(warp_rgb_channel_spread_deg(0, -30.0), 30.0, 1e-12) &&
+           near(warp_rgb_channel_spread_deg(2, 999.0), 180.0, 1e-12) &&
+           near(warp_rgb_channel_spread_deg(0, std::nan("")), 0.0, 1e-12) &&
+           warp_rgb_channel_spread_deg(3, 90.0) == 0.0,
+       "PFX-3: channel spread clamps and malformed input is neutral");
+    ok(near(warp_rgb_channel_phase_deg(0, 0.25), -90.0, 1e-12) &&
+           warp_rgb_channel_phase_deg(1, 0.25) == 0.0 &&
+           near(warp_rgb_channel_phase_deg(2, 0.25), 90.0, 1e-12),
+       "PFX-3: channel phase offsets red -p, green 0, blue +p turns");
+    ok(near(warp_rgb_channel_phase_deg(2, 9.0), 360.0, 1e-12) &&
+           warp_rgb_channel_phase_deg(0, std::nan("")) == 0.0,
+       "PFX-3: channel phase clamps and malformed input is neutral");
+    ok(warp_rgb_ripple_factor(0.0, 0.0, 0.08, 0.0, 0.0) == 1.0,
+       "PFX-3: ripple 0 is the exact identity factor");
+    ok(near(warp_rgb_ripple_factor(0.0, 1.0, 0.08, 0.0, 0.0), 0.5, 1e-12) &&
+           near(warp_rgb_ripple_factor(0.0, 1.0, 0.08, 90.0, 0.0), 0.0,
+                1e-12) &&
+           near(warp_rgb_ripple_factor(0.0, 1.0, 0.08, 270.0, 0.0), 1.0,
+                1e-12),
+       "PFX-3: ripple factor follows the periodic wave");
+    ok(near(warp_rgb_ripple_factor(0.5, 1.0, 0.5, 0.0, 1.0),
+            1.0 - 0.5 * std::exp(-0.5), 1e-12),
+       "PFX-3: ripple falloff decays radially");
+    ok(near(warp_rgb_ripple_factor(0.25, 1.0, 0.08, 0.0, 0.0),
+            warp_rgb_ripple_factor(0.25, 1.0, 0.08, 360.0, 0.0), 1e-12) &&
+           near(warp_rgb_ripple_factor(0.25, 1.0, 0.08, 0.0, 0.0),
+                warp_rgb_ripple_factor(0.33, 1.0, 0.08, 0.0, 0.0), 1e-12) &&
+           near(warp_rgb_ripple_factor(0.25, 1.0, 0.08, 0.0, 0.0),
+                warp_rgb_ripple_factor(0.5, 1.0, 0.16, 0.0, 0.0), 1e-12),
+       "PFX-3: ripple phase is periodic over a turn and period is film-relative");
+    double min_factor = 1.0, max_factor = 0.0;
+    for (double r = 0.0; r <= 1.2; r += 0.03) {
+      for (double p = 0.0; p <= 360.0; p += 30.0) {
+        const double f = warp_rgb_ripple_factor(r, 0.75, 0.08, p, 0.5);
+        min_factor = std::min(min_factor, f);
+        max_factor = std::max(max_factor, f);
+      }
+    }
+    ok(min_factor >= 0.0 && max_factor <= 1.0,
+       "PFX-3: ripple factor stays in [0, 1] and never flips direction");
+    ok(warp_rgb_ripple_factor(std::nan(""), 1.0, 0.08, 0.0, 0.0) == 1.0 &&
+           warp_rgb_ripple_factor(0.2, 1.0, 0.0, 0.0, 0.0) == 1.0 &&
+           warp_rgb_ripple_factor(0.2, 1.0, 0.08, 0.0, std::nan("")) == 1.0,
+       "PFX-3: malformed ripple inputs return the identity factor");
+
     // Sampling: bilinear interpolation, channel separation and wrap choices.
     const float strip[9] = {1.0f, 2.0f, 3.0f, 3.0f, 4.0f, 5.0f,
                             5.0f, 6.0f, 7.0f};
@@ -2259,6 +2311,12 @@ int main() {
     wr.channel("direction") = cflt(-45.0);
     wr.channel("smoothing") = cflt(3.0);
     wr.channel("wrap") = cstr("reflect");
+    wr.channel("channelSpread") = cflt(120.0);
+    wr.channel("channelPhase") = cflt(0.25);
+    wr.channel("ripple") = cflt(0.8);
+    wr.channel("ripplePeriod") = cflt(0.12);
+    wr.channel("ripplePhase") = cflt(45.0);
+    wr.channel("rippleFalloff") = cflt(1.5);
     reindex(s);
     PostSettings wp;
     std::string err;
@@ -2269,7 +2327,13 @@ int main() {
            near(wp.warp_blue, 2.0, 1e-12) &&
            near(wp.warp_direction, -45.0, 1e-12) &&
            near(wp.warp_smoothing, 3.0, 1e-12) &&
-           wp.warp_wrap == WarpWrap::Reflect,
+           wp.warp_wrap == WarpWrap::Reflect &&
+           near(wp.warp_channel_spread, 120.0, 1e-12) &&
+           near(wp.warp_channel_phase, 0.25, 1e-12) &&
+           near(wp.warp_ripple, 0.8, 1e-12) &&
+           near(wp.warp_ripple_period, 0.12, 1e-12) &&
+           near(wp.warp_ripple_phase, 45.0, 1e-12) &&
+           near(wp.warp_ripple_falloff, 1.5, 1e-12),
        "PFX-3: all warp channels parse");
 
     Scene defaults;
@@ -2282,7 +2346,11 @@ int main() {
            near(dp.warp_green, kWarpDefaultGreen, 1e-12) &&
            near(dp.warp_blue, kWarpDefaultBlue, 1e-12) &&
            dp.warp_direction == 0.0 && near(dp.warp_smoothing, 1.0, 1e-12) &&
-           dp.warp_wrap == WarpWrap::Clamp,
+           dp.warp_wrap == WarpWrap::Clamp &&
+           dp.warp_channel_spread == 0.0 && dp.warp_channel_phase == 0.0 &&
+           dp.warp_ripple == 0.0 &&
+           near(dp.warp_ripple_period, kWarpDefaultRipplePeriod, 1e-12) &&
+           dp.warp_ripple_phase == 0.0 && dp.warp_ripple_falloff == 0.0,
        "PFX-3: warp defaults match the contract");
 
     for (double boundary : {360.0, -360.0}) {
@@ -2303,7 +2371,9 @@ int main() {
        "PFX-3: a disabled warp layer is skipped");
 
     const char* bad_keys[] = {"amount", "warpRed", "direction", "smoothing",
-                              "wrap"};
+                              "wrap", "channelSpread", "channelPhase",
+                              "ripple", "ripplePeriod", "ripplePhase",
+                              "rippleFalloff"};
     for (const char* key : bad_keys) {
       Scene bad = s;
       reindex(bad);
@@ -2315,6 +2385,18 @@ int main() {
         bad.get(1)->channel(key) = cflt(5.0);
       else if (std::strcmp(key, "direction") == 0)
         bad.get(1)->channel(key) = cflt(400.0);
+      else if (std::strcmp(key, "channelSpread") == 0)
+        bad.get(1)->channel(key) = cflt(181.0);
+      else if (std::strcmp(key, "channelPhase") == 0)
+        bad.get(1)->channel(key) = cflt(1.1);
+      else if (std::strcmp(key, "ripple") == 0)
+        bad.get(1)->channel(key) = cflt(1.1);
+      else if (std::strcmp(key, "ripplePeriod") == 0)
+        bad.get(1)->channel(key) = cflt(0.6);
+      else if (std::strcmp(key, "ripplePhase") == 0)
+        bad.get(1)->channel(key) = cflt(361.0);
+      else if (std::strcmp(key, "rippleFalloff") == 0)
+        bad.get(1)->channel(key) = cflt(-0.1);
       else
         bad.get(1)->channel(key) = cflt(-1.0);
       PostSettings ignored;
@@ -2422,6 +2504,73 @@ int main() {
     std::vector<float> turned_out(linear.size());
     apply_post_float(linear.data(), w, h, turned, turned_out.data());
     ok(turned_out != out, "PFX-3: direction rotates the displacement");
+
+    // Extra modifiers: the neutral values keep the old warp path
+    // bit-identical; period, phase and falloff are inert while ripple is 0;
+    // spread, ripple, channel phase and malformed values behave as specified.
+    PostSettings inert = warped;
+    inert.warp_channel_phase = 0.4;
+    inert.warp_ripple_period = 0.2;
+    inert.warp_ripple_phase = 77.0;
+    inert.warp_ripple_falloff = 2.0;
+    std::vector<float> inert_out(linear.size());
+    apply_post_float(linear.data(), w, h, inert, inert_out.data());
+    ok(inert_out == out,
+       "PFX-3: inert modifiers keep the old warp pixels bit-identical");
+    PostSettings malformed = warped;
+    malformed.warp_channel_spread = std::nan("");
+    malformed.warp_channel_phase = std::nan("");
+    malformed.warp_ripple = std::nan("");
+    malformed.warp_ripple_period = std::nan("");
+    malformed.warp_ripple_phase = std::nan("");
+    malformed.warp_ripple_falloff = std::nan("");
+    std::vector<float> malformed_out(linear.size());
+    apply_post_float(linear.data(), w, h, malformed, malformed_out.data());
+    ok(malformed_out == out,
+       "PFX-3: malformed modifiers fall back to neutral");
+
+    PostSettings flat = warped;
+    flat.warp_red = flat.warp_green = flat.warp_blue = 1.0;
+    std::vector<float> flat_out(linear.size());
+    apply_post_float(linear.data(), w, h, flat, flat_out.data());
+    PostSettings spread = flat;
+    spread.warp_channel_spread = 120.0;
+    std::vector<float> spread_out(linear.size());
+    apply_post_float(linear.data(), w, h, spread, spread_out.data());
+    ok(spread_out != flat_out,
+       "PFX-3: channel spread rotates the channel directions apart");
+    PostSettings rippled = flat;
+    rippled.warp_ripple = 0.8;
+    std::vector<float> ripple_out(linear.size());
+    apply_post_float(linear.data(), w, h, rippled, ripple_out.data());
+    ok(ripple_out != flat_out, "PFX-3: ripple modulates displacement length");
+    std::vector<float> ripple_again(linear.size());
+    apply_post_float(linear.data(), w, h, rippled, ripple_again.data());
+    ok(ripple_again == ripple_out, "PFX-3: ripple warp is deterministic");
+    PostSettings ripple_phase = rippled;
+    ripple_phase.warp_ripple_phase = 90.0;
+    std::vector<float> ripple_phase_out(linear.size());
+    apply_post_float(linear.data(), w, h, ripple_phase, ripple_phase_out.data());
+    ok(ripple_phase_out != ripple_out, "PFX-3: ripple phase moves the rings");
+    PostSettings ripple_period = rippled;
+    ripple_period.warp_ripple_period = 0.2;
+    std::vector<float> ripple_period_out(linear.size());
+    apply_post_float(linear.data(), w, h, ripple_period,
+                     ripple_period_out.data());
+    ok(ripple_period_out != ripple_out, "PFX-3: ripple period changes ring spacing");
+    PostSettings ripple_falloff = rippled;
+    ripple_falloff.warp_ripple_falloff = 2.0;
+    std::vector<float> ripple_falloff_out(linear.size());
+    apply_post_float(linear.data(), w, h, ripple_falloff,
+                     ripple_falloff_out.data());
+    ok(ripple_falloff_out != ripple_out, "PFX-3: ripple falloff changes outer rings");
+    PostSettings channel_phase = rippled;
+    channel_phase.warp_channel_phase = 0.33;
+    std::vector<float> channel_phase_out(linear.size());
+    apply_post_float(linear.data(), w, h, channel_phase,
+                     channel_phase_out.data());
+    ok(channel_phase_out != ripple_out,
+       "PFX-3: channel phase shifts red and blue ripple rings");
 
     PostSettings smooth = warped;
     smooth.warp_smoothing = 0.0;

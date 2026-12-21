@@ -123,6 +123,17 @@ inline constexpr double kWarpMaxAmount = 1.0;
 inline constexpr double kWarpMaxChannelWeight = 4.0;
 inline constexpr double kWarpMaxSmoothingPx = 64.0;
 inline constexpr double kWarpMaxDirectionDegrees = 360.0;
+// Extra displacement modifiers (provisional, own design): per-channel
+// direction spread, per-channel ripple phase offset, and a radial ripple
+// that modulates displacement length without flipping its direction.
+inline constexpr double kWarpMaxChannelSpreadDegrees = 180.0;
+inline constexpr double kWarpMaxChannelPhase = 1.0;
+inline constexpr double kWarpMaxRipple = 1.0;
+inline constexpr double kWarpDefaultRipplePeriod = 0.08;
+inline constexpr double kWarpMinRipplePeriod = 0.01;
+inline constexpr double kWarpMaxRipplePeriod = 0.5;
+inline constexpr double kWarpMaxRipplePhaseDegrees = 360.0;
+inline constexpr double kWarpMaxRippleFalloff = 4.0;
 // Preset when the layer is switched on: a subtle channel-separated fringe
 // (blue pushed furthest, red least). The layer still starts off.
 inline constexpr double kWarpDefaultAmount = 0.25;
@@ -208,6 +219,12 @@ struct PostSettings {
   double warp_direction = 0.0;  // degrees
   double warp_smoothing = 1.0;  // pixels
   WarpWrap warp_wrap = WarpWrap::Clamp;
+  double warp_channel_spread = 0.0;  // degrees, red -s / green 0 / blue +s
+  double warp_channel_phase = 0.0;   // cycles, red -p / green 0 / blue +p
+  double warp_ripple = 0.0;          // radial displacement-length depth
+  double warp_ripple_period = kWarpDefaultRipplePeriod;  // share of extent
+  double warp_ripple_phase = 0.0;    // degrees
+  double warp_ripple_falloff = 0.0;  // exp(-falloff * radius / extent)
 
   // PC1 spatial filters. Blur sits after Clamp and before the energy family;
   // `sigma = 0` is the identity. `maxRadius = 0` selects `ceil(3·sigma)`.
@@ -495,8 +512,14 @@ Vec3 hue_shift_rgb(Vec3 rgb, double shift_degrees);
 // no displacement);
 // `warp_sample_channel` bilinearly samples one channel of a linear RGB image
 // at a continuous source coordinate using the wrap rule (repeat tiles pixel
-// centres with period `limit` per axis). These are exposed so the PFX-3
-// contract is testable apart from the full frame loop.
+// centres with period `limit` per axis). The modifier helpers expose the
+// fixed channel mapping (`channel_spread_deg`: -spread / 0 / +spread for
+// red/green/blue; `channel_phase_deg`: -360p / 0 / +360p) and the radial
+// ripple factor `1 - ripple * exp(-falloff * r) * 0.5 * (1 + sin(2πr/period
+// + phase))`, where r is the focus radius as a share of the film's long side
+// and the factor stays in [0, 1]; malformed inputs return the identity (no
+// spread/phase, factor 1). These are exposed so the PFX-3 contract is
+// testable apart from the full frame loop.
 bool parse_warp_wrap(const std::string& text, WarpWrap* out);
 double warp_wrap_coordinate(double v, int limit, WarpWrap wrap);
 void warp_rgb_offset(double grad_x, double grad_y, double amount,
@@ -504,6 +527,11 @@ void warp_rgb_offset(double grad_x, double grad_y, double amount,
                      double extent_px, double* dx, double* dy);
 double warp_sample_channel(const float* src, int w, int h, double x, double y,
                            int channel, WarpWrap wrap);
+double warp_rgb_channel_spread_deg(int channel, double spread_deg);
+double warp_rgb_channel_phase_deg(int channel, double channel_phase);
+double warp_rgb_ripple_factor(double radius_frac, double ripple,
+                              double period_frac, double phase_deg,
+                              double falloff);
 
 // PC3 LUT helpers. `parse_cube_lut` reads the text form and reports the line
 // and reason on malformed input; `load_cube_lut` reads a file with the same

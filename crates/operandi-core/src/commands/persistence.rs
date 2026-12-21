@@ -19,7 +19,13 @@ const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
 // Version numbers: renumber here (and in the tests that name them) when
 // branches merge in another order.
-const CURRENT_VERSION: u32 = POST_EXTRAS_VERSION;
+const CURRENT_VERSION: u32 = WARP_MODIFIERS_VERSION;
+/// Version 106: Warp RGB's provisional channel spread/phase and ripple
+/// modifiers. Only a non-neutral modifier bumps a file past 102.
+const WARP_MODIFIERS_VERSION: u32 = 106;
+fn has_v106_warp_modifiers(scene: &Scene) -> bool {
+    !scene.render.post.warp_rgb.modifiers_are_neutral()
+}
 /// Version 105: the Render item's HotPixels and Clamp layers and the
 /// extra Bloom/Glare knobs (spread overrides, spectral glow, film-size
 /// scaling, glare angle blur). Defaults keep the older number and packet.
@@ -1046,25 +1052,10 @@ fn native_version(
     preset: Option<&crate::preset::PresetHeader>,
     has_graphs: bool,
 ) -> u32 {
-    if has_v105_post_extras(scene) {
-        POST_EXTRAS_VERSION
-    } else if has_v104_lut(scene) {
-        LUT_POST_VERSION
-    } else if has_v103_curve_points(scene) {
-        CURVE_POINTS_VERSION
-    } else if has_v102_warp_rgb(scene) {
-        WARP_RGB_VERSION
-    } else if has_v101_denoise_settings(scene) {
-        DENOISE_SETTINGS_VERSION
-    } else if has_v100_lens_flare(scene) {
-        LENS_FLARE_VERSION
-    } else if has_v99_post_rows(scene) {
-        POST_GRADE_VERSION
-    } else if has_v98_light_rows(scene) {
-        LIGHT_SAMPLING_VERSION
-    } else if has_v97_realistic_post(scene) {
-        REALISTIC_POST_VERSION
-    } else if has_v96_tetographs(scene) {
+    if let Some(version) = post_render_version(scene) {
+        return version;
+    }
+    if has_v96_tetographs(scene) {
         TETOPATH_GRAPH_VERSION
     } else if has_v95_light_extras(scene) {
         LIGHT_EXTRAS_VERSION
@@ -1200,6 +1191,34 @@ fn native_version(
         GEOMETRY_LOCK_VERSION
     } else {
         early_native_version(scene)
+    }
+}
+
+/// The newest Render item/post-layer feature the scene uses (versions
+/// 106 down to 97), or `None` when older checks decide the number.
+fn post_render_version(scene: &Scene) -> Option<u32> {
+    if has_v106_warp_modifiers(scene) {
+        Some(WARP_MODIFIERS_VERSION)
+    } else if has_v105_post_extras(scene) {
+        Some(POST_EXTRAS_VERSION)
+    } else if has_v104_lut(scene) {
+        Some(LUT_POST_VERSION)
+    } else if has_v103_curve_points(scene) {
+        Some(CURVE_POINTS_VERSION)
+    } else if has_v102_warp_rgb(scene) {
+        Some(WARP_RGB_VERSION)
+    } else if has_v101_denoise_settings(scene) {
+        Some(DENOISE_SETTINGS_VERSION)
+    } else if has_v100_lens_flare(scene) {
+        Some(LENS_FLARE_VERSION)
+    } else if has_v99_post_rows(scene) {
+        Some(POST_GRADE_VERSION)
+    } else if has_v98_light_rows(scene) {
+        Some(LIGHT_SAMPLING_VERSION)
+    } else if has_v97_realistic_post(scene) {
+        Some(REALISTIC_POST_VERSION)
+    } else {
+        None
     }
 }
 
@@ -1608,6 +1627,11 @@ fn decode_document(
 /// Refuses a file that says it is older than the features it holds
 /// (versions 52, 55 and 76 onwards; decode_document checks the rest).
 fn check_newer_features(doc: &Document) -> Result<()> {
+    if doc.version < WARP_MODIFIERS_VERSION && has_v106_warp_modifiers(&doc.scene) {
+        return Err(
+            "Warp RGB channel spread, channel phase and ripple require native version 106".into(),
+        );
+    }
     if doc.version < POST_EXTRAS_VERSION && has_v105_post_extras(&doc.scene) {
         return Err(
             "Hot Pixels, Clamp and the extra Bloom/Glare rows require native version 105".into(),

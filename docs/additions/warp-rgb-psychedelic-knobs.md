@@ -1,9 +1,12 @@
 # Warp RGB: psychedelic modifier brainstorm
 
-Status: **Exploring / idea only** (2026-12-21). No code, no agreed defaults, no
-schedule. This is a menu of knobs that could turn the provisional Warp RGB
-layer from a lens-fringe tool into something more playful without turning it
-into a grab-bag of unrelated effects.
+Status: **First slice built** (2026-12-21); the rest is exploring / idea only.
+The first implementation slice is `channelSpread`, `channelPhase` and the
+radial ripple (`ripple`, `ripplePeriod`, `ripplePhase`, `rippleFalloff`),
+documented in `renderer/tetopath/docs/design/05-kernel-post.md` §10 and
+PFX-Q7. The remaining sections are a menu of knobs that could turn the
+provisional Warp RGB layer from a lens-fringe tool into something more
+playful without turning it into a grab-bag of unrelated effects.
 
 Warp RGB itself stays provisional and clean-room
 (`renderer/tetopath/docs/design/05-kernel-post.md` §10, PFX-Q1..PFX-Q3 in

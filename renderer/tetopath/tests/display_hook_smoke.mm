@@ -304,6 +304,72 @@ void check_post_chain(id<MTLDevice> device, id<MTLCommandQueue> queue,
 // record. A constant mask exercises the binding/eval path with exact CPU
 // agreement; a value-noise mask proves the per-pixel path and must change the
 // frame relative to the constant case.
+// PF4: the aperture shape and extent feed the bright-source footprint sums
+// that normalize the primary highlight. A dark frame with a few bright
+// emitters keeps the flare visible in LDR, so a frame of clipped values cannot
+// hide a device/CPU disagreement.
+void check_lens_flare_aperture(id<MTLDevice> device, id<MTLCommandQueue> queue) {
+  const int w = 64, h = 48;
+  std::vector<float> film(size_t(w) * size_t(h) * 3, 0.02f);
+  const int seeds[2][2] = {{18, 14}, {46, 32}};
+  for (const auto& at : seeds) {
+    const size_t i = (size_t(at[1]) * w + size_t(at[0])) * 3;
+    film[i] = 24.0f;
+    film[i + 1] = 20.0f;
+    film[i + 2] = 12.0f;
+  }
+  PostSettings post;
+  post.exposure = 1.0;
+  post.display = "sRGB";
+  post.dither = false;
+  post.lens_flare = true;
+  post.flare_strength = 0.6;
+  post.flare_extent = 1.2;
+  post.flare_min_brightness = 0.5;
+  post.flare_aperture_aspect = 1.4;
+  post.flare_aperture_blades = 5;
+  post.flare_aperture_rotation = 17.0;
+  post.flare_aperture_roundedness = 0.35;
+
+  std::vector<unsigned char> cpu(size_t(w) * size_t(h) * 3);
+  apply_post(film.data(), w, h, post, cpu.data());
+
+  GpuDisplayParams params;
+  params.exposure = float(post.exposure);
+  params.display = display_index(post.display);
+  params.dither = post.dither;
+  params.dither_strength = float(post.dither_strength);
+  params.post = post;
+  bool ok_run = false;
+  const std::vector<unsigned char> gpu =
+      run_display(device, queue, film, w, h, params, &ok_run);
+  ok(ok_run, "flare aperture: device encode completed");
+  const Diff d = compare_rgb(cpu, gpu.data(), w, h);
+  std::printf("flare[aperture-parity]: max-delta=%d differing=%d/%zu\n",
+              d.max_delta, d.differing, size_t(w) * size_t(h) * 3);
+  ok(d.max_delta <= 1,
+     "flare aperture: device matches the CPU primary footprint");
+
+  // The shaped aperture must actually differ from a round default one; an
+  // implementation that ignores these fields would otherwise still match.
+  PostSettings round = post;
+  round.flare_aperture_aspect = 1.0;
+  round.flare_aperture_blades = 0;
+  round.flare_aperture_rotation = 0.0;
+  round.flare_aperture_roundedness = 0.0;
+  GpuDisplayParams round_params = params;
+  round_params.post = round;
+  bool ok_round = false;
+  const std::vector<unsigned char> gpu_round =
+      run_display(device, queue, film, w, h, round_params, &ok_round);
+  ok(ok_round, "flare aperture: round-aperture encode completed");
+  const Diff shaped = compare_rgb(gpu_round, gpu.data(), w, h);
+  std::printf("flare[aperture-shape]: max-delta=%d differing=%d/%zu\n",
+              shaped.max_delta, shaped.differing, size_t(w) * size_t(h) * 3);
+  ok(shaped.differing > 0 && shaped.max_delta > 1,
+     "flare aperture: aperture shape changes the primary highlight");
+}
+
 void check_post_chain_mask(id<MTLDevice> device, id<MTLCommandQueue> queue,
                            const std::vector<float>& film, int w, int h) {
   auto run_mask = [&](const PlanTexture& mask, const char* label) {
@@ -845,6 +911,7 @@ int main() {
     check_resize_bilinear();
     check_upsampler_tail(device, queue, film, W, H);
     check_post_chain(device, queue, film, W, H);
+    check_lens_flare_aperture(device, queue);
     check_post_chain_mask(device, queue, film, W, H);
 
     check_snapshot(device);

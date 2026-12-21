@@ -1058,6 +1058,12 @@ mod tests {
         scene.render.post.warp_rgb.warp_red = 1.0;
         scene.render.post.warp_rgb.warp_green = 1.0;
         scene.render.post.warp_rgb.warp_blue = 4.0;
+        scene.render.post.warp_rgb.channel_spread = 120.0;
+        scene.render.post.warp_rgb.channel_phase = 0.25;
+        scene.render.post.warp_rgb.ripple = 0.8;
+        scene.render.post.warp_rgb.ripple_period = 0.12;
+        scene.render.post.warp_rgb.ripple_phase = 45.0;
+        scene.render.post.warp_rgb.ripple_falloff = 1.5;
         let s = request.settings(&scene);
         assert!(!s.light_paths.shadows);
         assert_eq!(s.light_paths.bounce_limits([7, 7, 7]), [0, 7, 0]);
@@ -1088,6 +1094,12 @@ mod tests {
         assert!(s.warp_rgb);
         assert_eq!(s.warp_amount, 1.0);
         assert_eq!(s.warp_weights, [1.0, 1.0, 4.0]);
+        assert_eq!(s.warp_channel_spread, 120.0);
+        assert_eq!(s.warp_channel_phase, 0.25);
+        assert_eq!(s.warp_ripple, 0.8);
+        assert_eq!(s.warp_ripple_period, 0.12);
+        assert_eq!(s.warp_ripple_phase, 45.0);
+        assert_eq!(s.warp_ripple_falloff, 1.5);
         let c = request.coarse(&scene);
         assert_eq!((c.width, c.height, c.samples, c.denoise), (8, 8, 1, true));
         assert_eq!(c.adaptive_threshold, 0.0);
@@ -1568,6 +1580,12 @@ mod tests {
                 direction: 30.0,
                 smoothing: 4.0,
                 wrap: WarpWrap::Repeat,
+                channel_spread: 120.0,
+                channel_phase: 0.25,
+                ripple: 0.8,
+                ripple_period: 0.12,
+                ripple_phase: 45.0,
+                ripple_falloff: 1.5,
             },
             curve_points: CurvePoints::parse("0,0 0.5,0.8 1,1").unwrap(),
             curve_red: CurvePoints::parse("0,0 1,0.9").unwrap(),

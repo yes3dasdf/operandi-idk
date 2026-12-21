@@ -11,7 +11,7 @@ keeps its own license; nothing here changes the license of tetopath itself.
 |---|---|---|---|
 | [MaterialX](https://github.com/AcademySoftwareFoundation/MaterialX) | v1.39.5 | Apache-2.0 | Fetched by `scripts/fetch_materialx.sh`; used by the `.mtlx` importer. |
 | [OpenSubdiv](https://github.com/PixarAnimationStudios/OpenSubdiv) | 3.8 or newer | Pixar "Tomorrow Open Source Technology License 1.0" (Apache-2.0 based) | Optional; `TETOPATH_SUBDIV=native` removes the dependency. |
-| [OpenImageDenoise](https://github.com/RenderKit/oidn) | optional | Apache-2.0 | Optional post denoiser; place under `third_party/oidn`. |
+| [OpenImageDenoise](https://github.com/RenderKit/oidn) | 2.5.1 | Apache-2.0 | Optional post denoiser; fetched by `scripts/fetch_oidn.sh` under `third_party/oidn-2.5.1.<arch>.macos` (or place a release under `third_party/oidn`). Ships oneDNN and oneTBB notices from its `doc/`. |
 
 ## Runtime frameworks
 

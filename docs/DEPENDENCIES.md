@@ -853,7 +853,9 @@ exactly as published at each version, are in `docs/licenses/native/`.
 Versions come from the pack's `deps.md`; "inside" entries were confirmed by
 the version strings in the built libraries (2026-11-05). OpenImageIO's own
 list of code it borrows is in `docs/licenses/native/openimageio-3.1.16.0/THIRD-PARTY.md`.
-Re-check this table when the shared library pack changes.
+Re-check this table when the shared library pack changes. The tetopath
+renderer's optional denoiser is a separate fetch of OIDN 2.5.1 (see
+"tetopath renderer" below); the pack's 2.5.0 copy stays for USD/Hydra.
 
 ## USD export (2026-11-11, `crates/operandi-usd`)
 
@@ -1410,16 +1412,23 @@ with the `tetopath` feature; without it the crate builds with no tetopath.
 - MaterialX v1.39.5: the `.mtlx` importer, built as static libraries from
   the pinned fetch (`development/tetopath/src/scripts/fetch_materialx.sh`).
   Apache-2.0 (with copyright notices retained per the Apache licence).
-- Intel OpenImageDenoise (optional, absent today): picked up from
-  `third_party/oidn` when present; Apache-2.0 with its bundled oneDNN
-  (Apache-2.0) and other upstream licences per its THIRD_PARTY.md. Without
-  it tetopath keeps its bilateral fallback. A future build that links OIDN
-  must stage `libOpenImageDenoise.dylib` with the app too; today's bundle has
-  none because none is linked.
+- Intel OpenImageDenoise 2.5.1 (optional): fetched by
+  `renderer/tetopath/scripts/fetch_oidn.sh` into
+  `renderer/tetopath/third_party/oidn-2.5.1.<arch>.macos`; Apache-2.0 with
+  its bundled oneDNN (Apache-2.0) and other upstream licences per its
+  `third-party-programs*.txt`. `scripts/build-tetopath.sh` auto-detects it and
+  links the runtime when present; without it tetopath keeps its bilateral
+  fallback. The build stages the dylibs under `install/lib/oidn/lib` (their
+  release rpaths resolve there) and the notices under
+  `install/share/tetopath/licenses/oidn`; the app bundle carries the dylibs in
+  `Contents/Frameworks/oidn/lib` and copies those notices with the other
+  licences. The release's licence texts are also kept in
+  `docs/licenses/native/openimagedenoise-2.5.1/`.
 - Packaged notices: the app bundle carries tetopath's GPL-3.0 text and the
-  licence texts of what its dylib links statically — OpenSubdiv's
-  `LICENSE.txt` and `NOTICE.txt` (TOST-1.0) and MaterialX's `LICENSE`
-  (Apache-2.0). `scripts/build-tetopath.sh` installs them under
+  licence texts of what its dylib links statically or carries at runtime —
+  OpenSubdiv's `LICENSE.txt` and `NOTICE.txt` (TOST-1.0), MaterialX's
+  `LICENSE` (Apache-2.0) and OIDN's `LICENSE.txt` and
+  `third-party-programs*.txt`. `scripts/build-tetopath.sh` installs them under
   `share/tetopath/licenses` and `scripts/macos-app-bundle.sh` copies them to
   `Contents/Resources/licenses/tetopath`.
 

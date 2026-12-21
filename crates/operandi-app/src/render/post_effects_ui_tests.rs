@@ -399,6 +399,59 @@ fn hot_pixels_clamp_and_warp_edit_undo_and_reopen() {
     a.run(Command::Redo);
     assert_eq!(a.editor.scene.render.post.warp_rgb, warp);
 
+    // Ripple-dependent rows are gated while Ripple is 0.
+    let rects = post_rects(&mut a, &ctx);
+    let period_rect = rects["Warp Ripple Period"];
+    let steps = a.editor.history.undo.len();
+    drag_right(
+        &mut a,
+        &ctx,
+        Pos2::new(period_rect.right() - 8.0, period_rect.center().y),
+    );
+    assert_eq!(a.editor.scene.render.post.warp_rgb.ripple_period, 0.08);
+    assert_eq!(a.editor.history.undo.len(), steps);
+
+    // Channel spread, ripple and the ripple-dependent rows edit and commit.
+    let rects = post_rects(&mut a, &ctx);
+    let spread = rects["Warp Channel Spread"];
+    drag_right(
+        &mut a,
+        &ctx,
+        Pos2::new(spread.right() - 8.0, spread.center().y),
+    );
+    assert!(a.editor.scene.render.post.warp_rgb.channel_spread > 0.0);
+    let rects = post_rects(&mut a, &ctx);
+    let ripple = rects["Warp Ripple"];
+    drag_right(
+        &mut a,
+        &ctx,
+        Pos2::new(ripple.right() - 8.0, ripple.center().y),
+    );
+    assert!(a.editor.scene.render.post.warp_rgb.ripple > 0.0);
+    for (key, before) in [
+        ("Warp Channel Phase", 0.0),
+        ("Warp Ripple Period", 0.08),
+        ("Warp Ripple Phase", 0.0),
+        ("Warp Ripple Falloff", 0.0),
+    ] {
+        let rects = post_rects(&mut a, &ctx);
+        let rect = rects[key];
+        drag_right(&mut a, &ctx, Pos2::new(rect.right() - 8.0, rect.center().y));
+        let got = match key {
+            "Warp Channel Phase" => a.editor.scene.render.post.warp_rgb.channel_phase,
+            "Warp Ripple Period" => a.editor.scene.render.post.warp_rgb.ripple_period,
+            "Warp Ripple Phase" => a.editor.scene.render.post.warp_rgb.ripple_phase,
+            _ => a.editor.scene.render.post.warp_rgb.ripple_falloff,
+        };
+        assert!(got > before, "{key} dragged ({before} -> {got})");
+    }
+    let warp: WarpRgb = a.editor.scene.render.post.warp_rgb.clone();
+    // Undo removes the last modifier drag; redo brings it back.
+    a.run(Command::Undo);
+    assert_ne!(a.editor.scene.render.post.warp_rgb, warp);
+    a.run(Command::Redo);
+    assert_eq!(a.editor.scene.render.post.warp_rgb, warp);
+
     // Save and reopen keeps every edited field.
     let file = std::env::temp_dir().join(format!(
         "operandi-pfx-ui-{}-warp.opscene",
