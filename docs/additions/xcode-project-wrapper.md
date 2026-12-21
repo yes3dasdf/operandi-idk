@@ -10,7 +10,7 @@ build path — it calls it.
 |---|---|
 | `xcode/project.yml` | XcodeGen spec: one macOS application target `Operandi`, no sources, a post-build Run Script phase. |
 | `xcode/Info.plist` | Minimal plist for Xcode's own (pre-script) product stage. The real bundle brings its own plist. |
-| `xcode/build-app.sh` | Build-phase helper: runs `scripts/rebuild-app.sh`, stages the bundle as Xcode's product, copies it to `~/devel/Operandi.app`. |
+| `xcode/build-app.sh` | Build-phase helper: runs `scripts/rebuild-app.sh`, stages the bundle as Xcode's product, copies it to `~/Developer/Operandi.app`. |
 | `xcode/Operandi.xcodeproj` | Generated project (regenerate with `xcodegen generate`, see below). |
 
 ## Regenerate the project
@@ -48,7 +48,7 @@ What happens:
    Xcode's product with `ditto`.
 4. Xcode signs and validates the staged product with the target's signing
    settings (currently ad hoc, `CODE_SIGN_IDENTITY: "-"`).
-5. A stable copy is placed at `~/devel/Operandi.app`.
+5. A stable copy is placed at `~/Developer/Operandi.app`.
 
 The scheme's Run action launches the staged product. Its executable is
 `operandi-app`, set via `EXECUTABLE_NAME`.
@@ -111,7 +111,7 @@ Limits to be honest about:
 - Real build with `OPERANDI_OFFLINE=1` → **BUILD SUCCEEDED** after
   `cargo fetch --locked` (971 cached crates). Artifacts:
   - `~/Developer/Operandi-Builds/Operandi Xcode unknown+.app` (QA build)
-  - `~/devel/Operandi.app` (stable copy)
+  - `~/Developer/Operandi.app` (stable copy)
   - `DerivedData/Build/Products/Debug/Operandi.app` (Xcode product, ad-hoc
     signed by Xcode)
   - `operandi-app` is arm64; `codesign --verify --deep --strict` passes.

@@ -2,6 +2,7 @@
 // pause/resume, stop/cancel, failure reporting, token echo, and frame output.
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -594,6 +595,53 @@ int main(int argc, char** argv) {
        "LM2 post-only has no full-update reason");
     ok(!post_sup.republish_post(exposed, pc_cfg, 16, 12),
        "LM2 post-only refuses a mismatched extent");
+  }
+
+  // Snapshot film (2026-12-21): a host that asked for the post stack's linear
+  // film (`post_linear_film`, the Operandi Preview) is served that film by
+  // `snapshot_film`, Warp RGB included; without the ask the snapshot stays
+  // the raw film. The snapshot copy used to be taken from the raw film
+  // before `apply_post`, so progressive Preview frames showed no host post
+  // layer at all, only the terminal result did.
+  {
+    auto snapshot_with_warp = [](bool post_linear) {
+      Scene scene = make_demo_scene();
+      Item& warp = scene.add(940, "WarpRgb", "warpRgb");
+      auto flt = [](double v) {
+        Channel c;
+        c.type = Channel::kFloat;
+        c.f = v;
+        return c;
+      };
+      warp.channel("amount") = flt(1.0);
+      warp.channel("warpRed") = flt(1.0);
+      warp.channel("warpGreen") = flt(1.0);
+      warp.channel("warpBlue") = flt(4.0);
+      warp.channel("smoothing") = flt(0.0);
+      scene.rebuild_index();
+      RenderSupervisor sup({}, {}, {});
+      SupervisorConfig cfg = config(32, "64x48", 93);
+      cfg.post_linear_film = post_linear;
+      const unsigned gen = sup.start(scene, cfg);
+      std::vector<float> film;
+      int w = 0, h = 0;
+      std::string err;
+      const bool got = sup.snapshot_film(gen, 30000, &film, &w, &h, &err);
+      sup.wait();
+      ok(got && w == 64 && h == 48,
+         "snapshot_film serves the requested generation");
+      return film;
+    };
+    const std::vector<float> posted = snapshot_with_warp(true);
+    const std::vector<float> raw = snapshot_with_warp(false);
+    ok(posted.size() == raw.size() && !posted.empty(),
+       "snapshot films stay film-sized");
+    double diff = 0.0;
+    for (size_t i = 0; i < std::min(posted.size(), raw.size()); ++i) {
+      diff += std::fabs(double(posted[i]) - double(raw[i]));
+    }
+    ok(diff / double(std::max<size_t>(1, posted.size())) > 1e-4,
+       "post_linear snapshot carries Warp RGB, raw snapshot does not");
   }
 
   // LM4 — retained film + convergence stop (docs/design/59 §5 LM4). The

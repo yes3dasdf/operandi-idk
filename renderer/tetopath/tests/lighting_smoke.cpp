@@ -678,6 +678,19 @@ int main() {
     ok(env.set_hdri("") == KnobEdit::kOk, "clear HDRI");
     ok(scene.eval_string(*sky, "environment", "x").empty(),
        "cleared HDRI is empty");
+
+    // Reset Environment removes the optional 4 Color Gradient channels too,
+    // returning the sky to the legacy two-lobe default.
+    set_channel(sky, "zenithColor", ccolor({0.9, 0.9, 1.0}));
+    set_channel(sky, "nadirColor", ccolor({0.01, 0.01, 0.01}));
+    set_channel(sky, "skyExponent", cfloat(2.0));
+    set_channel(sky, "groundExponent", cfloat(1.0));
+    ok(reset_scene_environment(&scene) > 0, "reset environment");
+    ok(sky->find("zenithColor") == nullptr &&
+           sky->find("nadirColor") == nullptr &&
+           sky->find("skyExponent") == nullptr &&
+           sky->find("groundExponent") == nullptr,
+       "reset environment clears 4 Color Gradient channels");
   }
 
   // ── S1a per-light importance votes (deterministic, no GPU) ──────────────

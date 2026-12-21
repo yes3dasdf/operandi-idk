@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "contract_version": 23,
+  "contract_version": 24,
   "entries": [
     {
       "name": "render_sample",
@@ -30,7 +30,7 @@
         "NrcParams": 32,
         "NrcSample": 64,
         "NrcStats": 16,
-        "EnvRecord": 112
+        "EnvRecord": 144
       },
       "bindings": [
         {
@@ -927,7 +927,7 @@
         "Photon": 32,
         "PhotonVote": 32,
         "CausticParams": 48,
-        "EnvRecord": 112,
+        "EnvRecord": 144,
         "LayerOp": 64
       },
       "bindings": [

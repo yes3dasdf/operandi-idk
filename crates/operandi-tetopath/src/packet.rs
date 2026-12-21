@@ -3138,19 +3138,58 @@ fn sky_item(
             },
         });
     };
-    // tetopath's legacy two-lobe sky is `sky * up + ground * (1 - up)`,
-    // which is exactly Cycles' 2 Color Gradient. A 4 Color Gradient,
-    // Overcast or Physical sky has more shape than that; the poles are
-    // kept and the rest is stated as approximated.
-    let sky = f64s(layer.radiance(glam::DVec3::Y));
-    let ground = f64s(layer.radiance(glam::DVec3::NEG_Y));
+    use operandi_core::environment::EnvironmentType;
+    let four_color = layer.material.kind == EnvironmentType::FourColor;
     let hdri = hdri_image(layer, report);
     if hdri.is_none() {
         note_approximated_sky(layer, report);
     }
     let mut channels = Map::new();
-    channels.insert("skyColor".into(), color(sky));
-    channels.insert("groundColor".into(), color(ground));
+    if four_color {
+        // ENV §4: the four colours are exact. Material Invert/Opacity,
+        // linear Constant-layer blends and Intensity commute with the
+        // gradient's interpolation, so transforming the four corner colours
+        // keeps the whole curve exact.
+        let bases = [
+            layer.material.color_at_height(1.0),  // zenith
+            layer.material.color_at_height(0.0),  // sky at the horizon
+            layer.material.ground,                // ground at the horizon
+            layer.material.color_at_height(-1.0), // nadir
+        ];
+        let mut corners = [[0.0; 3]; 4];
+        let mut nonlinear_layer = false;
+        for (slot, base) in corners.iter_mut().zip(bases) {
+            let (color, nonlinear) = transformed_gradient_color(layer, base);
+            *slot = color;
+            nonlinear_layer |= nonlinear;
+        }
+        if nonlinear_layer && hdri.is_none() {
+            report.note(
+                "a Constant environment layer blends non-linearly; the 4 Color Gradient is exact at its four colours and approximated between them"
+                    .to_string(),
+            );
+        }
+        channels.insert("zenithColor".into(), color(corners[0]));
+        channels.insert("skyColor".into(), color(corners[1]));
+        channels.insert("groundColor".into(), color(corners[2]));
+        channels.insert("nadirColor".into(), color(corners[3]));
+        channels.insert(
+            "skyExponent".into(),
+            channel("float", json!(layer.material.sky_exponent)),
+        );
+        channels.insert(
+            "groundExponent".into(),
+            channel("float", json!(layer.material.ground_exponent)),
+        );
+    } else {
+        // tetopath's legacy two-lobe sky is `sky * up + ground * (1 - up)`,
+        // which is exactly Cycles' 2 Color Gradient. Overcast and Physical
+        // sky still keep their poles and are stated as approximated.
+        let sky = f64s(layer.radiance(glam::DVec3::Y));
+        let ground = f64s(layer.radiance(glam::DVec3::NEG_Y));
+        channels.insert("skyColor".into(), color(sky));
+        channels.insert("groundColor".into(), color(ground));
+    }
     // The gradient samples already carry the layer's Intensity; an HDRI
     // does not, so its intensity travels in the channel.
     channels.insert(
@@ -3257,14 +3296,62 @@ fn is_yaw_only(m: &glam::DMat3) -> bool {
     y.x.abs() < 1e-9 && y.z.abs() < 1e-9 && y.y > 0.0 && x.y.abs() < 1e-9 && z.y.abs() < 1e-9
 }
 
+/// The Cycles environment-layer Mix mode for a texture layer's stored code,
+/// matching `mix_of_code` in operandi-render.
+fn environment_texture_mix(code: u32) -> Mix {
+    [
+        Mix::Blend,
+        Mix::Add,
+        Mix::Multiply,
+        Mix::Screen,
+        Mix::Difference,
+        Mix::Darken,
+        Mix::Lighten,
+        Mix::Overlay,
+    ]
+    .into_iter()
+    .find(|m| m.cycles_code() == code)
+    .unwrap_or(Mix::Blend)
+}
+
+/// Applies the Environment Material's Invert/Opacity, the enabled Constant
+/// layers and Intensity to one gradient colour, exactly like
+/// `EnvironmentLayer::radiance`. The flag is true when a Constant layer uses
+/// a non-linear blend (Difference, Darken, Lighten, Overlay): those are exact
+/// at the gradient's corner colours but not between them.
+fn transformed_gradient_color(layer: &EnvironmentLayer, base: [f64; 3]) -> ([f64; 3], bool) {
+    let mut c = base.map(|v| {
+        let v = if layer.material_invert { 1.0 - v } else { v };
+        v * f64::from(layer.material_opacity)
+    });
+    let mut nonlinear = false;
+    for texture in &layer.layers {
+        let EnvironmentTextureSource::Constant(source) = &texture.source else {
+            continue;
+        };
+        let mix = environment_texture_mix(texture.mix);
+        if texture.opacity > 0.0
+            && !matches!(mix, Mix::Blend | Mix::Add | Mix::Multiply | Mix::Screen)
+        {
+            nonlinear = true;
+        }
+        for i in 0..3 {
+            let value = if texture.invert {
+                1.0 - f64::from(source[i])
+            } else {
+                f64::from(source[i])
+            };
+            c[i] = mix.apply(c[i], value, f64::from(texture.opacity));
+        }
+    }
+    let out = c.map(|v| f64::from(v as f32 * layer.intensity));
+    (out, nonlinear)
+}
+
 fn note_approximated_sky(layer: &EnvironmentLayer, report: &mut Report) {
     use operandi_core::environment::EnvironmentType;
     match layer.material.kind {
-        EnvironmentType::Constant | EnvironmentType::TwoColor => {}
-        EnvironmentType::FourColor => report.note(
-            "a 4 Color Gradient environment is drawn as a two-colour sky; its horizon colours and exponents are approximated"
-                .to_string(),
-        ),
+        EnvironmentType::Constant | EnvironmentType::TwoColor | EnvironmentType::FourColor => {}
         EnvironmentType::Overcast => report.note(
             "an Overcast environment is drawn as a two-colour sky; its curve is approximated"
                 .to_string(),
@@ -6994,22 +7081,187 @@ mod tests {
     }
 
     #[test]
-    fn a_four_colour_environment_is_approximated_and_stated() {
+    fn a_four_colour_environment_is_sent_exactly() {
         use operandi_core::environment::EnvironmentType;
         let mut layer = environment([0.2; 3], 1.0);
         layer.material.kind = EnvironmentType::FourColor;
         layer.material.zenith = [0.9, 0.8, 0.7];
-        layer.material.nadir = [0.02, 0.02, 0.02];
+        layer.material.sky = [0.3, 0.4, 0.5];
+        layer.material.ground = [0.2, 0.25, 0.3];
+        layer.material.nadir = [0.02, 0.03, 0.04];
+        layer.material.sky_exponent = 2.0;
+        layer.material.ground_exponent = 3.5;
+        layer.intensity = 2.0;
         let mut settings = settings();
         settings.world = vec![layer];
         let dir = temp_dir("sky-four-colour");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("4 Color Gradient")),
+            "{:?}",
+            packet.report
+        );
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        let near = |name: &str, want: [f64; 3]| {
+            let got = sky["channels"][name]["v"].as_array().expect(name);
+            assert_eq!(got.len(), 3, "{name}");
+            for (i, (got, want)) in got.iter().zip(want).enumerate() {
+                let got = got.as_f64().expect(name);
+                assert!((got - want).abs() < 1e-6, "{name}[{i}]: {got} != {want}");
+            }
+        };
+        near("zenithColor", [1.8, 1.6, 1.4]);
+        near("skyColor", [0.6, 0.8, 1.0]);
+        near("groundColor", [0.4, 0.5, 0.6]);
+        near("nadirColor", [0.04, 0.06, 0.08]);
+        assert_eq!(sky["channels"]["skyExponent"]["v"], 2.0);
+        assert_eq!(sky["channels"]["groundExponent"]["v"], 3.5);
+        assert_eq!(sky["channels"]["intensity"]["v"], 1.0);
+        assert!(sky["channels"].get("horizonColor").is_none());
+
+        // The channels reconstruct the exact 4 Color Gradient at any height,
+        // including the hard horizon and both poles.
+        let channel = |name: &str| -> [f64; 3] {
+            sky["channels"][name]["v"]
+                .as_array()
+                .expect(name)
+                .iter()
+                .map(|v| v.as_f64().expect(name))
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        };
+        let zenith = channel("zenithColor");
+        let horizon_sky = channel("skyColor");
+        let horizon_ground = channel("groundColor");
+        let nadir = channel("nadirColor");
+        let sky_exp = sky["channels"]["skyExponent"]["v"].as_f64().unwrap();
+        let ground_exp = sky["channels"]["groundExponent"]["v"].as_f64().unwrap();
+        for s in [-1.0f64, -0.75, -0.25, 0.0, 0.25, 0.75, 1.0] {
+            let t = if s >= 0.0 {
+                (1.0 - s).powf(sky_exp)
+            } else {
+                (1.0 + s).powf(ground_exp)
+            };
+            let (pole, horizon) = if s >= 0.0 {
+                (zenith, horizon_sky)
+            } else {
+                (nadir, horizon_ground)
+            };
+            let got = [0, 1, 2].map(|i| pole[i] + (horizon[i] - pole[i]) * t);
+            let want = settings.world[0]
+                .material
+                .color_at_height(s)
+                .map(|v| v * 2.0);
+            for i in 0..3 {
+                assert!(
+                    (got[i] - want[i]).abs() < 1e-5,
+                    "s={s} channel {i}: {} != {}",
+                    got[i],
+                    want[i]
+                );
+            }
+        }
+        // Exactly on the horizon the two colours meet without blending.
+        let below = settings.world[0]
+            .material
+            .color_at_height(-1e-12)
+            .map(|v| v * 2.0);
+        assert!(below[0] > 0.3, "{below:?}");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_four_colour_environment_folds_invert_opacity_and_linear_layers() {
+        use operandi_core::environment::{EnvironmentType, environment_mix};
+        use operandi_render::{EnvironmentTexture, EnvironmentTextureSource};
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::FourColor;
+        layer.material.zenith = [0.9, 0.8, 0.7];
+        layer.material.sky = [0.5, 0.4, 0.3];
+        layer.material.ground = [0.2, 0.3, 0.4];
+        layer.material.nadir = [0.1, 0.1, 0.1];
+        layer.material.sky_exponent = 2.0;
+        layer.material.ground_exponent = 3.0;
+        layer.intensity = 2.0;
+        layer.material_opacity = 0.5;
+        layer.material_invert = true;
+        layer.layers = vec![EnvironmentTexture {
+            source: EnvironmentTextureSource::Constant([0.25, 0.5, 0.75]),
+            opacity: 0.5,
+            mix: environment_mix(operandi_core::shader_tree::BlendMode::Multiply).cycles_code(),
+            invert: false,
+            to_image: glam::DMat3::IDENTITY,
+            light_probe: false,
+        }];
+        let mut settings = settings();
+        settings.world = vec![layer];
+        let dir = temp_dir("sky-four-colour-stack");
+        let packet = build_packet(&[cube()], &settings, &dir).expect("build");
+        assert!(packet.report.unsupported.is_empty(), "{:?}", packet.report);
+        let scene = scene_json(&packet);
+        let sky = item_of(&scene, "SkyLight");
+        // (1 - c) * 0.5 then Multiply by 0.5 at 0.5 -> (1 - c) * 0.5 *
+        // (0.5 + 0.5 * b) * 2 = (1 - c) * (0.5 + 0.5 * b).
+        let expect = |c: [f64; 3]| {
+            [0, 1, 2].map(|i| {
+                let b = [0.25, 0.5, 0.75][i];
+                (1.0 - c[i]) * (0.5 + 0.5 * b)
+            })
+        };
+        for (name, c) in [
+            ("zenithColor", [0.9, 0.8, 0.7]),
+            ("skyColor", [0.5, 0.4, 0.3]),
+            ("groundColor", [0.2, 0.3, 0.4]),
+            ("nadirColor", [0.1, 0.1, 0.1]),
+        ] {
+            let got = sky["channels"][name]["v"].as_array().expect(name);
+            for (i, want) in expect(c).into_iter().enumerate() {
+                let got = got[i].as_f64().expect(name);
+                assert!((got - want).abs() < 1e-6, "{name}[{i}]: {got} != {want}");
+            }
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_nonlinear_constant_layer_states_the_gradient_approximation() {
+        use operandi_core::environment::{EnvironmentType, environment_mix};
+        use operandi_render::{EnvironmentTexture, EnvironmentTextureSource};
+        let mut layer = environment([0.0; 3], 1.0);
+        layer.material.kind = EnvironmentType::FourColor;
+        layer.layers = vec![EnvironmentTexture {
+            source: EnvironmentTextureSource::Constant([0.25, 0.5, 0.75]),
+            opacity: 1.0,
+            mix: environment_mix(operandi_core::shader_tree::BlendMode::Difference).cycles_code(),
+            invert: false,
+            to_image: glam::DMat3::IDENTITY,
+            light_probe: false,
+        }];
+        let mut settings = settings();
+        settings.world = vec![layer];
+        let dir = temp_dir("sky-four-colour-nonlinear");
         let packet = build_packet(&[cube()], &settings, &dir).expect("build");
         assert!(
             packet
                 .report
                 .unsupported
                 .iter()
-                .any(|n| n.contains("4 Color Gradient")),
+                .any(|n| n.contains("Constant environment layer") && n.contains("non-linearly")),
+            "{:?}",
+            packet.report
+        );
+        assert!(
+            !packet
+                .report
+                .unsupported
+                .iter()
+                .any(|n| n.contains("two-colour sky")),
             "{:?}",
             packet.report
         );

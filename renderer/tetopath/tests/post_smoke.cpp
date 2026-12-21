@@ -2148,32 +2148,51 @@ int main() {
     ok(warp_wrap_coordinate(std::nan(""), 5, WarpWrap::Repeat) == 0.0,
        "PFX-3: non-finite coordinates land at 0");
 
-    // Offsets: direction rotates the gradient push, weights scale it, caps hold.
+    // Offsets: direction rotates the gradient push, weights scale it, caps
+    // hold, and the displacement is film-relative (extent = the film's long
+    // side): a soft gradient whose per-pixel slope is tiny still moves
+    // channels by a visible share of the frame, the same share at any film
+    // size. The per-pixel form this replaced moved ~0.05 px on a smooth
+    // Preview gradient at 100% amount, so Warp RGB did nothing there.
     double dx = -1.0, dy = -1.0;
-    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
-    ok(near(dx, double(kWarpGradientScalePx), 1e-12) && near(dy, 0.0, 1e-12),
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, 100.0, &dx, &dy);
+    ok(near(dx, 100.0 * kWarpMaxDisplacementFrac, 1e-12) && near(dy, 0.0, 1e-12),
        "PFX-3: a +x gradient pushes toward +x");
-    warp_rgb_offset(1.0, 0.0, 1.0, 0.5, 0.0, &dx, &dy);
-    ok(near(dx, 0.5 * kWarpGradientScalePx, 1e-12) && near(dy, 0.0, 1e-12),
+    warp_rgb_offset(1.0, 0.0, 1.0, 0.5, 0.0, 100.0, &dx, &dy);
+    ok(near(dx, 50.0 * kWarpMaxDisplacementFrac, 1e-12) && near(dy, 0.0, 1e-12),
        "PFX-3: channel weight scales displacement");
-    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 90.0, &dx, &dy);
-    ok(near(dx, 0.0, 1e-9) && near(dy, kWarpGradientScalePx, 1e-9),
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 90.0, 100.0, &dx, &dy);
+    ok(near(dx, 0.0, 1e-9) && near(dy, 100.0 * kWarpMaxDisplacementFrac, 1e-9),
        "PFX-3: a 90 degree direction turns the push toward +y");
-    warp_rgb_offset(100.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
-    ok(near(dx, kWarpMaxDisplacementPx, 1e-12) && near(dy, 0.0, 1e-12),
-       "PFX-3: gradient displacement caps at kWarpMaxDisplacementPx");
-    warp_rgb_offset(1.0, 0.0, 5.0, 1.0, 0.0, &dx, &dy);
-    ok(near(dx, kWarpGradientScalePx, 1e-12),
+    warp_rgb_offset(100.0, 0.0, 1.0, 1.0, 0.0, 1000.0, &dx, &dy);
+    ok(near(dx, 1000.0 * kWarpMaxDisplacementFrac, 1e-12) && near(dy, 0.0, 1e-12),
+       "PFX-3: gradient displacement caps at kWarpMaxDisplacementFrac of the film");
+    // Soft-gradient regression: grad 1e-4/px over a 1000 px film is a 0.1
+    // luminance change across the frame; 0.08 * 0.1 of the extent is 8 px.
+    warp_rgb_offset(0.0001, 0.0, 1.0, 1.0, 0.0, 1000.0, &dx, &dy);
+    ok(near(dx, 8.0, 1e-9) && near(dy, 0.0, 1e-12),
+       "PFX-3: a soft full-frame gradient still displaces visibly");
+    // The same picture at a tenth the film size (10x the per-pixel slope)
+    // displaces the same share of the frame.
+    warp_rgb_offset(0.001, 0.0, 1.0, 1.0, 0.0, 100.0, &dx, &dy);
+    ok(near(dx, 0.8, 1e-9),
+       "PFX-3: displacement share is resolution-independent");
+    warp_rgb_offset(1.0, 0.0, 5.0, 1.0, 0.0, 100.0, &dx, &dy);
+    ok(near(dx, 100.0 * kWarpMaxDisplacementFrac, 1e-12),
        "PFX-3: amount caps at kWarpMaxAmount");
-    warp_rgb_offset(1.0, 0.0, 1.0, 9.0, 0.0, &dx, &dy);
-    ok(near(dx, kWarpGradientScalePx * kWarpMaxChannelWeight, 1e-12),
+    warp_rgb_offset(0.0001, 0.0, 1.0, 9.0, 0.0, 1000.0, &dx, &dy);
+    ok(near(dx, 8.0 * kWarpMaxChannelWeight, 1e-9),
        "PFX-3: channel weight caps at kWarpMaxChannelWeight");
-    warp_rgb_offset(0.0, 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    warp_rgb_offset(0.0, 0.0, 1.0, 1.0, 0.0, 100.0, &dx, &dy);
     ok(dx == 0.0 && dy == 0.0, "PFX-3: zero gradient gives zero offset");
-    warp_rgb_offset(1.0, 0.0, 1.0, 0.0, 0.0, &dx, &dy);
+    warp_rgb_offset(1.0, 0.0, 1.0, 0.0, 0.0, 100.0, &dx, &dy);
     ok(dx == 0.0 && dy == 0.0, "PFX-3: zero weight gives zero offset");
-    warp_rgb_offset(std::nan(""), 0.0, 1.0, 1.0, 0.0, &dx, &dy);
+    warp_rgb_offset(std::nan(""), 0.0, 1.0, 1.0, 0.0, 100.0, &dx, &dy);
     ok(dx == 0.0 && dy == 0.0, "PFX-3: malformed gradient gives zero offset");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, 0.0, &dx, &dy);
+    ok(dx == 0.0 && dy == 0.0, "PFX-3: a zero extent gives zero offset");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 0.0, std::nan(""), &dx, &dy);
+    ok(dx == 0.0 && dy == 0.0, "PFX-3: a malformed extent gives zero offset");
 
     // Sampling: bilinear interpolation, channel separation and wrap choices.
     const float strip[9] = {1.0f, 2.0f, 3.0f, 3.0f, 4.0f, 5.0f,
@@ -2379,6 +2398,55 @@ int main() {
     ok(repeated != clamped, "PFX-3: repeat wrap differs from clamp at an edge");
     ok(reflected != clamped,
        "PFX-3: reflect wrap differs from clamp at an edge");
+
+    // Soft-gradient regression (2026-12-21): a smooth full-frame gradient at
+    // a real Preview size must tint visibly at Amount 100% with Blue pushed
+    // harder than Red, by about the same amount at a quarter the resolution.
+    // The per-pixel gradient scaling this replaced gave a mean B - R under
+    // 1e-4 here, so Warp RGB appeared to do nothing in the Preview.
+    auto mean_blue_minus_red = [](const std::vector<float>& img, int w, int h) {
+      double sum = 0.0;
+      int n = 0;
+      for (int y = h / 4; y < 3 * h / 4; ++y) {
+        for (int x = w / 4; x < 3 * w / 4; ++x) {
+          const size_t i = (size_t(y) * w + x) * 3;
+          sum += double(img[i + 2]) - double(img[i]);
+          ++n;
+        }
+      }
+      return sum / std::max(1, n);
+    };
+    auto gradient_film = [](int w, int h) {
+      std::vector<float> img(size_t(w) * h * 3);
+      for (int y = 0; y < h; ++y) {
+        const float v = float(0.30 - 0.20 * double(y) / double(h - 1));
+        for (int x = 0; x < w; ++x) {
+          const size_t i = (size_t(y) * w + x) * 3;
+          img[i] = img[i + 1] = img[i + 2] = v;
+        }
+      }
+      return img;
+    };
+    PostSettings soft = off;
+    soft.warp_rgb = true;
+    soft.warp_amount = 1.0;
+    soft.warp_red = 1.0;
+    soft.warp_green = 1.0;
+    soft.warp_blue = 4.0;
+    soft.warp_smoothing = 0.0;
+    const std::vector<float> big_in = gradient_film(400, 300);
+    std::vector<float> big_out(big_in.size());
+    apply_post_float(big_in.data(), 400, 300, soft, big_out.data());
+    const double big_tint = mean_blue_minus_red(big_out, 400, 300);
+    const std::vector<float> small_in = gradient_film(100, 75);
+    std::vector<float> small_out(small_in.size());
+    apply_post_float(small_in.data(), 100, 75, soft, small_out.data());
+    const double small_tint = mean_blue_minus_red(small_out, 100, 75);
+    ok(big_tint > 0.008,
+       "PFX-3: a smooth gradient tints at 100% amount on a Preview-sized film");
+    ok(small_tint > 0.008 && small_tint < 2.0 * big_tint &&
+           big_tint < 2.0 * small_tint,
+       "PFX-3: the soft-gradient tint is resolution-independent");
 
     // Bit-identity for a 1x1 film (WarpRgb needs a gradient) and reuse.
     const float pixel[3] = {0.2f, 0.4f, 0.6f};

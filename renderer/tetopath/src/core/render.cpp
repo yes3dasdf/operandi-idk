@@ -2447,6 +2447,15 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
                           ? horizon->v
                           : s.eval_vec3(it, "horizonColor", env.sky);
       }
+      if (it.find("zenithColor") != nullptr || it.find("nadirColor") != nullptr) {
+        env.four_color = true;
+        env.zenith = s.eval_vec3(it, "zenithColor", env.sky);
+        env.nadir = s.eval_vec3(it, "nadirColor", env.ground);
+        env.sky_exponent =
+            std::max(0.0, s.eval_float(it, "skyExponent", 4.0));
+        env.ground_exponent =
+            std::max(0.0, s.eval_float(it, "groundExponent", 4.0));
+      }
       const std::string hdri = s.eval_string(it, "environment", "");
       if (!hdri.empty()) {
         env.hdri = true;
@@ -2456,7 +2465,8 @@ void build_engine_plan(const Scene& s, const std::string& base_dir,
                      std::fabs(env.rotation_deg) > 1e-12 ||
                      env.tint.x != 1.0 || env.tint.y != 1.0 ||
                      env.tint.z != 1.0 || !env.background_visible ||
-                     env.background_intensity != 1.0 || env.has_horizon;
+                     env.background_intensity != 1.0 || env.has_horizon ||
+                     env.four_color;
       const long long aspects = s.eval_int(it, "aspects", 0xF);
       layer.aspects = static_cast<unsigned>(aspects) & 0xFu;
       // The legacy mirror keeps the topmost layer's values (last item before
@@ -3408,6 +3418,19 @@ Vec3 environment_radiance(const PlanEnvironment& e, const Vec3& direction,
   Vec3 base{0, 0, 0};
   if (e.hdri && e.image >= 0 && e.image < int(images.size())) {
     base = sample_equirect(images[size_t(e.image)], dir);
+  } else if (e.four_color) {
+    // ENV §4, matching EnvironmentMaterial::color_at_height: s is sin of the
+    // elevation. The horizon is hard when sky != ground (s >= 0 is the upper
+    // half). pow(0, 0) is 1 in both Rust and C++, so zero exponents keep the
+    // same pole colours as the reference.
+    const double s = std::max(-1.0, std::min(1.0, direction.y));
+    if (s >= 0.0) {
+      const double t = std::pow(1.0 - s, e.sky_exponent);
+      base = e.zenith * (1.0 - t) + e.sky * t;
+    } else {
+      const double t = std::pow(1.0 + s, e.ground_exponent);
+      base = e.nadir * (1.0 - t) + e.ground * t;
+    }
   } else if (e.has_horizon) {
     const double up = std::max(0.0, std::min(1.0, direction.y));
     if (direction.y >= 0.0)

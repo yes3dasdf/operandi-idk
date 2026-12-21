@@ -1053,6 +1053,11 @@ mod tests {
         scene.render.post.lens_flare.strength = 0.6;
         scene.render.post.lens_flare.threshold = 2.5;
         scene.render.post.lens_flare.extent = 2.0;
+        scene.render.post.warp_rgb.enabled = true;
+        scene.render.post.warp_rgb.amount = 1.0;
+        scene.render.post.warp_rgb.warp_red = 1.0;
+        scene.render.post.warp_rgb.warp_green = 1.0;
+        scene.render.post.warp_rgb.warp_blue = 4.0;
         let s = request.settings(&scene);
         assert!(!s.light_paths.shadows);
         assert_eq!(s.light_paths.bounce_limits([7, 7, 7]), [0, 7, 0]);
@@ -1079,6 +1084,10 @@ mod tests {
         assert_eq!(s.flare_strength, 0.6);
         assert_eq!(s.flare_threshold, 2.5);
         assert_eq!(s.flare_extent, 2.0);
+        // Warp RGB rides the same shared mapping (PFX-1).
+        assert!(s.warp_rgb);
+        assert_eq!(s.warp_amount, 1.0);
+        assert_eq!(s.warp_weights, [1.0, 1.0, 4.0]);
         let c = request.coarse(&scene);
         assert_eq!((c.width, c.height, c.samples, c.denoise), (8, 8, 1, true));
         assert_eq!(c.adaptive_threshold, 0.0);

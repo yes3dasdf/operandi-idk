@@ -67,8 +67,11 @@ Cmd+Shift+N or Layout ▸ Palettes ▸ Node View.
 11. Give the scene an environment with an equirectangular HDRI image layer:
     the tetopath picture shows the HDRI sky, and turning the environment's
     locator turns the picture the same way. Switch the Environment Material
-    to 2 Color Gradient: the sky/ground split shows. Set it to 4 Color Gradient or Physically-based
-    Daylight: the ⚠ badge says the gradient is approximated. Add a second
+    to 2 Color Gradient: the sky/ground split shows. Set it to 4 Color Gradient:
+    the zenith, sky, ground and nadir colours and both exponents show exactly,
+    including a hard horizon when Sky and Ground differ, with no approximation
+    badge. Set it to Physically-based Daylight: the ⚠ badge says the gradient
+    is approximated. Add a second
     environment visible only to reflections: the camera still shows the
     first, and a reflection shows the second, in both engines.
 12. Add a Bump layer with a greyscale height image (UV projection) to a

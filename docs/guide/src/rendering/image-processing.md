@@ -29,7 +29,7 @@ Caps linear values at **Max**, so stray values above it cannot reach the later l
 
 ### Warp RGB
 
-A provisional Operandi layer (not a port of another application's effect): it displaces each colour channel along the smoothed luminance gradient of the picture. The film itself supplies the warp field, so a bright edge pushes its channels sideways; separate **Red**, **Green** and **Blue** weights let the channels pull apart, giving a colour fringe like a lens aberration. It renders on the next render. **Amount** 0 or all three channel weights 0 is the exact identity, and the rows below the checkbox grey out while **Warp RGB** is off.
+A provisional Operandi layer (not a port of another application's effect): it displaces each colour channel along the smoothed luminance gradient of the picture. The film itself supplies the warp field, so a bright edge pushes its channels sideways; separate **Red**, **Green** and **Blue** weights let the channels pull apart, giving a colour fringe like a lens aberration. The displacement is a share of the film's long side, so the same picture warps the same way at any render size, soft gradients included. It renders on the next render, and the Preview shows it as that render accumulates. **Amount** 0 or all three channel weights 0 is the exact identity, and the rows below the checkbox grey out while **Warp RGB** is off.
 
 | Name | What it does | Default |
 |---|---|---|

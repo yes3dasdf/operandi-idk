@@ -6,7 +6,7 @@
 use std::ffi::{c_char, c_int, c_void};
 
 /// Version of the C interface (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: c_int = 6;
+pub const OT_ABI_VERSION: c_int = 7;
 
 /// Struct ids for ot_struct_size.
 pub const STRUCT_CONFIG: c_int = 0;
@@ -64,6 +64,9 @@ pub struct OtAov {
     pub data: *const f32,
 }
 pub type AovFn = unsafe extern "C" fn(*mut c_void, *const OtAov);
+/// One renderer diagnostic line (v7): NUL-terminated, no trailing newline,
+/// borrowed for the call only.
+pub type LogFn = unsafe extern "C" fn(*mut c_void, *const c_char);
 
 #[repr(C)]
 pub struct OtCallbacks {
@@ -71,6 +74,7 @@ pub struct OtCallbacks {
     pub on_status: Option<StatusFn>,
     pub on_result: Option<ResultFn>,
     pub on_aov: Option<AovFn>,
+    pub on_log: Option<LogFn>,
 }
 
 #[link(name = "operandi_tetopath")]

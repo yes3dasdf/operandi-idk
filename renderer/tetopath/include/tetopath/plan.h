@@ -285,9 +285,17 @@ struct PlanEnvironment {
   Vec3 background_color{0, 0, 0};
   bool procedural = false;
   bool has_horizon = false;
+  bool four_color = false;
   Vec3 horizon{0, 0, 0};
   Vec3 sky{0, 0, 0};
   Vec3 ground{0, 0, 0};
+  // 4 Color Gradient (ENV §4): zenith at +Y and nadir at -Y, with `sky` and
+  // `ground` as the two horizon colours. `four_color` selects this exact
+  // formula over the legacy two-lobe sky and the older horizon tint.
+  Vec3 zenith{0, 0, 0};
+  Vec3 nadir{0, 0, 0};
+  double sky_exponent = 4.0;
+  double ground_exponent = 4.0;
   double intensity = 1.0;
   double sun_size_deg = 0.5;   // reserved display metadata (sun is a light)
 };

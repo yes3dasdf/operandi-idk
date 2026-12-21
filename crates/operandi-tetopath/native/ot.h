@@ -46,8 +46,13 @@ extern "C" {
  * v6 (S1 light votes): OtStatus.light_votes summarises the finished
  * generation's light-vote statistics ("ai: N updates, M observations"
  * with a dropped count when the ring overflowed), empty for uniform
- * sampling or before the first finished generation. */
-#define OT_ABI_VERSION 6
+ * sampling or before the first finished generation.
+ * v7 (renderer log): OtCallbacks.on_log receives the renderer's own
+ * diagnostic lines (shader.load, publish.stats, archive and evaluator
+ * warnings) as it emits them on its worker threads, so the host can show
+ * them in its log view next to the status lines. The lines still go to
+ * stderr as before; on_log is an addition, not a rerouting. */
+#define OT_ABI_VERSION 7
 
 /* Structs shared with Rust, for ot_struct_size. */
 enum {
@@ -140,6 +145,10 @@ typedef struct OtCallbacks {
   void (*on_result)(void* user, const float* linear, int w, int h);
   /* Optional: called once per requested data pass, after on_result. */
   void (*on_aov)(void* user, const OtAov* aov);
+  /* Optional (v7): one renderer diagnostic line, no trailing newline,
+   * borrowed for the call only. Runs on tetopath worker threads like the
+   * other callbacks; copy it if it must outlive the call. */
+  void (*on_log)(void* user, const char* line);
 } OtCallbacks;
 
 OT_API int ot_abi_version(void);

@@ -64,6 +64,8 @@ namespace tetopath::shader {
 // effect knobs) and added a `chain` binding plus ten post entry points. Version
 // 23 is the realistic lens (design 25 §6g): it appends `Frame.lens_surf[10]`,
 // `lens_meta`, `lens_meta2`, and `lens_meta3`, growing the frame 496 -> 704 B.
+// Version 24 grows `EnvRecord` 112 -> 144 B with the zenith/nadir 4 Color
+// Gradient lanes (`flags.z` marks the four-color branch).
 // Version 12 was C3f bokeh shaping (the text below):
 //
 // C3f bokeh shaping appends `Frame.lens2` (x aperture edge
@@ -79,7 +81,7 @@ namespace tetopath::shader {
 // `display_film` entry (film + exposure/display/dither -> packed RGB8);
 // version 4 added the function-constant table and hardware-texture argument
 // buffer, with the film frame struct renamed `FilmFrame`.
-inline constexpr uint32_t kContractVersion = 23;
+inline constexpr uint32_t kContractVersion = 24;
 inline constexpr uint32_t kContractSchema = 2;
 
 inline constexpr const char* kTransportEntry = "render_sample";
@@ -283,9 +285,9 @@ inline constexpr uint32_t kCausticPhotonBytes = 32;
 inline constexpr uint32_t kPhotonVoteBytes = 32;
 inline constexpr uint32_t kPhotonVoteCapacity = 262144;
 // Four flattened environment records, one per ray class (docs/design/62 §4).
-// `EnvRecord` is seven 16 B lanes: sky, ground, tint, horizon, background,
-// advance, flags.
-inline constexpr uint32_t kEnvRecordBytes = 112;
+// `EnvRecord` is nine 16 B lanes: sky, ground, tint, horizon, background,
+// advance, flags, zenith, nadir.
+inline constexpr uint32_t kEnvRecordBytes = 144;
 inline constexpr uint32_t kEnvAspectCount = 4;
 
 enum class CausticTraceBinding : uint32_t {

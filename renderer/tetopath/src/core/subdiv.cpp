@@ -23,6 +23,7 @@
 // `fullTopologyInLastLevel = true` and then projects vertices with
 // `PrimvarRefiner::Limit`; this backend does the same when
 // `SubdivisionOptions::limit_surface` is set.
+#include "tetopath/log.h"
 #include "tetopath/subdiv.h"
 
 #ifdef TETOPATH_SUBDIV_NATIVE
@@ -341,9 +342,8 @@ Mesh catmull_clark(const PolyMesh& input, int level,
 
   PolyMesh refined;
   if (!refine_opensubdiv(cage, has_uvs, level, options, &refined)) {
-    std::fprintf(stderr,
-                 "tetopath: OpenSubdiv rejected the subdivision cage; using "
-                 "the native evaluator\n");
+    log_line("tetopath: OpenSubdiv rejected the subdivision cage; using "
+             "the native evaluator");
     return catmull_clark_native(cage, level, options);
   }
   return subdiv_detail::triangulate(refined, has_uvs);

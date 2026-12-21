@@ -9,6 +9,8 @@
 //! the `tetopath` feature the crate still compiles, and opening a session
 //! reports that the renderer isn't included.
 
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
 #[cfg(feature = "tetopath")]
 use std::sync::mpsc::Sender;
@@ -24,7 +26,7 @@ pub mod scene;
 pub mod still;
 
 /// Version of the C interface this crate speaks (OT_ABI_VERSION in ot.h).
-pub const OT_ABI_VERSION: i32 = 6;
+pub const OT_ABI_VERSION: i32 = 7;
 
 /// What a build without the renderer says.
 pub const NOT_INCLUDED: &str = "This build of Operandi doesn't include the tetopath renderer. Run \
@@ -279,6 +281,44 @@ pub enum Message {
     Aov(Aov),
 }
 
+/// How many native renderer log lines [`drain_native_log`] keeps. A render
+/// emits a handful (publish stats, shader-load stats when enabled, archive
+/// warnings); the cap only bounds a long session nobody drains.
+pub const NATIVE_LOG_CAP: usize = 500;
+
+/// Native renderer log lines (`on_log`, v7) not yet drained. Process-global
+/// rather than per-session: the lines come from emitters with no session of
+/// their own (the Metal pipeline singleton, the supervisor's publish
+/// stats), and any session's render may produce them. Poison is recovered
+/// from instead of panicking: this is written from the renderer's worker
+/// threads, where a panic would cross the C boundary.
+static NATIVE_LOG: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+/// Takes the native renderer's log lines collected since the last drain,
+/// oldest first. The Preview drains this each frame into its Tetopath
+/// Log window's Native tab.
+pub fn drain_native_log() -> Vec<String> {
+    let mut lines = NATIVE_LOG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    lines.drain(..).collect()
+}
+
+#[cfg(feature = "tetopath")]
+fn push_native_log_line(line: String) {
+    let line = line.trim_end_matches(['\r', '\n']).to_string();
+    if line.is_empty() {
+        return;
+    }
+    let mut lines = NATIVE_LOG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if lines.len() >= NATIVE_LOG_CAP {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
+
 /// A live render session: one native handle plus the channel its worker
 /// reports through. The worker is tetopath's; callbacks are copied into
 /// the channel and never touch the UI.
@@ -368,6 +408,7 @@ impl LiveSession {
                 on_status: Some(on_status),
                 on_result: Some(on_result),
                 on_aov: Some(on_aov),
+                on_log: Some(on_log),
             };
             let handle = unsafe { native::ot_create(&callbacks) };
             if handle.is_null() {
@@ -767,6 +808,15 @@ unsafe extern "C" fn on_aov(user: *mut std::ffi::c_void, aov: *const native::OtA
     }));
 }
 
+/// v7: one native renderer diagnostic line. Copies into the process-global
+/// log buffer ([`drain_native_log`]) rather than the session channel: the
+/// emitters are not per-session, and a still render's lines should reach
+/// the same log as the live Preview's.
+#[cfg(feature = "tetopath")]
+unsafe extern "C" fn on_log(_user: *mut std::ffi::c_void, line: *const std::ffi::c_char) {
+    push_native_log_line(c_string(line));
+}
+
 #[cfg(all(test, feature = "tetopath"))]
 pub(crate) mod tests {
     use super::*;
@@ -1131,6 +1181,90 @@ f 4 5 8
         assert_eq!(AovChannel::Depth.components(), 1);
         assert_eq!(AovChannel::Normal.name(), "normal");
         assert_eq!(AovChannel::VolumeDepth.name(), "volumeDepth");
+    }
+
+    /// v7: native log lines queue oldest-first, drain exactly once, drop
+    /// empty lines, and wrap at the cap instead of growing without bound.
+    /// Other tests in this process render for real and may add lines of
+    /// their own, so the assertions look for these markers in order rather
+    /// than comparing the whole drain.
+    #[test]
+    fn native_log_lines_drain_oldest_first_and_wrap() {
+        let _ = drain_native_log();
+        push_native_log_line("log-test-one\n".into());
+        push_native_log_line("log-test-two".into());
+        push_native_log_line("\n".into());
+        let drained = drain_native_log();
+        let at = |needle: &str| drained.iter().position(|line| line == needle);
+        assert!(
+            matches!((at("log-test-one"), at("log-test-two")), (Some(a), Some(b)) if a < b),
+            "both markers drained in order, got {drained:?}"
+        );
+        assert!(!drained.iter().any(|line| line.is_empty()));
+
+        let _ = drain_native_log();
+        for i in 0..NATIVE_LOG_CAP + 5 {
+            push_native_log_line(format!("log-test-fill-{i}"));
+        }
+        let drained = drain_native_log();
+        assert!(
+            drained
+                .iter()
+                .any(|line| line == &format!("log-test-fill-{}", NATIVE_LOG_CAP + 4)),
+            "the newest marker survives the wrap"
+        );
+        assert!(
+            !drained.iter().any(|line| line == "log-test-fill-0"),
+            "the oldest marker was wrapped out"
+        );
+    }
+
+    /// v7 end to end: a render with publish stats enabled puts the native
+    /// `publish.stats:` line in the drainable log buffer, through the same
+    /// `log_line` path that writes it to stderr.
+    #[test]
+    fn native_log_lines_arrive_from_a_render() {
+        use_installed_resources();
+        // SAFETY: same pattern as use_installed_resources; the stats switch
+        // only adds stderr lines to other tests running in parallel, and it
+        // is left set rather than unset under them.
+        unsafe { std::env::set_var("TETOPATH_PUBLISH_STATS", "1") };
+        let _ = drain_native_log();
+        let dir = cube_scene_dir("log-lines");
+        let session = LiveSession::new().expect("open a session");
+        session
+            .set_scene_json(CUBE_SCENE, Some(&dir))
+            .expect("set the scene");
+        let config = Config {
+            width: 16,
+            height: 16,
+            spp: 1,
+            backend: Backend::Cpu,
+            label: "log test".into(),
+            ..Config::default()
+        };
+        session.start(&config).expect("start");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut done = false;
+        while std::time::Instant::now() < deadline {
+            match session.wait_message(Duration::from_secs(5)) {
+                Some(Message::Status(status)) if status.state == State::Failed => {
+                    panic!("tetopath failed: {}", status.error)
+                }
+                Some(Message::Status(status)) if status.state == State::Done => {
+                    done = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(done, "the generation did not finish");
+        let lines = drain_native_log();
+        assert!(
+            lines.iter().any(|line| line.starts_with("publish.stats:")),
+            "the publish stats line reached the log buffer: {lines:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An older library is named instead of loaded: the fields moved in

@@ -438,6 +438,27 @@ int main() {
       ok(d2.bits == LiveBit::kPost, "display classifies as post only");
     }
 
+    // WarpRgb is a post item (PFX-3): editing it classifies as post only,
+    // not kForce from the unknown bucket it used to fall into.
+    {
+      Scene warp = clone_scene(live);
+      Item& item = warp.add(920, "WarpRgb", "warpRgb");
+      item.channel("amount") = make_float(0.4);
+      item.channel("warpBlue") = make_float(4.0);
+      warp.rebuild_index();
+      const SceneFingerprint warp_before = fingerprint_scene(warp);
+      Scene warp_edited = clone_scene(warp);
+      warp_edited.find_first("WarpRgb")->channel("amount") = make_float(1.0);
+      const SceneFingerprint fp = fingerprint_scene(warp_edited);
+      ok(fp.post_hash != warp_before.post_hash, "warp edit sets the post domain");
+      ok(fp.unknown_hash == warp_before.unknown_hash,
+         "warp edit stays out of the unknown domain");
+      const LiveDecision d = classify_live_update(warp_before, fp);
+      ok(d.bits == LiveBit::kPost, "warp edit classifies as post only");
+      ok(d.plan == PlanScope::kNone && d.film == FilmScope::kKeep,
+         "warp post candidate keeps plan and film");
+    }
+
     // R4: a cheap (post) edit never downgrades a plan change when co-edited.
     // A shading edit beside an exposure change still restarts via the LM3
     // partial path; the transport settings bit beside a post bit still

@@ -55,6 +55,11 @@ ash = { version = "=0.38.0", default-features = false }
 # Listing monitors for the main window's saved place (window_state.rs), and
 # opening links and files with the default app (files/system_open.rs).
 # Already in the build through winit; the two UI features are new.
+# Local wall-clock time for the Tetopath Log stamps (preview_ui.rs);
+# already in the tree through other crates (docs/DEPENDENCIES.md).
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

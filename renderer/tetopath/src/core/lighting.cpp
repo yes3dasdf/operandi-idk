@@ -1054,7 +1054,12 @@ int reset_scene_environment(Scene* scene) {
       sky->channels.erase(
           std::remove_if(sky->channels.begin(), sky->channels.end(),
                          [](const std::pair<std::string, Channel>& ch) {
-                           return ch.first == "horizonColor";
+                           const std::string& name = ch.first;
+                           return name == "horizonColor" ||
+                                  name == "zenithColor" ||
+                                  name == "nadirColor" ||
+                                  name == "skyExponent" ||
+                                  name == "groundExponent";
                          }),
           sky->channels.end());
       ++changed;
@@ -1970,6 +1975,8 @@ LightingReport inspect_lighting(const Scene& scene, bool metal_backend) {
       report.has_environment = true;
       report.has_hdri = !scene.eval_string(item, "environment", "").empty();
       const Channel* horizon = item.find("horizonColor");
+      const bool four_color = item.find("zenithColor") != nullptr ||
+                              item.find("nadirColor") != nullptr;
       const Vec3 tint = scene.eval_vec3(item, "tint", {1, 1, 1});
       report.environment_advanced =
           report.has_hdri || scene.eval_bool(item, "proceduralSky", false) ||
@@ -1977,7 +1984,7 @@ LightingReport inspect_lighting(const Scene& scene, bool metal_backend) {
           tint.x != 1.0 || tint.y != 1.0 || tint.z != 1.0 ||
           !scene.eval_bool(item, "backgroundVisible", true) ||
           scene.eval_float(item, "backgroundIntensity", 1.0) != 1.0 ||
-          horizon != nullptr;
+          horizon != nullptr || four_color;
     }
   }
 

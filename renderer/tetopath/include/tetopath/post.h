@@ -123,10 +123,18 @@ inline constexpr double kWarpMaxAmount = 1.0;
 inline constexpr double kWarpMaxChannelWeight = 4.0;
 inline constexpr double kWarpMaxSmoothingPx = 64.0;
 inline constexpr double kWarpMaxDirectionDegrees = 360.0;
-// Gradient (luminance per pixel) to displacement-pixel scale, capped so a
-// hostile HDR edge cannot smear across the frame.
-inline constexpr double kWarpGradientScalePx = 32.0;
-inline constexpr double kWarpMaxDisplacementPx = 64.0;
+// Gradient scale, film-relative: the luminance gradient (per pixel) times
+// the film's long side is the luminance change across the whole frame, and
+// the displacement is that change times kWarpGradientScaleFrac of the long
+// side, capped at kWarpMaxDisplacementFrac of it (before the amount and
+// per-channel weights). Measuring the gradient per pixel instead (the first
+// provisional cut) made the warp vanish at real render sizes: a smooth
+// full-frame gradient has a near-zero per-pixel gradient, so at 100% amount
+// the channels moved by hundredths of a pixel and nothing was visible in
+// the Preview (reviewed 2026-12-21). Film-relative units keep the same
+// picture warping the same way at any resolution, like Bloom's spread.
+inline constexpr double kWarpGradientScaleFrac = 0.08;
+inline constexpr double kWarpMaxDisplacementFrac = 0.025;
 enum class WarpWrap { Clamp, Repeat, Reflect };
 
 struct LutTable {
@@ -475,16 +483,18 @@ Vec3 hue_shift_rgb(Vec3 rgb, double shift_degrees);
 // "reflect"; `warp_wrap_coordinate` maps a continuous source coordinate into
 // the frame under the chosen wrap; `warp_rgb_offset` turns the luminance
 // gradient into a per-channel displacement in pixels (direction is degrees
-// counter-clockwise from +x, amount and channel_weight scale it, and the
-// result magnitude is capped at `kWarpMaxDisplacementPx`);
+// counter-clockwise from +x, amount and channel_weight scale it, the result
+// magnitude is capped at `kWarpMaxDisplacementFrac` of `extent_px`, the
+// film's long side in pixels, and a non-positive or non-finite extent gives
+// no displacement);
 // `warp_sample_channel` bilinearly samples one channel of a linear RGB image
 // at a continuous source coordinate using the wrap rule. These are exposed so
 // the PFX-3 contract is testable apart from the full frame loop.
 bool parse_warp_wrap(const std::string& text, WarpWrap* out);
 double warp_wrap_coordinate(double v, int limit, WarpWrap wrap);
 void warp_rgb_offset(double grad_x, double grad_y, double amount,
-                     double channel_weight, double direction_deg, double* dx,
-                     double* dy);
+                     double channel_weight, double direction_deg,
+                     double extent_px, double* dx, double* dy);
 double warp_sample_channel(const float* src, int w, int h, double x, double y,
                            int channel, WarpWrap wrap);
 

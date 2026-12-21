@@ -570,11 +570,20 @@ input), so the warp field is derived from the film itself:
 3. Per pixel, the raw gradient is the central difference of the smoothed
    luma with clamped 1-pixel borders:
    `gx = 0.5·(L[x+1] − L[x−1])`, `gy = 0.5·(L[y+1] − L[y−1])`.
-4. The displacement for channel `c` is along `atan2(gy, gx) + direction`:
-   `dist = min(kWarpMaxDisplacementPx, kWarpGradientScalePx · |grad|) · amount · weight[c]`,
-   with `kWarpGradientScalePx = 32` and `kWarpMaxDisplacementPx = 64`.
-   `dx = cos(angle)·dist`, `dy = sin(angle)·dist`; non-finite inputs give no
-   displacement, and a zero distance copies the source pixel exactly.
+4. The displacement for channel `c` is along `atan2(gy, gx) + direction`,
+   measured film-relatively so the same picture warps the same way at any
+   resolution (amended 2026-12-21 after the first Preview review: the
+   original per-pixel form `32 · |grad|` px moved hundredths of a pixel on
+   smooth gradients at real render sizes, so Warp RGB did nothing visible
+   there). With `extent = max(w, h)` and `across = |grad| · extent` (the
+   luminance change across the whole film):
+   `dist = extent · min(kWarpMaxDisplacementFrac, kWarpGradientScaleFrac · across) · amount · weight[c]`,
+   with `kWarpGradientScaleFrac = 0.08` and `kWarpMaxDisplacementFrac = 0.025`
+   (2.5 % of the long side before amount/weights, so a hard edge at weight 1
+   fringes by about what the per-pixel form gave on an ~800 px film).
+   `dx = cos(angle)·dist`, `dy = sin(angle)·dist`; non-finite inputs or a
+   non-positive extent give no displacement, and a zero distance copies the
+   source pixel exactly.
 5. Each channel is sampled at `(x + dx, y + dy)` from the unmodified source
    film with bilinear interpolation and the wrap rule: `clamp` clamps to the
    edge, `repeat` wraps modulo the span `limit − 1`, `reflect` mirrors over a

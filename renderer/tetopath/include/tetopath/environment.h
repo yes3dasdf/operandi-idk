@@ -26,7 +26,7 @@ namespace tetopath {
 struct PlanEnvironment;
 
 // Mirror of `EnvCdfHeader` in src/gpu/kernels.metal. 32 B so the arrays that
-// follow (after four 112 B EnvRecords) stay naturally aligned.
+// follow (after four 144 B EnvRecords) stay naturally aligned.
 struct EnvironmentCdfHeader {
   uint32_t width = 0;
   uint32_t height = 0;

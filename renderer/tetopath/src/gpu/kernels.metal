@@ -773,13 +773,15 @@ struct Light {
 // basic record has intensity pre-folded into `sky`/`ground` by the host to
 // preserve the historical float sequence exactly.
 struct EnvRecord {
-  float4 sky;         // rgb radiance; advanced: raw sky, w intensity
-  float4 ground;      // rgb radiance; basic: pre-folded ground
+  float4 sky;         // rgb radiance; advanced: raw sky (4-color horizon), w intensity
+  float4 ground;      // rgb radiance; basic: pre-folded ground (4-color horizon)
   float4 tint;        // rgb tint, w rotation radians
   float4 horizon;     // rgb horizon color, w has_horizon
   float4 background;  // rgb background color, w background intensity
   int4 advance;       // x advanced, y image index, z procedural, w background visible
-  int4 flags;         // x selected, y emits, zw reserved
+  int4 flags;         // x selected, y emits, z four_color, w reserved
+  float4 zenith;      // 4-color: rgb zenith, w sky exponent
+  float4 nadir;       // 4-color: rgb nadir, w ground exponent
 };
 
 struct Frame {
@@ -3991,6 +3993,18 @@ inline float3 environment_color(const float3 direction, int aspect,
     const float v = acos(max(-1.0f, min(1.0f, dir.y))) / TETOPATH_PI;
     base = sample_image(images, image_textures, e.advance.y, image_count, u, v,
                         1);
+  } else if (e.flags.z != 0) {
+    // ENV §4 4 Color Gradient: sky.w/nadir.w hold the exponents, sky/ground
+    // the two horizon colours, zenith/nadir the poles. s >= 0 is the upper
+    // half, so the horizon is hard when sky != ground.
+    const float s = max(-1.0f, min(1.0f, direction.y));
+    if (s >= 0.0f) {
+      const float t = pow(max(0.0f, 1.0f - s), e.zenith.w);
+      base = e.zenith.xyz * (1.0f - t) + e.sky.xyz * t;
+    } else {
+      const float t = pow(max(0.0f, 1.0f + s), e.nadir.w);
+      base = e.nadir.xyz * (1.0f - t) + e.ground.xyz * t;
+    }
   } else if (e.horizon.w > 0.5f) {
     const float up = max(0.0f, min(1.0f, direction.y));
     if (direction.y >= 0.0f)
@@ -4209,7 +4223,7 @@ struct EnvCdfView {
 
 inline EnvCdfView env_cdf_view(device const EnvRecord *env_records) {
   device const char *base =
-      reinterpret_cast<device const char *>(env_records) + 4u * 112u;
+      reinterpret_cast<device const char *>(env_records) + 4u * 144u;
   EnvCdfView view;
   view.header = reinterpret_cast<device const EnvCdfHeader *>(base);
   device const char *row = base + sizeof(EnvCdfHeader);

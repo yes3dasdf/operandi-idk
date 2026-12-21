@@ -216,8 +216,16 @@ ItemClass classify_item_class(const std::string& type) {
       type == "Environment") {
     return ItemClass::kLights;
   }
+  // Every item the post stack consumes (`build_post_settings`): an edit to
+  // any of them is a post-only republish over the retained film. WarpRgb and
+  // the PC1/PC2/PC3/PC4 layers joined after this list was first written and
+  // fell to kUnknown, which forces a full rebuild (kForce) for what should
+  // be a display-only update.
   if (type == "Denoise" || type == "HotPixels" || type == "Clamp" ||
-      type == "Bloom" || type == "Glare" || type == "ChromaAberration" ||
+      type == "WarpRgb" || type == "Lut" || type == "Blur" ||
+      type == "Sharpen" || type == "WhiteBalance" || type == "Curve" ||
+      type == "Fog" || type == "Bloom" || type == "Glare" ||
+      type == "ChromaAberration" || type == "Vignette" ||
       type == "LensFlare" || type == "Dither") {
     return ItemClass::kPost;
   }

@@ -30,6 +30,7 @@ use operandi_core::render_settings::{
 use operandi_render::{Image, RenderControl};
 #[cfg(test)]
 use operandi_render::{RenderMesh, Settings};
+use std::collections::VecDeque;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -49,8 +50,66 @@ const STATUS_BAR_H: f32 = 22.;
 /// One row of the render toolbar under the picture.
 const TOOLBAR_ROW_H: f32 = 27.;
 /// Below this width the render controls wrap onto two rows. The tightest
-/// case is tetopath with its capabilities badge: about 810 points.
-const TOOLBAR_ONE_ROW: f32 = 840.;
+/// case is tetopath with its capabilities badge and the Log button: about
+/// 860 points.
+const TOOLBAR_ONE_ROW: f32 = 890.;
+
+/// Lines kept per Tetopath Log tab. A render adds a handful of events and
+/// (with the stats switches on) a few native lines; the cap only bounds a
+/// long session with the log closed.
+const LOG_CAP: usize = 500;
+
+/// The Tetopath Log window's two tabs: the structured events the app itself
+/// narrates, and the renderer's own native lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LogTab {
+    #[default]
+    Events,
+    Native,
+}
+
+/// `HH:MM:SS` local wall-clock time, read when a line is logged. A log is
+/// read against the machine's clock, not the render's elapsed timer (which
+/// reads `00:00:00` for everything in its first second).
+fn log_stamp() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: `localtime_r` is the thread-safe variant; `tm` storage
+        // outlives the call and `secs` is a valid `time_t` for its duration.
+        // A null return (no conversion) falls through to UTC below.
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0) as libc::time_t;
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let filled = unsafe { libc::localtime_r(&secs, tm.as_mut_ptr()) };
+        if !filled.is_null() {
+            let tm = unsafe { tm.assume_init() };
+            return format!(
+                "{:02}:{:02}:{:02}",
+                tm.tm_hour.clamp(0, 23),
+                tm.tm_min.clamp(0, 59),
+                tm.tm_sec.clamp(0, 59)
+            );
+        }
+    }
+    // Non-unix fallback (Windows): UTC, rather than a platform time crate
+    // for a log stamp. Still a real clock time, never a zero placeholder.
+    let s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() % 86_400)
+        .unwrap_or(0);
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+}
+
+/// Appends one stamped line to a log tab's queue, dropping the oldest past
+/// [`LOG_CAP`].
+fn log_push(lines: &mut VecDeque<String>, stamp: &str, text: String) {
+    if lines.len() >= LOG_CAP {
+        lines.pop_front();
+    }
+    lines.push_back(format!("{stamp}  {text}"));
+}
 
 /// The render toolbar's height for a window `width` points wide.
 fn toolbar_height(width: f32) -> f32 {
@@ -72,7 +131,7 @@ const TETOPATH_SUPPORTS: &[&str] = &[
     "Sun, point, spot and area lights, in physical units",
     "Object light linking (a light's Item Group as Include/Exclude object names; the preview renders this packet on the CPU)",
     "Denoising: auto, OIDN, bilateral and atrous, plus the opt-in MetalFX temporal filter; the status line names the filter that ran",
-    "Environment layers: HDRI, Constant and 2 Color Gradient, with per-ray visibility",
+    "Environment layers: HDRI, Constant, 2 Color Gradient and 4 Color Gradient, with per-ray visibility",
     "Inline OSL surface and closure programs (Metal backend only)",
     "Progressive linear frames; pause, resume, finish and cancel",
     "Depth, Shading/Geometric Normal and Diffuse Color Render Outputs, saved beside the Preview picture",
@@ -239,6 +298,16 @@ pub(crate) struct PreviewState {
     light_votes: Option<String>,
     /// The capabilities panel is open.
     capabilities_open: bool,
+    /// Structured tetopath events (starts, report entries, denoise/fog
+    /// lines, outcomes), oldest first, for the Tetopath Log window. Kept
+    /// across renders: it is a history, not a status.
+    log_events: VecDeque<String>,
+    /// The renderer's own native lines (`shader.load`, `publish.stats`,
+    /// warnings), drained from `operandi-tetopath` each poll.
+    log_native: VecDeque<String>,
+    /// The Tetopath Log window is open, and which tab it shows.
+    log_open: bool,
+    log_tab: LogTab,
     pub(crate) lut: Lut,
     pub(crate) shading: Shading,
     /// Camera popup: `None` is "(Render Camera)".
@@ -317,6 +386,10 @@ impl Default for PreviewState {
             fog: None,
             light_votes: None,
             capabilities_open: false,
+            log_events: VecDeque::new(),
+            log_native: VecDeque::new(),
+            log_open: false,
+            log_tab: LogTab::Events,
             lut: Lut::Srgb,
             shading: Shading::Full,
             camera: None,
@@ -412,6 +485,31 @@ impl PreviewState {
 
     pub(crate) fn mark_saved(&mut self) {
         self.saved_changed = Some(Instant::now());
+    }
+
+    /// Moves any native renderer lines collected since the last poll into
+    /// the log's Native tab. Called at the top of every preview poll, so
+    /// lines from a final still render land here too, not only the live
+    /// Preview's.
+    fn drain_native_log(&mut self) {
+        let stamp = log_stamp();
+        for line in operandi_tetopath::drain_native_log() {
+            log_push(&mut self.log_native, &stamp, line);
+        }
+    }
+
+    /// Narrates one structured event into the log's Events tab.
+    fn event(&mut self, text: String) {
+        let stamp = log_stamp();
+        log_push(&mut self.log_events, &stamp, text);
+    }
+
+    /// The lines of the Tetopath Log tab currently showing.
+    fn log_lines(&self) -> &VecDeque<String> {
+        match self.log_tab {
+            LogTab::Events => &self.log_events,
+            LogTab::Native => &self.log_native,
+        }
     }
 
     /// Stop the render thread (it finishes on its own) and forget it.
@@ -635,6 +733,7 @@ impl Operandi {
         p.fog = None;
         p.light_votes = None;
         p.capabilities_open = false;
+        p.log_open = false;
         p.pending = None;
         p.finished = false;
         p.stale = false;
@@ -840,11 +939,15 @@ impl Operandi {
         self.preview.applied_serial = self.preview.scene_serial;
         let engine = self.preview.engine;
         if engine == Engine::Tetopath && !engine.available() {
+            self.preview
+                .event(format!("failed: {}", operandi_tetopath::NOT_INCLUDED));
             self.preview.error = Some(operandi_tetopath::NOT_INCLUDED.into());
             return;
         }
         let Some(request) = self.preview_request() else {
-            self.preview.error = Some("tetopath live preview needs a scene camera".into());
+            let reason = "tetopath live preview needs a scene camera";
+            self.preview.event(format!("failed: {reason}"));
+            self.preview.error = Some(reason.into());
             return;
         };
         self.preview.request = Some(request.clone());
@@ -854,6 +957,8 @@ impl Operandi {
         self.preview.error = None;
         if self.render.busy() {
             // A final render runs: start once it ends.
+            self.preview
+                .event("render deferred: a final render is running".into());
             self.preview.stale = true;
             self.preview.held_for_final = true;
             return;
@@ -966,8 +1071,22 @@ impl Operandi {
                     seen: 0,
                 });
                 self.preview.elapsed.run(Instant::now());
+                let started = self
+                    .preview
+                    .request
+                    .as_ref()
+                    .map(|r| (r.width, r.height, r.samples));
+                if let Some((width, height, samples)) = started {
+                    self.preview.event(format!(
+                        "render started: {width}x{height} at {samples} samples (tetopath)"
+                    ));
+                }
             }
-            Err(e) => self.preview.error = Some(e.to_string()),
+            Err(e) => {
+                self.preview
+                    .event(format!("failed to start the preview thread: {e}"));
+                self.preview.error = Some(e.to_string());
+            }
         }
     }
 
@@ -1124,7 +1243,9 @@ impl Operandi {
     }
 
     fn take_preview_pictures(&mut self, ctx: &egui::Context, now: Instant) {
+        self.preview.drain_native_log();
         let p = &mut self.preview;
+        let stamp = log_stamp();
         let Some(job) = &mut p.job else {
             return;
         };
@@ -1156,12 +1277,42 @@ impl Operandi {
             };
             match job.rx.try_recv() {
                 Ok(Message::Report { summary, entries }) => {
+                    // Entries verbatim, with no summary line before them:
+                    // the report mixes what tetopath left out with what it
+                    // approximated or clamped ("is drawn as …; approximated"
+                    // is not "unsupported"), and the summary is only the
+                    // first entry again, so logging both says one thing
+                    // twice.
+                    for entry in &entries {
+                        log_push(&mut p.log_events, &stamp, entry.clone());
+                    }
+                    if entries.len() >= operandi_tetopath::packet::REPORT_CAP {
+                        log_push(
+                            &mut p.log_events,
+                            &stamp,
+                            format!(
+                                "Only the first {} reasons are listed",
+                                operandi_tetopath::packet::REPORT_CAP
+                            ),
+                        );
+                    }
                     p.note = (!summary.is_empty()).then_some(summary);
                     p.report = Some(entries);
                 }
-                Ok(Message::Denoise(text)) => p.denoise = Some(text),
-                Ok(Message::Fog(text)) => p.fog = Some(text),
-                Ok(Message::LightVotes(text)) => p.light_votes = Some(text),
+                Ok(Message::Denoise(text)) => {
+                    log_push(&mut p.log_events, &stamp, format!("denoise: {text}"));
+                    p.denoise = Some(text);
+                }
+                Ok(Message::Fog(text)) => {
+                    log_push(&mut p.log_events, &stamp, format!("fog: {text}"));
+                    p.fog = Some(text);
+                }
+                Ok(Message::LightVotes(text)) => {
+                    if !text.is_empty() {
+                        log_push(&mut p.log_events, &stamp, format!("light votes: {text}"));
+                    }
+                    p.light_votes = Some(text);
+                }
                 #[cfg(test)]
                 Ok(Message::Coarse(image)) => {
                     job.full = true;
@@ -1193,6 +1344,7 @@ impl Operandi {
                     p.texture_stale = true;
                 }
                 Ok(Message::Done(Ok(image))) => {
+                    log_push(&mut p.log_events, &stamp, "finished".into());
                     p.picture = Some(Picture {
                         width: image.width,
                         height: image.height,
@@ -1208,6 +1360,7 @@ impl Operandi {
                 }
                 Ok(Message::Done(Err(e))) => {
                     if !job.control.cancelled() {
+                        log_push(&mut p.log_events, &stamp, format!("failed: {e}"));
                         p.error = Some(e);
                     }
                     p.job = None;
@@ -1219,6 +1372,11 @@ impl Operandi {
                     return;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    log_push(
+                        &mut p.log_events,
+                        &stamp,
+                        "the preview render stopped".into(),
+                    );
                     p.error = Some("The preview render stopped".into());
                     p.job = None;
                     p.elapsed.stop(now);
@@ -1272,6 +1430,9 @@ impl Operandi {
             }
             if self.preview.capabilities_open {
                 self.preview_capabilities_window(ctx);
+            }
+            if self.preview.log_open {
+                self.preview_tetopath_log_window(ctx);
             }
             // The Kernel palette is tetopath's.
             if self.preview.kernel_open {
@@ -1335,6 +1496,9 @@ impl Operandi {
         }
         if self.preview.postfx_open {
             self.preview_postfx_window(&ctx);
+        }
+        if self.preview.log_open {
+            self.preview_tetopath_log_window(&ctx);
         }
         if std::mem::take(&mut self.preview.autostart) {
             self.preview_status_click();
@@ -1676,6 +1840,15 @@ impl Operandi {
             // The capabilities window lives in the Preview window.
             self.open_preview();
             self.preview.capabilities_open = true;
+        }
+        if ui
+            .button("Log")
+            .on_hover_text("Tetopath log: render events and the renderer's native output")
+            .clicked()
+        {
+            // The log window lives in the Preview window, like capabilities.
+            self.open_preview();
+            self.preview.log_open = !self.preview.log_open;
         }
     }
 
@@ -2201,6 +2374,18 @@ impl Operandi {
         });
     }
 
+    /// The Preview's own windows, opened from the Options menu.
+    fn preview_window_items(&mut self, ui: &mut Ui) {
+        if ui.button("Capabilities…").clicked() {
+            self.preview.capabilities_open = true;
+            ui.close();
+        }
+        if ui.button("Tetopath Log…").clicked() {
+            self.preview.log_open = true;
+            ui.close();
+        }
+    }
+
     fn preview_options_menu(&mut self, ui: &mut Ui) {
         self.menu_owned_input = true;
         let later = |ui: &mut Ui, label: &str, ticked: bool| {
@@ -2214,10 +2399,7 @@ impl Operandi {
             ui.gated(Some("Not available yet"), egui::Button::new(label));
         };
         ui.set_min_width(220.);
-        if ui.button("Capabilities…").clicked() {
-            self.preview.capabilities_open = true;
-            ui.close();
-        }
+        self.preview_window_items(ui);
         ui.separator();
         // Geometry.
         let _ = ui.radio(true, "Scene Preview");
@@ -2568,6 +2750,91 @@ impl Operandi {
         );
         if !still_open {
             self.preview.capabilities_open = false;
+        }
+    }
+
+    /// The tetopath log (the toolbar's Log button and the Options menu):
+    /// two tabs in one floating window (UIC-183). Events narrates what the
+    /// app asked tetopath for and what came back; Native is the renderer's
+    /// own stderr lines, forwarded by the v7 `on_log` callback.
+    fn preview_tetopath_log_window(&mut self, ctx: &egui::Context) {
+        let (still_open, _) = self.palette_window(
+            ctx,
+            "preview-tetopath-log",
+            "Tetopath Log",
+            [560., 420.],
+            None,
+            |app, ui| {
+                ui.set_width(530.);
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(app.preview.log_tab == LogTab::Events, "Events")
+                        .clicked()
+                    {
+                        app.preview.log_tab = LogTab::Events;
+                    }
+                    if ui
+                        .selectable_label(app.preview.log_tab == LogTab::Native, "Native")
+                        .clicked()
+                    {
+                        app.preview.log_tab = LogTab::Native;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Clear").clicked() {
+                            match app.preview.log_tab {
+                                LogTab::Events => app.preview.log_events.clear(),
+                                LogTab::Native => app.preview.log_native.clear(),
+                            }
+                        }
+                        if ui.button("Copy").clicked() {
+                            let text = app
+                                .preview
+                                .log_lines()
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            ui.ctx().copy_text(text);
+                        }
+                    });
+                });
+                ui.separator();
+                let tab = app.preview.log_tab;
+                if app.preview.log_lines().is_empty() {
+                    ui.label(match tab {
+                        LogTab::Events => {
+                            "No render events yet. Start a preview \
+                            render: its translation report, denoise and fog lines, \
+                            and outcome appear here."
+                        }
+                        LogTab::Native => "No native lines yet.",
+                    });
+                }
+                for line in app.preview.log_lines().iter() {
+                    ui.add(
+                        egui::Label::new(RichText::new(line).monospace().size(11.))
+                            .selectable(true)
+                            .wrap(),
+                    );
+                }
+                if tab == LogTab::Native {
+                    ui.add_space(6.);
+                    ui.label(
+                        RichText::new(
+                            "Native lines are the renderer's own output \
+                             (shader.load, publish.stats, archive and evaluator \
+                             warnings) — the same lines it writes to stderr. The \
+                             shader-load and publish stats only print when \
+                             TETOPATH_SHADER_STATS=1 or TETOPATH_PUBLISH_STATS=1 \
+                             is set in Operandi's environment.",
+                        )
+                        .weak(),
+                    );
+                }
+            },
+        );
+        if !still_open {
+            self.preview.log_open = false;
         }
     }
 
@@ -3424,6 +3691,134 @@ mod tests {
         a.take_preview_pictures(&ctx, Instant::now());
         assert!(a.preview.note.is_none());
         assert_eq!(a.preview.report.as_ref().map(Vec::len), Some(0));
+    }
+
+    /// A log stamp is the wall clock (`HH:MM:SS`), never the render
+    /// timer's zero-filled first second.
+    #[test]
+    fn log_stamp_is_a_wall_clock_time() {
+        let stamp = log_stamp();
+        let bytes = stamp.as_bytes();
+        assert_eq!(stamp.len(), 8, "HH:MM:SS: {stamp}");
+        assert!(bytes[2] == b':' && bytes[5] == b':', "HH:MM:SS: {stamp}");
+        assert!(
+            stamp.split(':').all(|part| part.parse::<u32>().is_ok()),
+            "numeric fields: {stamp}"
+        );
+    }
+
+    /// The structured tetopath stream narrates into the log's Events tab in
+    /// order: translation report, denoise and fog lines, then the outcome.
+    /// A light-vote line that clears (empty) is not an event.
+    #[test]
+    fn tetopath_events_reach_the_log() {
+        let (mut a, ctx) = app();
+        let (tx, rx) = mpsc::channel();
+        a.preview.job = Some(Job {
+            control: Arc::new(RenderControl::default()),
+            rx,
+            full: true,
+            seen: 0,
+        });
+        tx.send(Message::Report {
+            summary: "tetopath: a 4 Color Gradient environment is drawn as a \
+                      two-colour sky (+1 more)"
+                .into(),
+            entries: vec![
+                "a 4 Color Gradient environment is drawn as a two-colour sky; \
+                 its horizon colours and exponents are approximated"
+                    .into(),
+                "a material is left out".into(),
+            ],
+        })
+        .expect("send the report");
+        tx.send(Message::Denoise("off".into()))
+            .expect("send denoise");
+        tx.send(Message::Fog("depth".into())).expect("send fog");
+        tx.send(Message::LightVotes(String::new()))
+            .expect("send the light-vote clear");
+        tx.send(Message::Done(Err("boom".into())))
+            .expect("send the failure");
+        a.take_preview_pictures(&ctx, Instant::now());
+
+        let events = &a.preview.log_events;
+        let at = |needle: &str| events.iter().position(|line| line.contains(needle));
+        for needle in [
+            "a 4 Color Gradient environment is drawn as a two-colour sky; \
+             its horizon colours and exponents are approximated",
+            "a material is left out",
+            "denoise: off",
+            "fog: depth",
+            "failed: boom",
+        ] {
+            assert!(at(needle).is_some(), "{needle} in the log: {events:?}");
+        }
+        assert!(
+            !events.iter().any(|line| line.contains("unsupported:")),
+            "an approximated entry is not labelled unsupported: {events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|line| line.contains("4 Color Gradient"))
+                .count(),
+            1,
+            "the first entry is not repeated as a summary line: {events:?}"
+        );
+        assert!(
+            at("4 Color Gradient").unwrap() < at("failed:").unwrap(),
+            "events stay in render order: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|line| line.contains("light votes")),
+            "a cleared light-vote line narrates nothing: {events:?}"
+        );
+    }
+
+    /// Native renderer lines land in the log's Native tab (not Events), and
+    /// each tab's queue wraps at LOG_CAP instead of growing without bound.
+    #[test]
+    fn native_lines_reach_the_log_native_tab() {
+        let (mut a, _ctx) = app();
+        a.preview
+            .event("render started: 2x2 at 4 samples (tetopath)".into());
+        let stamp = log_stamp();
+        log_push(
+            &mut a.preview.log_native,
+            &stamp,
+            "shader.load: archive=off".into(),
+        );
+        assert!(
+            a.preview
+                .log_events
+                .iter()
+                .any(|line| line.contains("render started: 2x2")),
+            "the start event is in Events"
+        );
+        assert_eq!(
+            a.preview.log_lines().len(),
+            1,
+            "the Events tab does not show native lines"
+        );
+        a.preview.log_tab = LogTab::Native;
+        assert!(
+            a.preview
+                .log_lines()
+                .iter()
+                .any(|line| line.contains("shader.load: archive=off"))
+        );
+
+        for i in 0..LOG_CAP + 5 {
+            log_push(&mut a.preview.log_native, &stamp, format!("line-{i}"));
+        }
+        assert_eq!(a.preview.log_native.len(), LOG_CAP);
+        assert!(
+            a.preview
+                .log_native
+                .back()
+                .is_some_and(|line| line.contains(&format!("line-{}", LOG_CAP + 4))),
+            "the newest line survives the wrap"
+        );
     }
 
     /// A click: move, press, release, move away.

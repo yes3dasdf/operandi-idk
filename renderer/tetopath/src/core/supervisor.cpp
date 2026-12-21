@@ -14,6 +14,7 @@
 #include "tetopath/denoise_film.h"
 #include "tetopath/gpu.h"
 #include "tetopath/film_layout.h"
+#include "tetopath/log.h"
 #include "tetopath/post.h"
 
 namespace tetopath {
@@ -161,9 +162,11 @@ void blend_region_display(const unsigned char* src, const unsigned char* prev,
 // kernel-settings tail (exposure + display transform + dither + quantize)
 // and, since PF6/PF8, the energy family (bloom/lens flare/glare), chromatic
 // aberration (uniform or procedural-texture mask) and Vignette. Denoise,
-// hot-pixel repair, clamp, and the PC1/PC2/PC3/PC4 host-only layers (Blur,
-// Sharpen, WhiteBalance, Curve, Lut, Fog) stay on `apply_post`, so any of those
-// keeps the historical path and therefore identical pixels.
+// hot-pixel repair, clamp, Warp RGB, and the PC1/PC2/PC3/PC4 host-only layers
+// (Blur, Sharpen, WhiteBalance, Curve, Lut, Fog) stay on `apply_post`, so any
+// of those keeps the historical path and therefore identical pixels. Warp RGB
+// joined the host-only list with PFX-3 but was missing here, so a warp-on
+// generation handed to the device tail silently lost the layer.
 bool gpu_display_eligible(const PostSettings& post) {
   // PC5: the device `display_film` tail only knows indices 0/1/2 (Linear,
   // sRGB, ACES). The new host transforms must never be handed to it —
@@ -172,8 +175,8 @@ bool gpu_display_eligible(const PostSettings& post) {
                               post.display == "sRGB" ||
                               post.display == "ACES";
   return device_display && !post.denoise && !post.hot_pixels && !post.clamp &&
-         !post.blur && !post.sharpen && !post.white_balance && !post.curve &&
-         !post.lut && !post.fog;
+         !post.warp_rgb && !post.blur && !post.sharpen && !post.white_balance &&
+         !post.curve && !post.lut && !post.fog;
 }
 
 // `build_post_settings` canonicalizes the display name, so the fallback branch
@@ -1594,29 +1597,34 @@ void RenderSupervisor::run(unsigned generation,
     }
     // On-demand linear-film snapshot (Phase 1 live sidecar). The copy is taken
     // only when a request is pending for this generation, so a session that
-    // never saves pays nothing. The request is served the denoised film when
-    // MetalFX ran; otherwise the raw film. The copy happens at the first
-    // publish boundary after it arrives.
-    if (film_in && w > 0 && h > 0) {
+    // never saves pays nothing. Serving happens through `serve_snapshot`:
+    // after `apply_post` below, from the post stack's linear film when the
+    // host asked for it (`post_linear_film`, so the Preview sees Warp RGB,
+    // denoise and the other host layers as they accumulate instead of only
+    // on the terminal frame), and from the raw (or MetalFX-denoised) film
+    // everywhere else, including the GPU-display branch, whose device tail
+    // has no host linear film to serve. The copy happens at the first
+    // publish boundary after the request arrives.
+    auto serve_snapshot = [&](const float* src, int sw, int sh) {
+      if (!src || sw <= 0 || sh <= 0) return;
       bool requested = false;
       {
         std::lock_guard<std::mutex> lock(mu_);
         requested = snapshot_requested_ && snapshot_generation_ == generation &&
                     !snapshot_ready_;
       }
-      if (requested) {
-        std::vector<float> copy(film_in, film_in + size_t(w) * size_t(h) * 3);
-        std::lock_guard<std::mutex> lock(mu_);
-        if (snapshot_requested_ && snapshot_generation_ == generation) {
-          snapshot_linear_ = std::move(copy);
-          snapshot_width_ = w;
-          snapshot_height_ = h;
-          snapshot_ready_ = true;
-          snapshot_requested_ = false;
-          snapshot_cv_.notify_all();
-        }
+      if (!requested) return;
+      std::vector<float> copy(src, src + size_t(sw) * size_t(sh) * 3);
+      std::lock_guard<std::mutex> lock(mu_);
+      if (snapshot_requested_ && snapshot_generation_ == generation) {
+        snapshot_linear_ = std::move(copy);
+        snapshot_width_ = sw;
+        snapshot_height_ = sh;
+        snapshot_ready_ = true;
+        snapshot_requested_ = false;
+        snapshot_cv_.notify_all();
       }
-    }
+    };
     PostSettings publish_post = post;
     publish_post.denoise = denoise_now;
     if (metalfx_fallback) {
@@ -1699,6 +1707,9 @@ void RenderSupervisor::run(unsigned generation,
       frame.width = out_w;
       frame.height = out_h;
       if (deliver_gpu_display(frame, std::move(st), &stats)) {
+        // The device tail owns the display pixels; a pending snapshot gets
+        // the raw film here (the host path below serves the post film).
+        serve_snapshot(film_in, w, h);
         stats.publish_seconds += std::chrono::duration<double>(
                                      std::chrono::steady_clock::now() - t_publish)
                                      .count();
@@ -1732,6 +1743,17 @@ void RenderSupervisor::run(unsigned generation,
       } else {
         post_film.clear();
       }
+    }
+    // Serve a pending snapshot now that the post stack has run: the host
+    // that asked for the post-processed linear film gets it (post_film),
+    // every other snapshot keeps the raw film it always got. Serving the
+    // raw copy before `apply_post` (the old order) meant progressive
+    // Preview frames never showed any host post layer — Warp RGB included —
+    // only the terminal result callback did.
+    if (!post_film.empty()) {
+      serve_snapshot(post_film.data(), w, h);
+    } else {
+      serve_snapshot(film_in, w, h);
     }
     if (!metalfx_note.empty()) {
       // Either the film was already denoised ("metalfx") or the fallback
@@ -1807,15 +1829,14 @@ void RenderSupervisor::run(unsigned generation,
         wall > 0.0 ? 100.0 * stats.publish_seconds / wall : 0.0;
     // F6: report the split so a scale-2/4 log names both extents explicitly.
     const FilmExtent film_extent = stats.internalFilmResolution();
-    std::fprintf(stderr,
-                 "publish.stats: label=%s backend=%s %dx%d spp=%d "
+    log_line("publish.stats: label=%s backend=%s %dx%d spp=%d "
                  "internal=%dx%d scale=%d wall=%.3fs "
                  "publishes=%d wait=%.3fs (%.1f%%) publish=%.3fs (%.1f%%) "
                  "post=%.3fs film-copy=%.3fs aov-resolve=%.3fs "
                  "gpu-display=%d "
                  "upsampler=%s display=%dx%d upsampled-frames=%d "
                  "plan=%s film=%s avg-samples=%.1f samples/sec=%.0f "
-                 "bits=%s reason=%s film-bytes=%lld\n",
+                 "bits=%s reason=%s film-bytes=%lld",
                  config.label.c_str(), backend, stats.width, stats.height,
                  stats.spp, film_extent.width, film_extent.height,
                  stats.film_scale, wall, stats.publishes, stats.wait_seconds,

@@ -406,6 +406,9 @@ void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
     }
   }
   const WarpWrap wrap = s.warp_wrap;
+  // The film's long side: the gradient reaches the offset helper in
+  // film-relative units, so the warp does not fade as the film grows.
+  const double extent_px = double(std::max(w, h));
   for (int y = 0; y < h; ++y) {
     const int ym = std::max(0, y - 1);
     const int yp = std::min(h - 1, y + 1);
@@ -422,7 +425,7 @@ void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
       for (int c = 0; c < 3; ++c) {
         double dx = 0.0, dy = 0.0;
         warp_rgb_offset(gx, gy, s.warp_amount, weights[c], s.warp_direction,
-                        &dx, &dy);
+                        extent_px, &dx, &dy);
         if (dx == 0.0 && dy == 0.0) {
           (*img)[i + c] = src[i + c];
         } else {
@@ -1483,14 +1486,15 @@ double warp_wrap_coordinate(double v, int limit, WarpWrap wrap) {
 }
 
 void warp_rgb_offset(double grad_x, double grad_y, double amount,
-                     double channel_weight, double direction_deg, double* dx,
-                     double* dy) {
+                     double channel_weight, double direction_deg,
+                     double extent_px, double* dx, double* dy) {
   if (!dx || !dy) return;
   *dx = 0.0;
   *dy = 0.0;
   if (!std::isfinite(grad_x) || !std::isfinite(grad_y) ||
       !std::isfinite(amount) || !std::isfinite(channel_weight) ||
-      !std::isfinite(direction_deg)) {
+      !std::isfinite(direction_deg) || !std::isfinite(extent_px) ||
+      !(extent_px > 0.0)) {
     return;
   }
   const double scale =
@@ -1499,8 +1503,13 @@ void warp_rgb_offset(double grad_x, double grad_y, double amount,
   if (!(scale > 0.0)) return;
   const double magnitude = std::sqrt(grad_x * grad_x + grad_y * grad_y);
   if (!(magnitude > 0.0)) return;
-  const double dist = std::min(kWarpMaxDisplacementPx,
-                               kWarpGradientScalePx * magnitude) *
+  // Film-relative displacement (see post.h): magnitude * extent is the
+  // luminance change across the whole film, so the same picture warps the
+  // same fraction of the frame at any resolution.
+  const double across = magnitude * extent_px;
+  const double dist = extent_px *
+                      std::min(kWarpMaxDisplacementFrac,
+                               kWarpGradientScaleFrac * across) *
                       scale;
   if (!(dist > 0.0)) return;
   const double pi = 3.14159265358979323846;

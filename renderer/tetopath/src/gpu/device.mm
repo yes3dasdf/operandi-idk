@@ -40,6 +40,7 @@
 #include "tetopath/layer.h"
 #include "tetopath/light_table.h"
 #include "tetopath/light_votes.h"
+#include "tetopath/log.h"
 #include "tetopath/osl_print.h"
 #include "tetopath/osl_program.h"
 #include "tetopath/plan.h"
@@ -280,15 +281,17 @@ static_assert(sizeof(GPhotonVote) == 32,
               "PhotonVote layout drifted from kernels.metal");
 
 struct GEnvRecord {
-  F4 sky;         // rgb radiance; advanced: raw sky, w intensity
-  F4 ground;      // rgb radiance; basic: pre-folded ground
+  F4 sky;         // rgb radiance; advanced: raw sky (4-color horizon), w intensity
+  F4 ground;      // rgb radiance; basic: pre-folded ground (4-color horizon)
   F4 tint;        // rgb tint, w rotation radians
   F4 horizon;     // rgb horizon, w has_horizon
   F4 background;  // rgb background color, w background intensity
   I4 advance;     // x advanced, y image index, z procedural, w background visible
-  I4 flags;       // x selected, y emits, zw reserved
+  I4 flags;       // x selected, y emits, z four_color, w reserved
+  F4 zenith;      // 4-color: rgb zenith, w sky exponent
+  F4 nadir;       // 4-color: rgb nadir, w ground exponent
 };
-static_assert(sizeof(GEnvRecord) == 112,
+static_assert(sizeof(GEnvRecord) == 144,
               "EnvRecord layout drifted from kernels.metal");
 
 // Environment-IS CDF header appended after the four EnvRecords in `env_buf`
@@ -1296,7 +1299,7 @@ std::string archive_toolchain_identity(id<MTLDevice> device) {
 
 void archive_warn(Pipeline& p, const std::string& msg) {
   if (p.archive_warned.exchange(true)) return;
-  std::fprintf(stderr, "shader.load: binary archive: %s\n", msg.c_str());
+  log_line("shader.load: binary archive: %s", msg.c_str());
 }
 
 // Delete old archives from this directory. Only the current key is retained
@@ -1540,9 +1543,8 @@ id<MTLComputePipelineState> pso_for_raw(const shader::ShaderKey& key,
   ++p.variant_created[key.entry];
   p.pso_created.fetch_add(1, std::memory_order_relaxed);
   if (shader_stats_enabled()) {
-    std::fprintf(stderr,
-                 "shader.load: pso key=%s entry=%s features=0x%04x "
-                 "source=%s compile=%.2f ms variants=%d/%u\n",
+    log_line("shader.load: pso key=%s entry=%s features=0x%04x "
+             "source=%s compile=%.2f ms variants=%d/%u",
                  key_hex, entry_name, unsigned(key.features),
                  from_archive ? "archive" : "compile", compiled_ms,
                  p.variant_created[key.entry], p.variant_cap);
@@ -2234,17 +2236,16 @@ void init_pipeline() {
     });
     p.ready = true;
     if (shader_stats_enabled()) {
-      std::fprintf(stderr,
-                   "shader.load: library=%s (%.1f ms) manifest=%s (%.1f ms, "
-                   "%zu entries, hash %s) locate=%.1f ms prewarm=async\n",
+      log_line("shader.load: library=%s (%.1f ms) manifest=%s (%.1f ms, "
+               "%zu entries, hash %s) locate=%.1f ms prewarm=async",
                    lib_path.c_str(), p.library_ms, manifest_path.c_str(),
                    p.manifest_ms, p.manifest.entries.size(),
                    p.manifest.contract_hash.c_str(), p.locate_ms);
       if (p.archive) {
-        std::fprintf(stderr, "shader.load: archive=%s key=%s\n",
-                     p.archive_path.c_str(), p.archive_key.c_str());
+        log_line("shader.load: archive=%s key=%s",
+                 p.archive_path.c_str(), p.archive_key.c_str());
       } else {
-        std::fprintf(stderr, "shader.load: archive=%s\n",
+        log_line("shader.load: archive=%s",
                      p.archive_disabled.load(std::memory_order_relaxed)
                          ? "disabled"
                          : "off");
@@ -4267,7 +4268,7 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
   }
   f.gi_clamp = (plan.gi_clamp ? 1 : 0) | (plan.ray_cone ? 2 : 0) |
                (any_hit_shadow ? 4 : 0);
-  if (plan.ray_cone) fprintf(stderr, "DBG ray_cone=1 half_h=%.5f ortho=%d W=%d H=%d gi=%d\n", f.half_h, int(plan.ortho), W, H, f.gi_clamp);
+  if (plan.ray_cone) log_line("DBG ray_cone=1 half_h=%.5f ortho=%d W=%d H=%d gi=%d", f.half_h, int(plan.ortho), W, H, f.gi_clamp);
   // The host and kernel must agree on whether the gate is active: a budget
   // below the minimum makes it inert, so the kernel must not touch the dummy
   // state binding.
@@ -4364,7 +4365,12 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
                       float(env.background_intensity)};
     g.advance = I4{env.advanced ? 1 : 0, env.image, env.procedural ? 1 : 0,
                    env.background_visible ? 1 : 0};
-    g.flags = I4{env.selected ? 1 : 0, env.emits ? 1 : 0, 0, 0};
+    g.flags = I4{env.selected ? 1 : 0, env.emits ? 1 : 0,
+                 env.four_color ? 1 : 0, 0};
+    g.zenith = F4{float(env.zenith.x), float(env.zenith.y),
+                  float(env.zenith.z), float(env.sky_exponent)};
+    g.nadir = F4{float(env.nadir.x), float(env.nadir.y), float(env.nadir.z),
+                 float(env.ground_exponent)};
     env_records.push_back(g);
   }
   const PlanEnvironment& indirect_env = plan.environments.aspect[1];
@@ -5366,9 +5372,8 @@ bool gpu_render(const Scene& scene, RenderOptions opt, std::vector<float>* rgb_o
     if (!p.first_dispatch_seen.exchange(true, std::memory_order_relaxed)) {
       p.first_dispatch_ms = ms_since(t_first);
       if (shader_stats_enabled()) {
-        std::fprintf(stderr,
-                     "shader.load: first dispatch key=0x%016llx features=0x%04x "
-                     "tg=%ux%u film_tg=%ux%u %.1f ms (prewarm joined)\n",
+        log_line("shader.load: first dispatch key=0x%016llx features=0x%04x "
+                 "tg=%ux%u film_tg=%ux%u %.1f ms (prewarm joined)",
                      (unsigned long long)transport_mode.hash(),
                      unsigned(transport_mode.features), transport_tg.x,
                      transport_tg.y, film_tg.x, film_tg.y, p.first_dispatch_ms);

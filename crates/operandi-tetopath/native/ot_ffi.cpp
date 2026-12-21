@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "tetopath/log.h"
 #include "tetopath/supervisor.h"
 
 namespace {
@@ -56,6 +57,32 @@ struct OtSession {
 OtSession* as_session(OtHandle* handle) {
   // OtHandle is an opaque tag; the session object is created as one.
   return reinterpret_cast<OtSession*>(handle);
+}
+
+// The renderer log sink is process-global (device.mm's pipeline singleton
+// has no session), so one session at a time owns it: the latest ot_create
+// that asked for on_log wins, and ot_destroy clears the sink only when the
+// dying session owns it. The sink itself runs on the emitting thread and
+// only forwards the line (the Rust side copies it into its log buffer).
+std::mutex g_log_mu;
+OtSession* g_log_owner = nullptr;
+
+void install_log_sink(OtSession* session) {
+  std::lock_guard<std::mutex> lock(g_log_mu);
+  g_log_owner = session;
+  tetopath::set_log_sink([session](const std::string& line) {
+    if (session->cb.on_log) {
+      session->cb.on_log(session->cb.user, line.c_str());
+    }
+  });
+}
+
+void uninstall_log_sink(OtSession* session) {
+  std::lock_guard<std::mutex> lock(g_log_mu);
+  if (g_log_owner == session) {
+    tetopath::set_log_sink(nullptr);
+    g_log_owner = nullptr;
+  }
 }
 
 int map_state(tetopath::SupervisorState state) {
@@ -227,6 +254,9 @@ OT_API OtHandle* ot_create(const OtCallbacks* callbacks) {
             session->cb.on_aov(session->cb.user, &out);
           }
         });
+    // Last step: if anything above threw, the catch returns nullptr with
+    // no sink installed pointing at the half-built session.
+    if (callbacks->on_log) install_log_sink(session);
     return reinterpret_cast<OtHandle*>(session);
   } catch (...) {
     return nullptr;
@@ -396,6 +426,7 @@ OT_API void ot_destroy(OtHandle* handle) {
   auto* session = as_session(handle);
   if (!session) return;
   if (session->supervisor) session->supervisor->stop();
+  uninstall_log_sink(session);
   delete session;
 }
 

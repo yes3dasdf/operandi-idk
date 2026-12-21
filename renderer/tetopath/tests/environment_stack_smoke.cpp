@@ -549,6 +549,71 @@ int main() {
     }
   }
 
+  // ── 12. 4 Color Gradient (ENV §4) ──────────────────────────────────────
+  {
+    Scene scene = make_demo_scene();
+    darken(&scene);
+    ok(!inspect_lighting(scene, true).environment_advanced,
+       "legacy two-lobe sky is not marked advanced");
+    Item* sky = find_sky_light(&scene);
+    ok(sky != nullptr, "4-color scene has an environment");
+    const Vec3 zenith{0.95, 0.90, 1.00};
+    const Vec3 sky_colour{0.25, 0.50, 0.90};
+    const Vec3 ground_colour{0.80, 0.35, 0.10};
+    const Vec3 nadir{0.02, 0.03, 0.04};
+    const double sky_exp = 2.5, ground_exp = 1.5, intensity = 2.0;
+    sky->channel("skyColor") = ccolor(sky_colour);
+    sky->channel("groundColor") = ccolor(ground_colour);
+    sky->channel("zenithColor") = ccolor(zenith);
+    sky->channel("nadirColor") = ccolor(nadir);
+    sky->channel("skyExponent") = cfloat(sky_exp);
+    sky->channel("groundExponent") = cfloat(ground_exp);
+    sky->channel("intensity") = cfloat(intensity);
+    sky->channel("aspects") = cint(static_cast<long long>(kAll));
+    sky->channel("enabled") = cbool(true);
+    ok(inspect_lighting(scene, true).environment_advanced,
+       "4-color sky is marked advanced");
+
+    const EnginePlan plan = plan_of(scene);
+    const PlanEnvironment& env = plan.environments.aspect[0];
+    ok(env.selected && env.emits && env.advanced && env.four_color,
+       "4-color sky reaches the flattened plan");
+    ok(near(env.zenith.x, zenith.x, 1e-9) &&
+           near(env.nadir.z, nadir.z, 1e-9) &&
+           near(env.sky_exponent, sky_exp, 1e-9) &&
+           near(env.ground_exponent, ground_exp, 1e-9),
+       "4-color channels reach the plan");
+
+    auto expect = [&](double s) {
+      if (s >= 0.0) {
+        const double t = std::pow(1.0 - s, sky_exp);
+        return (zenith * (1.0 - t) + sky_colour * t) * intensity;
+      }
+      const double t = std::pow(1.0 + s, ground_exp);
+      return (nadir * (1.0 - t) + ground_colour * t) * intensity;
+    };
+    for (double s : {-1.0, -0.75, -0.25, 0.0, 0.25, 0.75, 1.0}) {
+      const double r = std::sqrt(std::max(0.0, 1.0 - s * s));
+      const Vec3 d{r, s, 0.0};
+      const Vec3 got = environment_radiance(env, d, {});
+      const Vec3 want = expect(s);
+      ok(near(got.x, want.x, 1e-9) && near(got.y, want.y, 1e-9) &&
+             near(got.z, want.z, 1e-9),
+         "4-color radiance follows the two hemisphere exponents");
+    }
+    // The horizon is hard when sky and ground differ.
+    const Vec3 above = environment_radiance(env, Vec3{1.0, 1e-9, 0.0}, {});
+    const Vec3 below = environment_radiance(env, Vec3{1.0, -1e-9, 0.0}, {});
+    ok(near(above.y, sky_colour.y * intensity, 1e-6) &&
+           near(below.y, ground_colour.y * intensity, 1e-6),
+       "4-color horizon keeps a hard split between sky and ground");
+
+    EnvironmentCdf cdf;
+    ok(build_environment_cdf(env, {}, &cdf),
+       "4-color environment CDF builds");
+    ok(cdf.valid(), "4-color environment CDF is valid");
+  }
+
   std::printf("environment_stack_smoke: PASS (%d checks)\n", checks);
   return 0;
 }

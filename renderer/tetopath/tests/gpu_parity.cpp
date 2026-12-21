@@ -2799,6 +2799,22 @@ Scene make_env_nee_scene() {
   return s;
 }
 
+// ENV §4: a 4 Color Gradient with distinct poles, horizon colours and
+// exponents. CPU and Metal must evaluate the same two-hemisphere curve, pack
+// the new EnvRecord lanes, and keep the CDF at its 144 B stride.
+Scene make_four_color_env_scene() {
+  Scene s = make_env_nee_scene();
+  auto* sky = s.find_first("SkyLight");
+  sky->channel("skyColor") = ccolor({0.25, 0.50, 0.90});
+  sky->channel("groundColor") = ccolor({0.80, 0.35, 0.10});
+  sky->channel("zenithColor") = ccolor({0.95, 0.90, 1.00});
+  sky->channel("nadirColor") = ccolor({0.02, 0.03, 0.04});
+  sky->channel("skyExponent") = cflt(2.5);
+  sky->channel("groundExponent") = cflt(1.5);
+  sky->channel("intensity") = cflt(2.0);
+  return s;
+}
+
 // M0 (docs/design/29 §6.4): the procedural Mandelbulb is the first OSL target.
 // CPU and Metal run the same distance estimator, march, and tetrahedron normal;
 // only the float-vs-double rounding differs. The black environment isolates the
@@ -3787,6 +3803,11 @@ int main() {
           "ov3 environment BSDF-only and NEE-only converge");
     check(relative_gap(env_cpu[1], env_cpu[2]) < 0.08,
           "ov3 environment NEE-only and MIS converge");
+
+    // 4 Color Gradient: exact two-hemisphere shape and the grown EnvRecord,
+    // including the environment CDF appended after the four records.
+    parity_case("environment-four-color", make_four_color_env_scene(), SPP,
+                W, H, 0.01);
 
     // Light-count parity and the retired 16-light ceiling. Equal power per
     // light; absolute brightness grows with N and is not compared across N.
