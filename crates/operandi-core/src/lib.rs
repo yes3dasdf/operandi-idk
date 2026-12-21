@@ -16,7 +16,9 @@ pub use transforms::{
 pub mod bake;
 mod sculpting;
 #[allow(unused_imports)]
-pub use sculpting::{brush_engine, multires, remesh, remesh_voxel, sculpt, sculpt_blender};
+pub use sculpting::{
+    brush_engine, multires, remesh, remesh_voxel, sculpt, sculpt_blender, sculpt_cloth,
+};
 mod painting;
 #[allow(unused_imports)]
 pub use painting::mesh_paint;

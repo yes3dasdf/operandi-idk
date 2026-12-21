@@ -9,3 +9,4 @@ pub mod remesh_voxel;
 pub mod sculpt;
 /// Blender-derived brush maths (GPL-2.0-or-later, see the module header).
 pub mod sculpt_blender;
+pub mod sculpt_cloth;

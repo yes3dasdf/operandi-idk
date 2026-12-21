@@ -834,6 +834,21 @@ rule); Blender's UI, PBVH, undo and stroke code are not. Contributions to
 this module are taken in under GPL-2.0-or-later (CONTRIBUTING.md). No new
 crates.
 
+## Blender sculpt Cloth brush settings (2026-12-21)
+
+`crates/operandi-core/src/sculpting/sculpt_cloth.rs` and
+`sculpt_cloth/sim.rs` adapt the settings (types, ranges and defaults) and
+the PBD simulation core (CB-1) of Blender's sculpt Cloth brush and Cloth
+Filter from `source/blender/editors/sculpt_paint/mesh/sculpt_cloth.cc` and
+`.hh`, the brush types in `DNA_brush_types.h` / `DNA_brush_enums.h` and
+`blenkernel/intern/brush.cc`, at commit
+7f422d1ccdcf (<https://projects.blender.org/blender/blender>). Copyright
+Blender Authors, **GPL-2.0-or-later**; the files keep Blender's SPDX notice
+and the licence text is `LICENSES/GPL-2.0-or-later.txt`. CB-0 ports
+settings; CB-1 adds the solver core; the remaining simulation maths follows
+in later phases under the same notice. Contributions to this module are
+taken in under GPL-2.0-or-later (CONTRIBUTING.md). No new crates.
+
 ## Viewport matcap (2026-11-09)
 
 The Matcap display style uses matcaps from Blender: Blender matcaps,

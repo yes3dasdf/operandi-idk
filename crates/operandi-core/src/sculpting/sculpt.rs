@@ -19,6 +19,7 @@
 //! brushes) or a capture rule like Move's (grab brushes).
 use crate::fxhash::FxHashMap;
 use crate::sculpt_blender::{brushes, plane};
+use crate::sculpt_cloth::ClothSettings;
 use crate::{Mesh, Result, Scene, Symmetry};
 use glam::{DMat3, DMat4, DVec3};
 use serde::{Deserialize, Serialize};
@@ -528,6 +529,11 @@ pub struct BrushSettings {
     pub curve_constraint: CurveConstraint,
     /// Vertex Map Tools' Normalize Weights (VMT-11).
     pub normalize_weights: bool,
+    /// Cloth brush settings (cloth port CB-0; the brush itself is CB-3).
+    /// Carried on every brush like the other per-brush settings, so prefs
+    /// written before cloth existed load with the cloth defaults and no
+    /// prefs format change is needed (sculpt_cloth.rs).
+    pub cloth: ClothSettings,
 }
 
 impl Default for BrushSettings {
@@ -549,6 +555,7 @@ impl Default for BrushSettings {
             step: 0.05,
             continuous: false,
             tip: Tip::default(),
+            cloth: ClothSettings::default(),
         }
     }
 }
@@ -603,6 +610,7 @@ impl BrushSettings {
         if self.curve_constraint != CurveConstraint::None {
             return Err("Background curve constraints aren't available yet".into());
         }
+        self.cloth.validate()?;
         Ok(())
     }
     /// The gap between dabs as a fraction of the radius: Interpolation

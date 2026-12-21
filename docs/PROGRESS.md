@@ -5961,3 +5961,11 @@ Provisional material, lighting and overlay choices are recorded under
   Performance and Quality; Lux is the renderer. `Viewport Preset Quick`,
   `Simple` and `Lux` still run them (`view_display.rs::renamed_built_in`).
   Lux Options' own Quality reads "Quality (AVP)", its Simple "Performance".
+## 2026-12-21 — Cloth brush CB-0: settings contract (branch sculpt-cloth)
+
+- Blender sculpt Cloth brush + Cloth Filter settings (CB-0 of the CB-0..CB-8 port): `ClothSettings` (eight deform modes, radial/plane force falloff, Local/Global/Dynamic areas, mass/damping/simulation limit/falloff, softbody plasticity, pin boundary, collision, provisional gravity) and `ClothFilterSettings` (kind, mass, damping, collision, orientation, axis bits) in core `sculpt_cloth.rs`, carried on every brush's `BrushSettings` so pre-cloth prefs load unchanged; out-of-range values reset through `validate`/`sanitized`. No brush, simulation or UI yet (CB-1+). Provisional: CLOTH-Q01/Q02. Guide page deferred to CB-4 (nothing user-visible yet).
+## 2026-12-21 — Cloth brush CB-1: PBD solver core (branch sculpt-cloth)
+
+- Core `ClothSim` in `sculpting/sculpt_cloth/sim.rs`: world-space point-mesh PBD solver with Blender's five iterations, 0.6 displacement factor, 0.01 time step, lazy per-point state and spatial buckets. Constraints build once per point: structural links for mesh edges and between each point's neighbours (Blender's shear/bending pairs, undirected edges deduplicated), softbody, deformation (Grab 0.1 / Snake Hook 0.35) and boundary-pin constraints. Steps apply world-up gravity, solve, integrate with damping and previous-position inertia scaled by the simulation falloff, clear acceleration, and map positions back through the item transform; collision is a no-op hook until CB-5.
+- Tests cover grid/sphere/single-edge relaxation to rest, pin strength and reduced motion, deformation targets, softbody plasticity blend, damping/inertia decay, zero motion outside the falloff, frozen/protected points, degenerate and zero-length inputs, lazy region activation, bit-for-bit determinism and a non-identity (including mirrored) item transform.
+- Provisional: gravity along world −Z (CLOTH-Q02); deformation constraint strengths here are the base 0.1/0.35 only — CB-2 adds radial/plane curve rules and area gating. No force modes, stroke, collision, filter or UI yet.
