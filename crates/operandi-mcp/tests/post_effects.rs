@@ -100,3 +100,167 @@ fn bloom_and_glare_are_read_set_undone_and_saved() {
     call(&mut b, "undo", json!({})).unwrap();
     assert_eq!(get(&mut b)["bloom"], false);
 }
+
+#[test]
+fn warp_rgb_is_read_set_undone_saved_and_refuses_bad_values() {
+    let mut b = Bridge::new();
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], false);
+    assert_eq!(got["warp_amount"], 0.25);
+    assert_eq!(got["warp_red"], 0.5);
+    assert_eq!(got["warp_green"], 1.0);
+    assert_eq!(got["warp_blue"], 1.5);
+    assert_eq!(got["warp_direction"], 0.0);
+    assert_eq!(got["warp_smoothing"], 1.0);
+    assert_eq!(got["warp_wrap"], "Clamp");
+    assert!(
+        got["units"]["warp_amount"]
+            .as_str()
+            .unwrap()
+            .contains("0-1")
+    );
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_rgb": true, "warp_amount": 0.4, "warp_red": 2.0,
+               "warp_green": 0.5, "warp_blue": 3.0,
+               "warp_direction": std::f64::consts::FRAC_PI_2,
+               "warp_smoothing": 4.0, "warp_wrap": "repeat"}),
+    )
+    .unwrap();
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], true);
+    assert_eq!(got["warp_amount"], 0.4);
+    assert_eq!(got["warp_red"], 2.0);
+    assert_eq!(got["warp_green"], 0.5);
+    assert_eq!(got["warp_blue"], 3.0);
+    // The bridge's angles are radians; the panel shows degrees.
+    assert!((got["warp_direction"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert_eq!(got["warp_smoothing"], 4.0);
+    assert_eq!(got["warp_wrap"], "Repeat");
+    let info = call(&mut b, "scene_info", json!({})).unwrap();
+    assert_eq!(
+        info["undo"].as_array().unwrap().last().unwrap(),
+        "Render Settings"
+    );
+    // Refusals change nothing (7 radians is past the panel's 360 degrees).
+    for bad in [
+        json!({"warp_amount": 1.5}),
+        json!({"warp_red": 5.0}),
+        json!({"warp_green": -1.0}),
+        json!({"warp_blue": 4.5}),
+        json!({"warp_direction": 7.0}),
+        json!({"warp_smoothing": 65.0}),
+        json!({"warp_smoothing": -1.0}),
+        json!({"warp_wrap": "tile"}),
+        json!({"warp_rgb": "yes"}),
+        json!({"warp_amount": "much"}),
+    ] {
+        assert!(
+            call(&mut b, "render_settings_set", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], true);
+    assert_eq!(got["warp_amount"], 0.4);
+    assert_eq!(got["warp_wrap"], "Repeat");
+    // Saved and read back.
+    let dir = std::env::temp_dir().join(format!("operandi-warp-rgb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("warp.opscene");
+    call(&mut b, "scene_save", json!({"path": path})).unwrap();
+    let mut c = Bridge::new();
+    call(&mut c, "scene_load", json!({"path": path})).unwrap();
+    let got = get(&mut c);
+    assert_eq!(got["warp_rgb"], true);
+    assert_eq!(got["warp_amount"], 0.4);
+    assert_eq!(got["warp_blue"], 3.0);
+    assert_eq!(got["warp_smoothing"], 4.0);
+    assert_eq!(got["warp_wrap"], "Repeat");
+    let _ = std::fs::remove_dir_all(&dir);
+    // Undo returns to the defaults; redo brings Warp RGB back.
+    call(&mut b, "undo", json!({})).unwrap();
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], false);
+    assert_eq!(got["warp_amount"], 0.25);
+    assert_eq!(got["warp_red"], 0.5);
+    assert_eq!(got["warp_wrap"], "Clamp");
+    call(&mut b, "redo", json!({})).unwrap();
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], true);
+    assert_eq!(got["warp_amount"], 0.4);
+    assert_eq!(got["warp_wrap"], "Repeat");
+}
+
+#[test]
+fn warp_rgb_boundaries_negative_direction_and_reflect() {
+    let mut b = Bridge::new();
+    let near = |got: &Value, key: &str, want: f64| {
+        assert!(
+            (got[key].as_f64().unwrap() - want).abs() < 1e-12,
+            "{key}: got {}, want {want}",
+            got[key]
+        );
+    };
+    // Negative angles round-trip in radians (the panel's -90 degrees).
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_direction": -std::f64::consts::FRAC_PI_2}),
+    )
+    .unwrap();
+    near(&get(&mut b), "warp_direction", -std::f64::consts::FRAC_PI_2);
+    // A full turn is in range with either sign (360 / -360 degrees);
+    // just past it is refused and changes nothing.
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_direction": std::f64::consts::TAU}),
+    )
+    .unwrap();
+    near(&get(&mut b), "warp_direction", std::f64::consts::TAU);
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_direction": -std::f64::consts::TAU}),
+    )
+    .unwrap();
+    near(&get(&mut b), "warp_direction", -std::f64::consts::TAU);
+    assert!(
+        call(
+            &mut b,
+            "render_settings_set",
+            json!({"warp_direction": 6.29})
+        )
+        .is_err(),
+        "6.29 rad is past a full turn"
+    );
+    near(&get(&mut b), "warp_direction", -std::f64::consts::TAU);
+    // Boundary amount, weights and smoothing, and the Reflect wrap.
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_rgb": true, "warp_amount": 1.0, "warp_red": 4.0,
+               "warp_green": 0.0, "warp_blue": 0.0, "warp_smoothing": 64.0,
+               "warp_wrap": "Reflect"}),
+    )
+    .unwrap();
+    let got = get(&mut b);
+    assert_eq!(got["warp_rgb"], true);
+    assert_eq!(got["warp_amount"], 1.0);
+    assert_eq!(got["warp_red"], 4.0);
+    assert_eq!(got["warp_green"], 0.0);
+    assert_eq!(got["warp_blue"], 0.0);
+    assert_eq!(got["warp_smoothing"], 64.0);
+    assert_eq!(got["warp_wrap"], "Reflect");
+    call(
+        &mut b,
+        "render_settings_set",
+        json!({"warp_smoothing": 0.0, "warp_wrap": "clamp"}),
+    )
+    .unwrap();
+    let got = get(&mut b);
+    assert_eq!(got["warp_smoothing"], 0.0);
+    assert_eq!(got["warp_wrap"], "Clamp");
+}

@@ -589,6 +589,38 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
         "lens_flare_extent",
         "Lens Flare Extent, 0.25-4 (default 1): overall flare length and ghost spacing",
     ),
+    (
+        "warp_rgb",
+        "bool: Warp RGB, displaces each colour channel along the finished picture's smoothed luminance gradient (Render window > Image Processing; default false). Changes the picture, not the render",
+    ),
+    (
+        "warp_amount",
+        "Warp Amount as a 0-1 fraction (default 0.25; 0 is the identity): overall displacement scale",
+    ),
+    (
+        "warp_red",
+        "Warp Red: red channel displacement multiplier, 0-4 (default 0.5; 0 leaves red unwarped)",
+    ),
+    (
+        "warp_green",
+        "Warp Green: green channel displacement multiplier, 0-4 (default 1; 0 leaves green unwarped)",
+    ),
+    (
+        "warp_blue",
+        "Warp Blue: blue channel displacement multiplier, 0-4 (default 1.5; 0 leaves blue unwarped)",
+    ),
+    (
+        "warp_direction",
+        "Warp Direction in radians, the direction the channels are pushed toward (default 0)",
+    ),
+    (
+        "warp_smoothing",
+        "Warp Smoothing in pixels, 0-64 (default 1): box smoothing of the luminance gradient; 0 uses the raw gradient",
+    ),
+    (
+        "warp_wrap",
+        "Warp Wrap: Clamp, Repeat or Reflect, how samples outside the picture are wrapped (default Clamp)",
+    ),
 ];
 
 /// `render_settings_get`: the scene's render settings and picture size.
@@ -603,7 +635,9 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         .and_then(|i| i.camera.as_ref())
         .map(|c| c.render_size(r.frame))
         .or(Some(r.frame));
-    Ok(json!({
+    // Warp RGB is inserted below: this literal is at json!'s recursion
+    // limit, and adding its fields to the literal stops the crate compiling.
+    let mut out = json!({
         "samples": r.samples,
         "denoise": scene.render_denoise(),
         "adaptive_threshold": r.adaptive_threshold,
@@ -642,7 +676,19 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         "render_camera": camera,
         "units": units(RENDER_FIELDS),
         "note": "Without a camera, renders use the viewport's size. render's width/height/samples override these for one render.",
-    }))
+    });
+    let w = &r.post.warp_rgb;
+    if let Value::Object(m) = &mut out {
+        m.insert("warp_rgb".into(), json!(w.enabled));
+        m.insert("warp_amount".into(), json!(w.amount));
+        m.insert("warp_red".into(), json!(w.warp_red));
+        m.insert("warp_green".into(), json!(w.warp_green));
+        m.insert("warp_blue".into(), json!(w.warp_blue));
+        m.insert("warp_direction".into(), json!(w.direction.to_radians()));
+        m.insert("warp_smoothing".into(), json!(w.smoothing));
+        m.insert("warp_wrap".into(), json!(w.wrap.label()));
+    }
+    Ok(out)
 }
 
 /// `render_settings_set`: one "Render Settings" undo step.
@@ -747,6 +793,7 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
     if let Some(v) = get("lens_flare_extent") {
         f.extent = number("lens_flare_extent", v)?;
     }
+    warp_rgb_set(&mut s.post.warp_rgb, args)?;
     e.dispatch(Command::SetRenderSettings(s))?;
     // Exposure and gamma: the Final Color Render Output's settings.
     if ["exposure", "white_level", "iso", "gamma"]
@@ -791,6 +838,42 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
         camera_set(e, &a)?;
     }
     fold_steps(e, start, "Render Settings");
+    Ok(())
+}
+
+/// The Warp RGB fields of `render_settings_set`, applied to a clone the
+/// caller then dispatches (its ranges are refused there, changing nothing).
+fn warp_rgb_set(
+    w: &mut operandi_core::post_effects::WarpRgb,
+    args: &Map<String, Value>,
+) -> Result<()> {
+    let get = |k: &str| args.get(k).filter(|v| !v.is_null());
+    if let Some(v) = get("warp_rgb") {
+        w.enabled = flag("warp_rgb", v)?;
+    }
+    if let Some(v) = get("warp_amount") {
+        w.amount = number("warp_amount", v)?;
+    }
+    if let Some(v) = get("warp_red") {
+        w.warp_red = number("warp_red", v)?;
+    }
+    if let Some(v) = get("warp_green") {
+        w.warp_green = number("warp_green", v)?;
+    }
+    if let Some(v) = get("warp_blue") {
+        w.warp_blue = number("warp_blue", v)?;
+    }
+    if let Some(v) = get("warp_direction") {
+        // The bridge's angles are radians; the panel shows degrees.
+        w.direction = number("warp_direction", v)?.to_degrees();
+    }
+    if let Some(v) = get("warp_smoothing") {
+        w.smoothing = number("warp_smoothing", v)?;
+    }
+    if let Some(v) = get("warp_wrap") {
+        use operandi_core::post_effects::WarpWrap;
+        w.wrap = pick(&WarpWrap::ALL, WarpWrap::label, "warp_wrap", v)?;
+    }
     Ok(())
 }
 

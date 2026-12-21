@@ -123,6 +123,12 @@ inline constexpr double kWarpMaxAmount = 1.0;
 inline constexpr double kWarpMaxChannelWeight = 4.0;
 inline constexpr double kWarpMaxSmoothingPx = 64.0;
 inline constexpr double kWarpMaxDirectionDegrees = 360.0;
+// Preset when the layer is switched on: a subtle channel-separated fringe
+// (blue pushed furthest, red least). The layer still starts off.
+inline constexpr double kWarpDefaultAmount = 0.25;
+inline constexpr double kWarpDefaultRed = 0.5;
+inline constexpr double kWarpDefaultGreen = 1.0;
+inline constexpr double kWarpDefaultBlue = 1.5;
 // Gradient scale, film-relative: the luminance gradient (per pixel) times
 // the film's long side is the luminance change across the whole frame, and
 // the displacement is that change times kWarpGradientScaleFrac of the long
@@ -195,10 +201,10 @@ struct PostSettings {
   // PFX-3 provisional Warp RGB after Clamp and before Blur (see the
   // contract in docs/design/05-kernel-post.md §10).
   bool warp_rgb = false;
-  double warp_amount = 0.0;
-  double warp_red = 1.0;
-  double warp_green = 1.0;
-  double warp_blue = 1.0;
+  double warp_amount = kWarpDefaultAmount;
+  double warp_red = kWarpDefaultRed;
+  double warp_green = kWarpDefaultGreen;
+  double warp_blue = kWarpDefaultBlue;
   double warp_direction = 0.0;  // degrees
   double warp_smoothing = 1.0;  // pixels
   WarpWrap warp_wrap = WarpWrap::Clamp;
@@ -488,8 +494,9 @@ Vec3 hue_shift_rgb(Vec3 rgb, double shift_degrees);
 // film's long side in pixels, and a non-positive or non-finite extent gives
 // no displacement);
 // `warp_sample_channel` bilinearly samples one channel of a linear RGB image
-// at a continuous source coordinate using the wrap rule. These are exposed so
-// the PFX-3 contract is testable apart from the full frame loop.
+// at a continuous source coordinate using the wrap rule (repeat tiles pixel
+// centres with period `limit` per axis). These are exposed so the PFX-3
+// contract is testable apart from the full frame loop.
 bool parse_warp_wrap(const std::string& text, WarpWrap* out);
 double warp_wrap_coordinate(double v, int limit, WarpWrap wrap);
 void warp_rgb_offset(double grad_x, double grad_y, double amount,

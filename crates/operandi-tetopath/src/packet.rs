@@ -3423,8 +3423,8 @@ mod tests {
             clamp: false,
             clamp_max: 8.0,
             warp_rgb: false,
-            warp_amount: 0.0,
-            warp_weights: [1.0; 3],
+            warp_amount: 0.25,
+            warp_weights: [0.5, 1.0, 1.5],
             warp_direction: 0.0,
             warp_smoothing: 1.0,
             warp_wrap: "clamp".into(),
@@ -6195,6 +6195,28 @@ mod tests {
             .filter_map(|i| i["type"].as_str())
             .collect();
         assert!(!types.contains(&"WarpRgb"), "{types:?}");
+        fs::remove_dir_all(&dir).ok();
+
+        // Reflect wrap, a negative direction and the boundary weights and
+        // smoothing reach the packet unchanged.
+        let mut refl = settings();
+        refl.warp_rgb = true;
+        refl.warp_amount = 1.0;
+        refl.warp_weights = [4.0, 0.0, 0.25];
+        refl.warp_direction = -45.0;
+        refl.warp_smoothing = 0.0;
+        refl.warp_wrap = "reflect".into();
+        let dir = temp_dir("pfx-warp-reflect");
+        let packet = build_packet(&[cube()], &refl, &dir).expect("build");
+        let scene = scene_json(&packet);
+        let warp = item_of(&scene, "WarpRgb");
+        assert_eq!(warp["channels"]["amount"]["v"], 1.0);
+        assert_eq!(warp["channels"]["warpRed"]["v"], 4.0);
+        assert_eq!(warp["channels"]["warpGreen"]["v"], 0.0);
+        assert_eq!(warp["channels"]["warpBlue"]["v"], 0.25);
+        assert_eq!(warp["channels"]["direction"]["v"], -45.0);
+        assert_eq!(warp["channels"]["smoothing"]["v"], 0.0);
+        assert_eq!(warp["channels"]["wrap"]["v"], "reflect");
         fs::remove_dir_all(&dir).ok();
     }
 

@@ -338,6 +338,48 @@ void clamp_layer(std::vector<float>* img, double max_value) {
   for (float& v : *img) v = float(std::max(0.0, std::min(max_value, double(v))));
 }
 
+// Shared per-pixel part of the Warp RGB offset: the gradient direction
+// (unit vector) and the distance a channel with weight 1 moves. The layer
+// computes this once per pixel and scales it by each channel's weight, so
+// the three channels do not repeat sqrt/atan2/cos/sin.
+bool warp_rgb_base_offset(double grad_x, double grad_y, double amount,
+                          double direction_deg, double extent_px,
+                          double* ux, double* uy, double* dist) {
+  if (!ux || !uy || !dist) return false;
+  *ux = 0.0;
+  *uy = 0.0;
+  *dist = 0.0;
+  if (!std::isfinite(grad_x) || !std::isfinite(grad_y) ||
+      !std::isfinite(amount) || !std::isfinite(direction_deg) ||
+      !std::isfinite(extent_px) || !(extent_px > 0.0)) {
+    return false;
+  }
+  const double clamped_amount = std::max(0.0, std::min(1.0, amount));
+  if (!(clamped_amount > 0.0)) return false;
+  const double magnitude = std::sqrt(grad_x * grad_x + grad_y * grad_y);
+  if (!(magnitude > 0.0)) return false;
+  // Film-relative displacement (see post.h): magnitude * extent is the
+  // luminance change across the whole film, so the same picture warps the
+  // same fraction of the frame at any resolution.
+  const double across = magnitude * extent_px;
+  const double d = extent_px *
+                   std::min(kWarpMaxDisplacementFrac,
+                            kWarpGradientScaleFrac * across) *
+                   clamped_amount;
+  if (!(d > 0.0)) return false;
+  const double pi = 3.14159265358979323846;
+  const double angle = std::atan2(grad_y, grad_x) + direction_deg * pi / 180.0;
+  *ux = std::cos(angle);
+  *uy = std::sin(angle);
+  *dist = d;
+  return true;
+}
+
+double warp_rgb_clamped_weight(double weight) {
+  if (!std::isfinite(weight)) return 0.0;
+  return std::max(0.0, std::min(kWarpMaxChannelWeight, weight));
+}
+
 // PFX-3 provisional Warp RGB. The displacement field is derived from the
 // luminance gradient of the current linear film; `warp_luma` holds the
 // (optionally box-smoothed) luminance plane. `scratch` becomes the unmodified
@@ -347,7 +389,9 @@ void clamp_layer(std::vector<float>* img, double max_value) {
 void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
                     const PostSettings& s) {
   if (!s.warp_rgb || !(s.warp_amount > 0.0) || w < 2 || h < 2) return;
-  const double weights[3] = {s.warp_red, s.warp_green, s.warp_blue};
+  const double weights[3] = {warp_rgb_clamped_weight(s.warp_red),
+                             warp_rgb_clamped_weight(s.warp_green),
+                             warp_rgb_clamped_weight(s.warp_blue)};
   if (!(weights[0] > 0.0 || weights[1] > 0.0 || weights[2] > 0.0)) return;
   const size_t count = size_t(w) * size_t(h) * 3;
   const size_t pixels = size_t(w) * size_t(h);
@@ -422,10 +466,17 @@ void warp_rgb_layer(std::vector<float>* img, PostWorkspace* ws, int w, int h,
           0.5 * (double(luma[size_t(yp) * w + x]) -
                  double(luma[size_t(ym) * w + x]));
       const size_t i = (size_t(y) * w + x) * 3;
+      double ux = 0.0, uy = 0.0, base = 0.0;
+      const bool has_field =
+          warp_rgb_base_offset(gx, gy, s.warp_amount, s.warp_direction,
+                               extent_px, &ux, &uy, &base);
       for (int c = 0; c < 3; ++c) {
-        double dx = 0.0, dy = 0.0;
-        warp_rgb_offset(gx, gy, s.warp_amount, weights[c], s.warp_direction,
-                        extent_px, &dx, &dy);
+        if (!has_field || !(weights[c] > 0.0)) {
+          (*img)[i + c] = src[i + c];
+          continue;
+        }
+        const double dx = ux * base * weights[c];
+        const double dy = uy * base * weights[c];
         if (dx == 0.0 && dy == 0.0) {
           (*img)[i + c] = src[i + c];
         } else {
@@ -1474,8 +1525,13 @@ double warp_wrap_coordinate(double v, int limit, WarpWrap wrap) {
   if (!std::isfinite(v)) return 0.0;
   if (wrap == WarpWrap::Clamp) return std::max(0.0, std::min(span, v));
   if (wrap == WarpWrap::Repeat) {
-    double r = std::fmod(v, span);
-    if (r < 0.0) r += span;
+    // Pixel centres tile with period `limit`: centre `limit - 1` is the
+    // last pixel of a tile (sampling it must return that pixel), and the
+    // seam sits half a pixel past it. The span period mapped the last
+    // centre onto the first pixel.
+    const double period = double(limit);
+    double r = std::fmod(v, period);
+    if (r < 0.0) r += period;
     return r;
   }
   const double period = 2.0 * span;
@@ -1491,31 +1547,15 @@ void warp_rgb_offset(double grad_x, double grad_y, double amount,
   if (!dx || !dy) return;
   *dx = 0.0;
   *dy = 0.0;
-  if (!std::isfinite(grad_x) || !std::isfinite(grad_y) ||
-      !std::isfinite(amount) || !std::isfinite(channel_weight) ||
-      !std::isfinite(direction_deg) || !std::isfinite(extent_px) ||
-      !(extent_px > 0.0)) {
+  const double weight = warp_rgb_clamped_weight(channel_weight);
+  if (!(weight > 0.0)) return;
+  double ux = 0.0, uy = 0.0, base = 0.0;
+  if (!warp_rgb_base_offset(grad_x, grad_y, amount, direction_deg, extent_px,
+                            &ux, &uy, &base)) {
     return;
   }
-  const double scale =
-      std::max(0.0, std::min(1.0, amount)) *
-      std::max(0.0, std::min(kWarpMaxChannelWeight, channel_weight));
-  if (!(scale > 0.0)) return;
-  const double magnitude = std::sqrt(grad_x * grad_x + grad_y * grad_y);
-  if (!(magnitude > 0.0)) return;
-  // Film-relative displacement (see post.h): magnitude * extent is the
-  // luminance change across the whole film, so the same picture warps the
-  // same fraction of the frame at any resolution.
-  const double across = magnitude * extent_px;
-  const double dist = extent_px *
-                      std::min(kWarpMaxDisplacementFrac,
-                               kWarpGradientScaleFrac * across) *
-                      scale;
-  if (!(dist > 0.0)) return;
-  const double pi = 3.14159265358979323846;
-  const double angle = std::atan2(grad_y, grad_x) + direction_deg * pi / 180.0;
-  *dx = std::cos(angle) * dist;
-  *dy = std::sin(angle) * dist;
+  *dx = ux * base * weight;
+  *dy = uy * base * weight;
 }
 
 double warp_sample_channel(const float* src, int w, int h, double x, double y,
@@ -1525,8 +1565,11 @@ double warp_sample_channel(const float* src, int w, int h, double x, double y,
   const double cy = warp_wrap_coordinate(y, h, wrap);
   const int x0 = std::max(0, std::min(w - 1, int(std::floor(cx))));
   const int y0 = std::max(0, std::min(h - 1, int(std::floor(cy))));
-  const int x1 = std::min(w - 1, x0 + 1);
-  const int y1 = std::min(h - 1, y0 + 1);
+  // Under repeat the bilinear cell crossing a tile seam blends the last
+  // pixel with the first; clamp and reflect already fold the coordinate
+  // into the frame, so their clamped neighbour is the mirror/cap itself.
+  const int x1 = wrap == WarpWrap::Repeat ? (x0 + 1) % w : std::min(w - 1, x0 + 1);
+  const int y1 = wrap == WarpWrap::Repeat ? (y0 + 1) % h : std::min(h - 1, y0 + 1);
   const double fx = cx - double(x0);
   const double fy = cy - double(y0);
   const double a = src[(size_t(y0) * w + x0) * 3 + channel];
@@ -2264,16 +2307,16 @@ bool build_post_settings(const Scene& scene, PostSettings* out, std::string* err
         return false;
       }
       out->warp_rgb = true;
-      if (!read_range(scene, item, "amount", 0.0, 0.0, kWarpMaxAmount,
-                      &out->warp_amount, err))
+      if (!read_range(scene, item, "amount", kWarpDefaultAmount, 0.0,
+                      kWarpMaxAmount, &out->warp_amount, err))
         return false;
-      if (!read_range(scene, item, "warpRed", 1.0, 0.0,
+      if (!read_range(scene, item, "warpRed", kWarpDefaultRed, 0.0,
                       kWarpMaxChannelWeight, &out->warp_red, err))
         return false;
-      if (!read_range(scene, item, "warpGreen", 1.0, 0.0,
+      if (!read_range(scene, item, "warpGreen", kWarpDefaultGreen, 0.0,
                       kWarpMaxChannelWeight, &out->warp_green, err))
         return false;
-      if (!read_range(scene, item, "warpBlue", 1.0, 0.0,
+      if (!read_range(scene, item, "warpBlue", kWarpDefaultBlue, 0.0,
                       kWarpMaxChannelWeight, &out->warp_blue, err))
         return false;
       if (!read_range(scene, item, "direction", 0.0,

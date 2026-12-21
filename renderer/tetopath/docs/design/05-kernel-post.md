@@ -95,7 +95,7 @@ Validation is loud, matching the material-plan honesty contract:
 | `Blur` | `enabled`, `sigma`, `maxRadius` | on, 0.0 / 0 | 0..64 / 0..128 | separable Gaussian on linear light, fixed 3·sigma support, `0` radius = auto (PC1) |
 | `Bloom` | `enabled`, `power`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / pair below / (1,1,1) | 0..1 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | quarter-res mip pyramid, power-normalized accumulate, optional rainbow tint (PF2); `tint` multiplies the glow colour (white is neutral, PFX-6) |
 | `Glare` | `enabled`, `power`, `rayAmount`, `angle`, `angleBlur`, `spreadStart`, `spreadEnd`, `spectralIntensity`, `spectralShift`, `minBrightness`, `scaleWithFilmSize`, `tint` | on, 0.0 / 5 / 0° / 4° / pair below / (1,1,1) | 0..1 / 1..64 / any / 0..180 / > 0 / 0..1 / any / ≥ 0 / bool / each ≥ 0 | half-circle streak rays on the shared mip ladder, fan width, power-normalized accumulate (PF3); `tint` multiplies the streak colour (PFX-6) |
-| `WarpRgb` | `enabled`, `amount`, `warpRed`, `warpGreen`, `warpBlue`, `direction`, `smoothing`, `wrap` | on, 0.0 / 1,1,1 / 0° / 1.0 / `clamp` | 0..1 / each 0..4 / -360..360 / 0..64 / clamp\|repeat\|reflect | provisional clean-room channel warp after Clamp before Blur; luminance-gradient displacement, bilinear sample (§10, PFX-3) |
+| `WarpRgb` | `enabled`, `amount`, `warpRed`, `warpGreen`, `warpBlue`, `direction`, `smoothing`, `wrap` | on, 0.25 / 0.5,1,1.5 / 0° / 1.0 / `clamp` | 0..1 / each 0..4 / -360..360 / 0..64 / clamp\|repeat\|reflect | provisional clean-room channel warp after Clamp before Blur; luminance-gradient displacement, bilinear sample (§10, PFX-3) |
 | `ChromaAberration` | `enabled`, `amount`, `mask` | on, 0.10 / 1.0 | 0..1 / 0..1 | radial R/B separation, bilinear; normalized split (PF1), per-pixel mask input with a uniform fallback (PF5) |
 | `Vignette` | `enabled`, `strength` | on, 0.0 | 0..1 | radial gain after CA, before tonemap; smoothstep falloff, gain floored at 1/255 (PF7) |
 | `Sharpen` | `enabled`, `amount`, `sigma`, `threshold` | on, 0.0 / 1.0 / 0.0 | 0..1 / 0.01..64 / ≥ 0 | unsharp mask after Vignette, threshold gates the detail term (PC1) |
@@ -555,8 +555,8 @@ to true. Channels:
 
 | Channel | Default | Accepted | Meaning |
 |---|---|---|---|
-| `amount` | 0.0 | 0..1 (`kWarpMaxAmount`) | Overall warp scale. 0 is the identity. |
-| `warpRed`, `warpGreen`, `warpBlue` | 1.0 each | 0..4 (`kWarpMaxChannelWeight`) | Per-channel displacement multiplier. All three 0 is the identity; 0 leaves that channel unwarped. |
+| `amount` | 0.25 | 0..1 (`kWarpMaxAmount`) | Overall warp scale. 0 is the identity. |
+| `warpRed`, `warpGreen`, `warpBlue` | 0.5, 1.0, 1.5 | 0..4 (`kWarpMaxChannelWeight`) | Per-channel displacement multiplier. All three 0 is the identity; 0 leaves that channel unwarped. |
 | `direction` | 0° | -360..360 (`kWarpMaxDirectionDegrees`) | Turns the gradient push, degrees counter-clockwise from +x. |
 | `smoothing` | 1.0 px | 0..64 (`kWarpMaxSmoothingPx`) | Square box-smoothing radius on the luminance plane; 0 uses the raw luminance. A positive value rounds to at least 1 px. |
 | `wrap` | `"clamp"` | `clamp`, `repeat`, `reflect` | Sampling rule outside the film. |
@@ -586,8 +586,10 @@ input), so the warp field is derived from the film itself:
    source pixel exactly.
 5. Each channel is sampled at `(x + dx, y + dy)` from the unmodified source
    film with bilinear interpolation and the wrap rule: `clamp` clamps to the
-   edge, `repeat` wraps modulo the span `limit − 1`, `reflect` mirrors over a
-   `2·(limit − 1)` period. The unmodified RGB source lives in
+   edge, `repeat` tiles pixel centres modulo `limit` (so a sample landing
+   exactly on the last pixel centre returns that pixel, and a bilinear cell
+   crossing the seam blends the last pixel with the first), `reflect`
+   mirrors over a `2·(limit − 1)` period. The unmodified RGB source lives in
    `PostWorkspace::scratch`; the luma planes live in `warp_luma` and
    `spatial_tmp`, all reserved before the frame so a steady-state publish
    allocates nothing.

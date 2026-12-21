@@ -438,12 +438,16 @@ pub struct WarpRgb {
 
 impl Default for WarpRgb {
     fn default() -> Self {
+        // A visible preset for the first time the switch is turned on:
+        // blue is pushed furthest, red least, so the channels separate
+        // like a lens fringe. The layer still starts switched off, so
+        // default scenes and packets are unchanged.
         Self {
             enabled: false,
-            amount: 0.0,
-            warp_red: 1.0,
+            amount: 0.25,
+            warp_red: 0.5,
             warp_green: 1.0,
-            warp_blue: 1.0,
+            warp_blue: 1.5,
             direction: 0.0,
             smoothing: 1.0,
             wrap: WarpWrap::Clamp,

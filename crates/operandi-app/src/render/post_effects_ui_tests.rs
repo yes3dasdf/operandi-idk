@@ -328,7 +328,7 @@ fn hot_pixels_clamp_and_warp_edit_undo_and_reopen() {
     assert!(!a.editor.scene.render.post.warp_rgb.enabled);
     assert_eq!(a.editor.scene.render.post.hot_pixels.threshold, 4.0);
     assert_eq!(a.editor.scene.render.post.clamp.max, 8.0);
-    assert_eq!(a.editor.scene.render.post.warp_rgb.amount, 0.0);
+    assert_eq!(a.editor.scene.render.post.warp_rgb.amount, 0.25);
 
     // Enable Hot Pixels and edit its threshold.
     let rects = post_rects(&mut a, &ctx);
@@ -360,9 +360,15 @@ fn hot_pixels_clamp_and_warp_edit_undo_and_reopen() {
     let rects = post_rects(&mut a, &ctx);
     click_at(&mut a, &ctx, rects["Warp RGB"].center());
     assert!(a.editor.scene.render.post.warp_rgb.enabled);
+    // Switching it on starts visible and channel-separated.
+    assert_eq!(a.editor.scene.render.post.warp_rgb.amount, 0.25);
+    assert_eq!(
+        a.editor.scene.render.post.warp_rgb.channel_weights(),
+        [0.5, 1.0, 1.5]
+    );
     for (key, before, want) in [
-        ("Warp Amount", 0.0, 0.0),
-        ("Warp Red", 1.0, 1.0),
+        ("Warp Amount", 0.25, 0.25),
+        ("Warp Red", 0.5, 0.5),
         ("Warp Direction", 0.0, 0.0),
         ("Warp Smoothing", 1.0, 1.0),
     ] {

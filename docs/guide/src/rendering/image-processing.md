@@ -29,13 +29,13 @@ Caps linear values at **Max**, so stray values above it cannot reach the later l
 
 ### Warp RGB
 
-A provisional Operandi layer (not a port of another application's effect): it displaces each colour channel along the smoothed luminance gradient of the picture. The film itself supplies the warp field, so a bright edge pushes its channels sideways; separate **Red**, **Green** and **Blue** weights let the channels pull apart, giving a colour fringe like a lens aberration. The displacement is a share of the film's long side, so the same picture warps the same way at any render size, soft gradients included. It renders on the next render, and the Preview shows it as that render accumulates. **Amount** 0 or all three channel weights 0 is the exact identity, and the rows below the checkbox grey out while **Warp RGB** is off.
+A provisional Operandi layer (not a port of another application's effect): it displaces each colour channel along the smoothed luminance gradient of the picture. The film itself supplies the warp field, so a bright edge pushes its channels sideways; separate **Red**, **Green** and **Blue** weights pull the channels apart, giving a colour fringe like a lens aberration. Switched on, it starts at a visible preset (Amount 25 %, Red 0.5, Green 1, Blue 1.5); raise **Amount** or spread the weights for a stronger split. The displacement is a share of the film's long side, so the same picture warps the same way at any render size, soft gradients included. It renders on the next render, and the Preview shows it as that render accumulates. **Amount** 0 or all three channel weights 0 is the exact identity, and the rows below the checkbox grey out while **Warp RGB** is off.
 
 | Name | What it does | Default |
 |---|---|---|
 | **Warp RGB** | Turns the warp on. | Off |
-| **Amount** | Overall displacement scale, 0 to 100 %. | 0 % |
-| **Red**, **Green**, **Blue** | Per-channel displacement multipliers, 0 to 4. 0 leaves that channel unwarped. | 1 |
+| **Amount** | Overall displacement scale, 0 to 100 %. | 25 % |
+| **Red**, **Green**, **Blue** | Per-channel displacement multipliers, 0 to 4. 0 leaves that channel unwarped. | 0.5, 1, 1.5 |
 | **Direction** | Turns the gradient push direction, in degrees. | 0 ° |
 | **Smoothing** | Box smoothing of the luminance gradient in pixels; 0 uses the raw gradient. | 1 |
 | **Wrap** | How samples outside the film are wrapped: **Clamp**, **Repeat** or **Reflect**. | Clamp |
@@ -186,7 +186,7 @@ Render again (or let the Preview re-render) to see the change: Bloom renders ins
 - **Tints.** **Bloom Tint** and **Glare Tint** are linear colour multipliers for the glow and streaks; white keeps each light's own colour.
 - **Greyed rows.** Each layer's child rows grey out with a reason while its switch is off. **Blur Sigma** 0 greys **Max Radius**; **Sharpen Amount** 0 greys **Sigma** and **Threshold**; **Fog Density** 0 greys its distance and height rows; **White Balance Mode** greys the row that belongs to the other mode. A live tool never greys post rows.
 - **LUT errors.** A missing or malformed `.cube` file, or an enabled LUT with no file, is reported by name in the render status instead of being silently treated as the identity.
-- **From a script.** `render_settings_set` takes `bloom`, `bloom_threshold`, `bloom_intensity`, `bloom_radius`, `bloom_tint`, `glare`, `glare_threshold`, `glare_intensity`, `glare_streaks`, `glare_angle`, `glare_length`, `glare_tint`, `lens_flare`, `lens_flare_threshold`, `lens_flare_strength` and `lens_flare_extent`, and `render_settings_get` reports them. Intensities, Radius, Length and Strength are fractions there (0.5 is 50 %), the angle is in radians, and tints are linear colours. The newer layers (Hot Pixels, Clamp, Warp RGB, LUT, curve points, Bloom/Glare extras and the denoise method knobs) are edited in the panel and saved with the scene.
+- **From a script.** `render_settings_set` takes `bloom`, `bloom_threshold`, `bloom_intensity`, `bloom_radius`, `bloom_tint`, `glare`, `glare_threshold`, `glare_intensity`, `glare_streaks`, `glare_angle`, `glare_length`, `glare_tint`, `lens_flare`, `lens_flare_threshold`, `lens_flare_strength`, `lens_flare_extent`, `warp_rgb`, `warp_amount`, `warp_red`, `warp_green`, `warp_blue`, `warp_direction`, `warp_smoothing` and `warp_wrap`, and `render_settings_get` reports them. Intensities, Radius, Length, Strength and Warp Amount are fractions there (0.5 is 50 %), the angles (`glare_angle`, `warp_direction`) are in radians, `warp_wrap` is Clamp, Repeat or Reflect, and tints are linear colours. The newer layers (Hot Pixels, Clamp, LUT, curve points, Bloom/Glare extras and the denoise method knobs) are edited in the panel and saved with the scene.
 
 ## Related
 

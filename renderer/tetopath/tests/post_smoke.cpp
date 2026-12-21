@@ -2135,10 +2135,14 @@ int main() {
        "PFX-3: clamp maps below-range to 0");
     ok(warp_wrap_coordinate(10.0, 5, WarpWrap::Clamp) == 4.0,
        "PFX-3: clamp maps above-range to span");
-    ok(near(warp_wrap_coordinate(5.0, 5, WarpWrap::Repeat), 1.0, 1e-12),
-       "PFX-3: repeat wraps past the span");
-    ok(near(warp_wrap_coordinate(-1.0, 5, WarpWrap::Repeat), 3.0, 1e-12),
-       "PFX-3: repeat wraps negative coordinates");
+    ok(near(warp_wrap_coordinate(5.0, 5, WarpWrap::Repeat), 0.0, 1e-12),
+       "PFX-3: repeat wraps past the last pixel centre into the next tile");
+    ok(near(warp_wrap_coordinate(-1.0, 5, WarpWrap::Repeat), 4.0, 1e-12),
+       "PFX-3: repeat wraps negative coordinates to the last pixel centre");
+    ok(near(warp_wrap_coordinate(4.0, 5, WarpWrap::Repeat), 4.0, 1e-12),
+       "PFX-3: repeat leaves the last pixel centre in place");
+    ok(near(warp_wrap_coordinate(2.0, 5, WarpWrap::Repeat), 2.0, 1e-12),
+       "PFX-3: repeat leaves an interior pixel centre in place");
     ok(near(warp_wrap_coordinate(5.0, 5, WarpWrap::Reflect), 3.0, 1e-12),
        "PFX-3: reflect mirrors past the span");
     ok(near(warp_wrap_coordinate(-1.0, 5, WarpWrap::Reflect), 1.0, 1e-12),
@@ -2164,6 +2168,18 @@ int main() {
     warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 90.0, 100.0, &dx, &dy);
     ok(near(dx, 0.0, 1e-9) && near(dy, 100.0 * kWarpMaxDisplacementFrac, 1e-9),
        "PFX-3: a 90 degree direction turns the push toward +y");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, -90.0, 100.0, &dx, &dy);
+    ok(near(dx, 0.0, 1e-9) && near(dy, -100.0 * kWarpMaxDisplacementFrac, 1e-9),
+       "PFX-3: a -90 degree direction turns the push toward -y");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 180.0, 100.0, &dx, &dy);
+    ok(near(dx, -100.0 * kWarpMaxDisplacementFrac, 1e-9) && near(dy, 0.0, 1e-9),
+       "PFX-3: a 180 degree direction reverses the push");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, 360.0, 100.0, &dx, &dy);
+    ok(near(dx, 100.0 * kWarpMaxDisplacementFrac, 1e-9) && near(dy, 0.0, 1e-9),
+       "PFX-3: a 360 degree direction matches 0 degrees");
+    warp_rgb_offset(1.0, 0.0, 1.0, 1.0, -360.0, 100.0, &dx, &dy);
+    ok(near(dx, 100.0 * kWarpMaxDisplacementFrac, 1e-9) && near(dy, 0.0, 1e-9),
+       "PFX-3: a -360 degree direction matches 0 degrees");
     warp_rgb_offset(100.0, 0.0, 1.0, 1.0, 0.0, 1000.0, &dx, &dy);
     ok(near(dx, 1000.0 * kWarpMaxDisplacementFrac, 1e-12) && near(dy, 0.0, 1e-12),
        "PFX-3: gradient displacement caps at kWarpMaxDisplacementFrac of the film");
@@ -2207,11 +2223,20 @@ int main() {
             5.0, 1e-12),
        "PFX-3: clamp sampling stops at the last pixel");
     ok(near(warp_sample_channel(strip, 3, 1, 3.0, 0.0, 0, WarpWrap::Repeat),
-            3.0, 1e-12),
-       "PFX-3: repeat sampling wraps a right overshoot");
+            1.0, 1e-12),
+       "PFX-3: repeat sampling wraps a right overshoot to the first pixel");
     ok(near(warp_sample_channel(strip, 3, 1, -1.0, 0.0, 0, WarpWrap::Repeat),
+            5.0, 1e-12),
+       "PFX-3: repeat sampling wraps a left undershoot to the last pixel");
+    ok(near(warp_sample_channel(strip, 3, 1, 2.0, 0.0, 0, WarpWrap::Repeat),
+            5.0, 1e-12),
+       "PFX-3: repeat sampling at the last pixel centre returns that pixel");
+    ok(near(warp_sample_channel(strip, 3, 1, 2.5, 0.0, 0, WarpWrap::Repeat),
             3.0, 1e-12),
-       "PFX-3: repeat sampling wraps a left undershoot");
+       "PFX-3: repeat sampling blends the last pixel with the first at the seam");
+    ok(near(warp_sample_channel(strip, 3, 1, 2.0, 0.0, 0, WarpWrap::Reflect),
+            5.0, 1e-12),
+       "PFX-3: reflect sampling at the last pixel centre returns that pixel");
     ok(near(warp_sample_channel(strip, 3, 1, 3.0, 0.0, 0, WarpWrap::Reflect),
             3.0, 1e-12),
        "PFX-3: reflect sampling mirrors a right overshoot");
@@ -2252,11 +2277,23 @@ int main() {
     reindex(defaults);
     PostSettings dp;
     ok(build_post_settings(defaults, &dp, &err) && dp.warp_rgb &&
-           dp.warp_amount == 0.0 && dp.warp_red == 1.0 &&
-           dp.warp_green == 1.0 && dp.warp_blue == 1.0 &&
+           near(dp.warp_amount, kWarpDefaultAmount, 1e-12) &&
+           near(dp.warp_red, kWarpDefaultRed, 1e-12) &&
+           near(dp.warp_green, kWarpDefaultGreen, 1e-12) &&
+           near(dp.warp_blue, kWarpDefaultBlue, 1e-12) &&
            dp.warp_direction == 0.0 && near(dp.warp_smoothing, 1.0, 1e-12) &&
            dp.warp_wrap == WarpWrap::Clamp,
        "PFX-3: warp defaults match the contract");
+
+    for (double boundary : {360.0, -360.0}) {
+      Scene edge_dir = s;
+      reindex(edge_dir);
+      edge_dir.get(1)->channel("direction") = cflt(boundary);
+      PostSettings at_edge;
+      ok(build_post_settings(edge_dir, &at_edge, &err) &&
+             near(at_edge.warp_direction, boundary, 1e-12),
+         "PFX-3: a +/-360 degree direction parses at the boundary");
+    }
 
     Scene disabled = s;
     reindex(disabled);
@@ -2307,6 +2344,30 @@ int main() {
     off.display = "Linear";
     std::vector<float> plain(linear.size());
     apply_post_float(linear.data(), w, h, off, plain.data());
+
+    // The preset a scene starts with when Warp RGB is switched on: a
+    // nonzero amount and distinct channel weights, so enabling it is
+    // visible and gives the channels different displacements.
+    PostSettings preset = off;
+    preset.warp_rgb = true;
+    std::vector<float> preset_out(linear.size());
+    apply_post_float(linear.data(), w, h, preset, preset_out.data());
+    ok(preset_out != plain,
+       "PFX-3: the default preset changes the picture when enabled");
+    bool preset_changes_each_channel = true;
+    for (int y = 2; y < h - 2; ++y) {
+      for (int x = 2; x < w - 2; ++x) {
+        const size_t i = (size_t(y) * w + x) * 3;
+        preset_changes_each_channel =
+            preset_changes_each_channel && preset_out[i] != plain[i] &&
+            preset_out[i + 1] != plain[i + 1] &&
+            preset_out[i + 2] != plain[i + 2];
+      }
+    }
+    ok(preset_changes_each_channel,
+       "PFX-3: the default preset moves all three channels");
+    ok(preset.warp_red != preset.warp_blue,
+       "PFX-3: the default preset gives red and blue different weights");
 
     PostSettings warped = off;
     warped.warp_rgb = true;
@@ -2370,6 +2431,14 @@ int main() {
     apply_post_float(linear.data(), w, h, smooth, box_smooth.data());
     ok(raw_smooth != box_smooth,
        "PFX-3: smoothing changes the luminance field");
+    // A positive sub-pixel smoothing rounds to the 1 px radius, so it
+    // renders exactly like smoothing 1 (the `warped` settings above).
+    PostSettings sub_pixel = warped;
+    sub_pixel.warp_smoothing = 0.4;
+    std::vector<float> sub_out(linear.size());
+    apply_post_float(linear.data(), w, h, sub_pixel, sub_out.data());
+    ok(sub_out == out,
+       "PFX-3: sub-pixel smoothing rounds to the 1 px radius");
 
     const int ew = 8, eh = 4;
     std::vector<float> ramp(size_t(ew) * eh * 3);

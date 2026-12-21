@@ -249,7 +249,7 @@ fn pfx_new_rows_validate_their_ranges() {
     use operandi_core::post_effects::{CurvePoints, DenoiseSettings, WarpWrap};
     let mut e = Editor::default();
     let before = e.scene.render.clone();
-    let bad: [fn(&mut render_settings::RenderSettings); 18] = [
+    let bad: [fn(&mut render_settings::RenderSettings); 25] = [
         |s| s.denoise_settings.strength = 1.5,
         |s| s.post.hot_pixels.threshold = 0.0,
         |s| s.post.clamp.max = -1.0,
@@ -263,6 +263,13 @@ fn pfx_new_rows_validate_their_ranges() {
         |s| s.post.warp_rgb.direction = 400.0,
         |s| s.post.warp_rgb.smoothing = 65.0,
         |s| s.post.warp_rgb.smoothing = f64::NAN,
+        |s| s.post.warp_rgb.amount = f64::NAN,
+        |s| s.post.warp_rgb.warp_red = f64::INFINITY,
+        |s| s.post.warp_rgb.warp_green = f64::NAN,
+        |s| s.post.warp_rgb.warp_blue = -0.5,
+        |s| s.post.warp_rgb.direction = -400.0,
+        |s| s.post.warp_rgb.direction = f64::NAN,
+        |s| s.post.warp_rgb.smoothing = -1.0,
         |s| s.post.curve_points = CurvePoints(vec![[1.0, 1.0], [1.0, 2.0]]),
         |s| s.post.curve_hue = CurvePoints(vec![[400.0, 0.0]]),
         |s| s.post.bloom.spread_start = 0.5,
@@ -281,6 +288,24 @@ fn pfx_new_rows_validate_their_ranges() {
         );
         assert_eq!(e.scene.render, before, "case {i} changed the scene");
     }
+    // Warp RGB boundary values are all accepted exactly as written.
+    let mut edge = before.clone();
+    edge.post.warp_rgb.enabled = true;
+    edge.post.warp_rgb.amount = 1.0;
+    edge.post.warp_rgb.warp_red = 4.0;
+    edge.post.warp_rgb.warp_green = 0.0;
+    edge.post.warp_rgb.warp_blue = 4.0;
+    edge.post.warp_rgb.direction = -360.0;
+    edge.post.warp_rgb.smoothing = 64.0;
+    assert!(e.dispatch(Command::SetRenderSettings(edge.clone())).is_ok());
+    assert_eq!(e.scene.render.post.warp_rgb.direction, -360.0);
+    edge.post.warp_rgb.direction = 360.0;
+    edge.post.warp_rgb.smoothing = 0.0;
+    edge.post.warp_rgb.amount = 0.0;
+    assert!(e.dispatch(Command::SetRenderSettings(edge)).is_ok());
+    assert_eq!(e.scene.render.post.warp_rgb.direction, 360.0);
+    assert_eq!(e.scene.render.post.warp_rgb.smoothing, 0.0);
+
     // DenoiseSettings itself checks its strength, and every name maps
     // to tetopath's own.
     let d = DenoiseSettings::default();
@@ -301,6 +326,10 @@ fn pfx_new_rows_validate_their_ranges() {
         ]
     );
     // Warp identity conditions include off, amount 0 and all weights 0.
+    let d = operandi_core::post_effects::WarpRgb::default();
+    assert!(!d.enabled);
+    assert_eq!(d.amount, 0.25);
+    assert_eq!(d.channel_weights(), [0.5, 1.0, 1.5]);
     let mut w = operandi_core::post_effects::WarpRgb {
         enabled: true,
         amount: 1.0,

@@ -317,7 +317,7 @@ fn warp_rgb_section(ui: &mut Ui, w: &mut WarpRgb, d: &WarpRgb, note: &mut impl F
             "Warp RGB",
             &mut w.enabled,
             d.enabled,
-            "Provisional: displace each colour channel along the film's luminance gradient (tetopath post: applies on render)",
+            "Provisional: displace each colour channel along the film's luminance gradient (tetopath post: applies on render). Switched on, it starts at a subtle channel-separated fringe",
         ));
         ui.gated_ui(
             crate::unavailable::unless(w.enabled, "Warp RGB is off"),
@@ -396,7 +396,7 @@ fn warp_rgb_section(ui: &mut Ui, w: &mut WarpRgb, d: &WarpRgb, note: &mut impl F
         );
         rows::note(
             ui,
-            "Warp RGB is a provisional Operandi layer derived from the film itself;              it renders through tetopath on the next render, not on this picture.",
+            "Warp RGB is a provisional Operandi layer derived from the film itself; it renders through tetopath on the next render, not on this picture.",
         );
     });
 }
