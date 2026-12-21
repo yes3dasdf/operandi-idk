@@ -33,3 +33,21 @@ local-samples/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Large generated binaries, archives and package outputs; never commit these.
+*.a
+*.dll
+*.dmg
+*.dylib
+*.lib
+*.metallib
+*.o
+*.opkit
+*.pkg
+*.so
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.tgz
+*.zip
+*.app/

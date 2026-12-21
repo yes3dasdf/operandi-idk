@@ -11,6 +11,11 @@ build_log.txt
 third_party/MaterialX/
 third_party/oidn/
 third_party/oidn-*/
+third_party/oidn*.tar.*
+
+# Local renderer install and standalone app output
+install/
+build/*.app/
 
 # Python
 __pycache__/
