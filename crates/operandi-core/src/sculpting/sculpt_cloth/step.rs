@@ -207,6 +207,8 @@ pub struct ClothStroke {
     settings: ClothSettings,
     initial_center: DVec3,
     initial_radius: f64,
+    /// Sorted unique points touched by the last `apply_step` (both passes).
+    touched: Vec<u32>,
 }
 
 impl ClothStroke {
@@ -267,6 +269,7 @@ impl ClothStroke {
             settings: *settings,
             initial_center: press.center,
             initial_radius: press.radius,
+            touched: Vec::new(),
         })
     }
 
@@ -280,9 +283,21 @@ impl ClothStroke {
         self.mirror
     }
 
+    /// Replaces the simulation's live world positions, e.g. with the
+    /// exact mirror-averaged points after a symmetry step (CB-3).
+    pub fn store_world_positions(&mut self, world: &[DVec3]) -> Result<()> {
+        self.sim.store_positions(world)
+    }
+
     /// Live world positions.
     pub fn world_positions(&self) -> &[DVec3] {
         self.sim.positions()
+    }
+
+    /// Sorted unique points that took part in the last `apply_step`
+    /// (across every symmetry pass).
+    pub fn touched_points(&self) -> &[u32] {
+        &self.touched
     }
 
     /// Live positions converted back to the target mesh's local space.
@@ -314,6 +329,7 @@ impl ClothStroke {
     /// Invalid input leaves the simulation unchanged.
     pub fn apply_step(&mut self, step: &ClothStep) -> Result<()> {
         step.validate()?;
+        self.touched.clear();
         for pass in 0..self.mirror.passes() {
             let mirrored = pass == 1;
             let pass_step = if mirrored {
@@ -323,6 +339,8 @@ impl ClothStroke {
             };
             self.apply_pass(&pass_step, mirrored);
         }
+        self.touched.sort_unstable();
+        self.touched.dedup();
         Ok(())
     }
 
@@ -374,6 +392,7 @@ impl ClothStroke {
         };
         apply_brush_forces(&mut self.sim, step, gravity);
         self.sim.finish_step();
+        self.touched.extend_from_slice(self.sim.step_points());
     }
 }
 

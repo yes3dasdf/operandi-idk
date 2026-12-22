@@ -15,6 +15,11 @@ use operandi_core::sculpt::{
     BrushSettings, Dab, DensityMode, NormalMode, OffsetMode, SmoothMode, Stroke as SculptStroke,
     StrokeSetup, TipKind, TipShape,
 };
+use operandi_core::sculpt_cloth::{
+    ClothDeform, ClothForceFalloff, ClothSettings, ClothSimArea,
+    force::{ClothStep, brush_plane, falloff_plane},
+    step::ClothSpacing,
+};
 use operandi_core::{SculptBrush, SculptSettings};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +33,13 @@ pub(crate) const STRENGTH_RATE: f64 = 0.005;
 const CLICK_SLOP: f32 = 3.;
 /// Most dabs one pointer move may lay (a tiny step and a huge flick).
 const MAX_DABS_PER_MOVE: usize = 4000;
+/// Segments in a projected Cloth limit ring (CB-3 cursor).
+const CLOTH_RING_SEGMENTS: usize = 48;
+/// Dash and gap lengths for the Cloth simulation falloff ring, in pixels.
+const CLOTH_RING_DASH: f32 = 4.;
+const CLOTH_RING_GAP: f32 = 3.;
+/// Plane falloff preview lines, as a share of the brush radius.
+const CLOTH_PLANE_PREVIEW: f64 = 0.45;
 
 /// The toolbox icon of `brush` (batches 12, 16 and 17).
 pub(crate) fn brush_icon(brush: SculptBrush) -> icons::Icon {
@@ -47,6 +59,8 @@ pub(crate) fn brush_icon(brush: SculptBrush) -> icons::Icon {
         SculptBrush::Emboss => icons::Icon::SculptEmboss,
         SculptBrush::Attenuate => icons::Icon::SculptAttenuate,
         SculptBrush::Spin => icons::Icon::SculptSpin,
+        // CB-3 placeholder: CB-4 adds the studio-rendered `SculptCloth`.
+        SculptBrush::Cloth => icons::Icon::Sculpt,
         SculptBrush::VmPaint => icons::Icon::VmapPaint,
         SculptBrush::VmSmooth => icons::Icon::VmapSmooth,
         SculptBrush::VmScaleDown => icons::Icon::VmapScaleDown,
@@ -73,6 +87,7 @@ pub(crate) fn action(brush: SculptBrush) -> &'static str {
         SculptBrush::Emboss => "Sculpt Emboss",
         SculptBrush::Attenuate => "Sculpt Attenuate",
         SculptBrush::Spin => "Sculpt Spin",
+        SculptBrush::Cloth => "Sculpt Cloth",
         SculptBrush::VmPaint => "Vertex Map Paint",
         SculptBrush::VmSmooth => "Vertex Map Smooth",
         SculptBrush::VmScaleDown => "Vertex Map Scale Down",
@@ -100,6 +115,7 @@ pub(crate) fn title(brush: SculptBrush) -> &'static str {
         SculptBrush::Emboss => "Sculpt: Emboss",
         SculptBrush::Attenuate => "Sculpt: Attenuate",
         SculptBrush::Spin => "Sculpt: Spin",
+        SculptBrush::Cloth => "Sculpt: Cloth",
         SculptBrush::VmPaint => "Vertex Map: Paint",
         SculptBrush::VmSmooth => "Vertex Map: Smooth",
         SculptBrush::VmScaleDown => "Vertex Map: Scale Down",
@@ -134,8 +150,16 @@ pub(crate) struct LiveStroke {
     last: Option<(Pos2, DVec3, DVec3)>,
     /// Pointer travel since the last dab, in pixels.
     carry: f64,
-    /// Move: the grab point at the press.
+    /// Move's grab point, and Cloth's simulation centre at the press.
     anchor: DVec3,
+    /// Cloth: pointer-travel gate for steps (one per 10 px, CB-3).
+    cloth_spacing: ClothSpacing,
+    /// Cloth: cursor centre of the previous step (Drag's force direction).
+    cloth_last_center: DVec3,
+    /// Cloth: world radius at the press (the LOCAL limit's base).
+    cloth_press_radius: f64,
+    /// Cloth: raw grab delta of the last simulation step (plane preview).
+    cloth_grab_delta: DVec3,
     /// The brush radius in metres when Auto Scale fixes it.
     fixed_radius: Option<f64>,
     /// Pen pressure (0..1, after the curve) at the last dab; dabs between
@@ -153,6 +177,11 @@ pub(crate) struct LiveStroke {
 const MIN_PRESSURE_SIZE: f64 = 0.05;
 
 impl LiveStroke {
+    /// True when the stroke is the Cloth brush (Esc cancels it, CB-3).
+    pub(crate) fn is_cloth(&self) -> bool {
+        self.stroke.acting() == SculptBrush::Cloth
+    }
+
     /// What `pressure` does to the brush radius: nothing unless Pressure
     /// Sets Brush Size is on.
     fn size_factor(&self, pressure: f64) -> f64 {
@@ -295,6 +324,8 @@ pub(crate) enum Row {
 /// Jason's "match", SI-Q3).
 const IMAGE_ONLY: &str = "Image sculpting isn't in Operandi yet";
 
+/// Inflate's form rows (SI §2: one block with dividers).
+
 /// The rows of a brush's form, in order (SCT-12..48, SI-10..24): the brush
 /// section and the Stroke section (empty: the Stroke rows sit in the brush
 /// section after a divider).
@@ -399,6 +430,9 @@ pub(crate) fn toolbox_rows(brush: SculptBrush) -> (Vec<Row>, Vec<Row>) {
             ],
             vec![],
         ),
+        // CB-3: a working Cloth brush before CB-4 adds its own rows and
+        // toolbox button; strength uses Offset Amount (middle-drag).
+        SculptBrush::Cloth => (vec![SculptMode, Divider, OffsetAmount], vec![]),
         // VMT-03: the Vertex Map Tools' forms (Erase has none, and they
         // have no locks).
         SculptBrush::VmPaint
@@ -1118,6 +1152,14 @@ impl Operandi {
     }
 
     fn sculpt_hint(&self, brush: SculptBrush) -> String {
+        if brush == SculptBrush::Cloth {
+            // Cloth has no Shift smoothing (CB-3).
+            return format!(
+                "{} · Drag on a mesh: sculpt · Ctrl: {} · Right-drag: size · Middle-drag: strength",
+                title(brush),
+                brush.ctrl_effect()
+            );
+        }
         format!(
             "{} · Drag on a mesh: sculpt · Ctrl: {} · Shift: smooth · Right-drag: size · Middle-drag: strength",
             title(brush),
@@ -1299,13 +1341,23 @@ impl Operandi {
         } else {
             ""
         };
-        let tip = format!(
-            "{} · {} · {binding}\n{}\nCtrl: {} · Shift: smooth{more}",
-            brush.label(),
-            brush.command(),
-            brush.description(),
-            brush.ctrl_effect()
-        );
+        let tip = if brush == SculptBrush::Cloth {
+            format!(
+                "{} · {} · {binding}\n{}\nCtrl: {}{more}",
+                brush.label(),
+                brush.command(),
+                brush.description(),
+                brush.ctrl_effect()
+            )
+        } else {
+            format!(
+                "{} · {} · {binding}\n{}\nCtrl: {} · Shift: smooth{more}",
+                brush.label(),
+                brush.command(),
+                brush.description(),
+                brush.ctrl_effect()
+            )
+        };
         let tip = crate::ui_text::with_cut_text(&response, &tip);
         response.on_hover_text(tip);
     }
@@ -1453,6 +1505,18 @@ impl Operandi {
             (tip.size * tip.scale_reference / mpp.max(1e-12)) as f32
         } else {
             tip.size as f32
+        }
+    }
+
+    /// The brush's world radius at `p` (like `sculpt_radius`, without
+    /// setting Auto Scale's reference; for cursor-only use).
+    fn sculpt_world_radius(&self, p: DVec3, r: Rect) -> Option<f64> {
+        let (_, s) = self.sculpt.active()?;
+        let tip = &s.tip;
+        if tip.auto_scale && tip.scale_reference > 0. {
+            Some(tip.size * tip.scale_reference)
+        } else {
+            Some(tip.size * self.camera.metres_per_pixel(p, r)?)
         }
     }
 
@@ -1618,11 +1682,21 @@ impl Operandi {
             }
         }
         let fixed_radius = settings.tip.auto_scale.then_some(radius);
+        let size_factor = if self.input_preferences.pen_pressure_size {
+            pressure.clamp(MIN_PRESSURE_SIZE, 1.)
+        } else {
+            1.
+        };
+        let first_radius = radius * size_factor;
         let mut live = LiveStroke {
             stroke,
             last: Some((p, hit.point, hit.normal)),
             carry: 0.,
             anchor: hit.point,
+            cloth_spacing: ClothSpacing::press(glam::Vec2::new(p.x, p.y)),
+            cloth_last_center: hit.point,
+            cloth_press_radius: first_radius,
+            cloth_grab_delta: DVec3::ZERO,
             fixed_radius,
             pressure,
             pressure_size: self.input_preferences.pen_pressure_size,
@@ -1630,7 +1704,7 @@ impl Operandi {
         };
         let first = Dab {
             center: hit.point,
-            radius: radius * live.size_factor(pressure),
+            radius: first_radius,
             view: self.sculpt_view(hit.point),
             normal: hit.normal,
             pressure,
@@ -1653,18 +1727,17 @@ impl Operandi {
     }
 
     /// A pointer move during a stroke: dabs along the path at Interpolation
-    /// Step spacing (SC-41), or Move's grab following the pointer (SC-81).
+    /// Step spacing (SC-41), Move's grab following the pointer (SC-81), or
+    /// Cloth's spaced simulation steps (CB-3).
     pub(crate) fn sculpt_drag(&mut self, p: Pos2, r: Rect) {
         let Some(mut live) = self.sculpt.stroke.take() else {
             return;
         };
-        if live.stroke.is_grab() {
+        if live.stroke.acting().kind() == operandi_core::sculpt::BrushKind::Cloth {
+            self.cloth_drag(&mut live, p, r);
+        } else if live.stroke.is_grab() {
             // In the plane facing the camera through the grab point.
-            let (_, _, _, forward) = self.camera.basis();
-            let (origin, dir) = self.camera.ray(p, r);
-            let along = dir.dot(forward);
-            if along.abs() > 1e-9 {
-                let target = origin + dir * ((live.anchor - origin).dot(forward) / along);
+            if let Some(target) = self.pointer_on_camera_plane(p, r, live.anchor) {
                 if live.stroke.acting() == SculptBrush::Emboss {
                     // SCT-39: only the horizontal travel counts.
                     let (_, right, _, _) = self.camera.basis();
@@ -1685,6 +1758,75 @@ impl Operandi {
             return;
         }
         self.sculpt.stroke = Some(live);
+    }
+
+    /// The pointer ray's point in the camera-facing plane through `through`
+    /// (Move's grab plane, and Cloth's Grab/Snake Hook delta).
+    fn pointer_on_camera_plane(&self, p: Pos2, r: Rect, through: DVec3) -> Option<DVec3> {
+        let (_, _, _, forward) = self.camera.basis();
+        let (origin, dir) = self.camera.ray(p, r);
+        let along = dir.dot(forward);
+        (along.abs() > 1e-9).then(|| origin + dir * ((through - origin).dot(forward) / along))
+    }
+
+    /// A Cloth pointer move (CB-3): one simulation step per 10 px of
+    /// pointer travel, off-mesh moves pause, holding still does not step.
+    fn cloth_drag(&mut self, live: &mut LiveStroke, p: Pos2, r: Rect) {
+        let (origin, dir) = self.camera.ray(p, r);
+        let Some(hit) = live.stroke.pick(origin, dir) else {
+            // Off the surface: pause; the next hit re-anchors without a step.
+            live.cloth_spacing.lift();
+            live.last = None;
+            return;
+        };
+        let at = glam::Vec2::new(p.x, p.y);
+        let pressure = pen_pressure(p);
+        if live.last.is_none() {
+            live.cloth_spacing.resume(at);
+            live.cloth_last_center = hit.point;
+        }
+        if !live.cloth_spacing.needs_step(at) {
+            live.last = Some((p, hit.point, hit.normal));
+            live.pressure = pressure;
+            return;
+        }
+        let settings = live.stroke.setup().settings;
+        let radius = match live.fixed_radius {
+            Some(radius) => Some(radius),
+            None => self.sculpt_radius(hit.point, r),
+        };
+        let Some(radius) = radius else {
+            live.last = Some((p, hit.point, hit.normal));
+            return;
+        };
+        let radius = radius * live.size_factor(pressure);
+        let center = hit.point;
+        let last_center = std::mem::replace(&mut live.cloth_last_center, center);
+        let grab_delta = if matches!(
+            settings.cloth.deform_type,
+            ClothDeform::Grab | ClothDeform::SnakeHook
+        ) {
+            // Move's plane delta from the press anchor, as Move does.
+            self.pointer_on_camera_plane(p, r, live.anchor)
+                .map_or(DVec3::ZERO, |target| target - live.anchor)
+        } else {
+            center - last_center
+        };
+        let step = ClothStep {
+            center,
+            last_center,
+            view: self.sculpt_view(center),
+            normal: hit.normal,
+            radius,
+            strength: settings.offset_amount * pressure,
+            grab_delta,
+            ..ClothStep::default()
+        };
+        let _ = live.stroke.cloth_step(&step);
+        live.cloth_grab_delta = grab_delta;
+        live.cloth_spacing.step_to(at);
+        live.last = Some((p, hit.point, hit.normal));
+        live.pressure = pressure;
     }
 
     fn lay_dabs(&mut self, live: &mut LiveStroke, p: Pos2, r: Rect) {
@@ -1791,6 +1933,21 @@ impl Operandi {
         }
         live.last = Some((p, at, normal));
         live.pressure = pressure;
+    }
+
+    /// Esc during a held stroke: put the meshes back as they were at the
+    /// press and record nothing (CB-3).
+    pub(crate) fn cancel_sculpt_stroke(&mut self) -> bool {
+        let Some(live) = self.sculpt.stroke.take() else {
+            return false;
+        };
+        live.stroke.restore(&mut self.editor.scene);
+        #[cfg(feature = "painting")]
+        if !self.painting.brush.mask_lent.is_empty() {
+            self.finish_mask_stroke(None);
+        }
+        self.sculpt.adjust_at = None;
+        true
     }
 
     /// The release (or a lost pointer): the stroke becomes one undo step
@@ -1913,14 +2070,14 @@ impl Operandi {
     /// the mirrored point. During a size or strength drag the circle stays
     /// where the drag began (SC-22).
     pub(crate) fn draw_sculpt_cursor(&self, painter: &Painter, hover: Option<Pos2>, r: Rect) {
-        let Some((_, settings)) = self.sculpt.active() else {
+        let Some((brush, active)) = self.sculpt.active() else {
             return;
         };
-        let color = palette::tweak_range();
-        let ring = Stroke::new(1.5_f32, color);
-        let faint = Stroke::new(1_f32, color.gamma_multiply(0.45));
+        let settings = *active;
+        let default_color = palette::tweak_range();
         if let Some(at) = self.sculpt.adjust_at {
             let px = settings.tip.size as f32;
+            let ring = Stroke::new(1.5_f32, default_color);
             painter.circle_stroke(at, px, ring);
             if matches!(
                 self.navigation.as_ref().map(|g| &g.kind),
@@ -1931,7 +2088,7 @@ impl Operandi {
                     Align2::LEFT_CENTER,
                     format!("{:.0} %", settings.offset_amount * 100.),
                     FontId::proportional(12.),
-                    color,
+                    default_color,
                 );
             }
             return;
@@ -1950,6 +2107,12 @@ impl Operandi {
         let Some(hit) = hit else {
             return;
         };
+        // CB-3: Cloth turns its cursor and limit rings red when the pointer
+        // leaves a LOCAL simulation area.
+        let cloth_color = self.sculpt_cloth_cursor_color(brush, hit);
+        let color = cloth_color.unwrap_or(default_color);
+        let ring = Stroke::new(1.5_f32, color);
+        let faint = Stroke::new(1_f32, color.gamma_multiply(0.45));
         let mut px = self.sculpt_radius_px(hit.point, r);
         // SC-45: with Pressure Sets Brush Size the ring follows the pen
         // while drawing.
@@ -1968,6 +2131,9 @@ impl Operandi {
             self.camera.project(hit.point + hit.normal * length, r),
         ) {
             painter.line_segment([a, b], ring);
+        }
+        if brush == SculptBrush::Cloth {
+            self.draw_cloth_cursor(painter, r, hit, settings.cloth, default_color);
         }
         // SC-71: the mirrored circle, through the hit mesh's own plane.
         let symmetry = self.editor.active_symmetry();
@@ -1995,6 +2161,189 @@ impl Operandi {
                     px * (main / here.max(1e-12)) as f32
                 };
                 painter.circle_stroke(q, mpx, Stroke::new(1.5_f32, palette::mirror_selection()));
+            }
+        }
+    }
+
+    /// The Cloth cursor colour: red when a live LOCAL stroke's pointer is
+    /// outside its simulation limit, else `None` (normal cursor colour).
+    fn sculpt_cloth_cursor_color(&self, brush: SculptBrush, hit: Hover) -> Option<Color32> {
+        if brush != SculptBrush::Cloth {
+            return None;
+        }
+        let live = self
+            .sculpt
+            .stroke
+            .as_ref()
+            .filter(|l| l.stroke.acting() == SculptBrush::Cloth)?;
+        let cloth = live.stroke.setup().settings.cloth;
+        if cloth.simulation_area != ClothSimArea::Local {
+            return None;
+        }
+        let radius = live.cloth_press_radius;
+        if !(radius.is_finite() && radius > 0.) {
+            return None;
+        }
+        let limit = radius * (1. + cloth.cloth_sim_limit);
+        ((hit.point - live.anchor).length() > limit).then(theme::error)
+    }
+
+    /// CB-3 Cloth cursor overlays: the dashed falloff-start and solid limit
+    /// rings on the surface-normal plane around the simulation area, red
+    /// outside a LOCAL limit; and with Plane falloff a short plane-axis and
+    /// brush-normal preview built by the same helpers as the force pass.
+    fn draw_cloth_cursor(
+        &self,
+        painter: &Painter,
+        r: Rect,
+        hit: Hover,
+        settings: ClothSettings,
+        default_color: Color32,
+    ) {
+        let live = self
+            .sculpt
+            .stroke
+            .as_ref()
+            .filter(|l| l.stroke.acting() == SculptBrush::Cloth);
+        let cloth = live.map_or(settings, |l| l.stroke.setup().settings.cloth);
+        let local = cloth.simulation_area == ClothSimArea::Local;
+        let (center, radius) = match live {
+            Some(l) if local => (l.anchor, l.cloth_press_radius),
+            Some(l) => (
+                hit.point,
+                self.sculpt_world_radius(hit.point, r).unwrap_or(0.) * l.size_factor(l.pressure),
+            ),
+            None => (
+                hit.point,
+                self.sculpt_world_radius(hit.point, r).unwrap_or(0.),
+            ),
+        };
+        if !(radius.is_finite() && radius > 0.) {
+            return;
+        }
+        let limit = radius * (1. + cloth.cloth_sim_limit);
+        let falloff_start = radius * (1. + cloth.cloth_sim_limit * cloth.cloth_sim_falloff);
+        let outside = live.is_some() && local && (hit.point - center).length() > limit;
+        let cue = if outside {
+            theme::error()
+        } else {
+            default_color
+        };
+        if cloth.simulation_area != ClothSimArea::Global {
+            self.draw_plane_ring(
+                painter,
+                r,
+                center,
+                hit.normal,
+                falloff_start,
+                Stroke::new(1.2_f32, cue.gamma_multiply(0.65)),
+                true,
+            );
+            self.draw_plane_ring(
+                painter,
+                r,
+                center,
+                hit.normal,
+                limit,
+                Stroke::new(1.2_f32, cue),
+                false,
+            );
+        }
+        if cloth.force_falloff == ClothForceFalloff::Plane {
+            self.draw_cloth_plane_preview(painter, r, hit, radius, live, cue);
+        }
+    }
+
+    /// A world-space circle in the plane perpendicular to `normal`, drawn
+    /// through `camera.project` (solid, or dashed for the Cloth falloff
+    /// start).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_plane_ring(
+        &self,
+        painter: &Painter,
+        r: Rect,
+        center: DVec3,
+        normal: DVec3,
+        radius: f64,
+        stroke: Stroke,
+        dashed: bool,
+    ) {
+        let n = normal.normalize_or_zero();
+        let n = if n == DVec3::ZERO { DVec3::Z } else { n };
+        let u = n.any_orthonormal_vector();
+        let v = n.cross(u);
+        let mut path = Vec::with_capacity(CLOTH_RING_SEGMENTS + 1);
+        for i in 0..=CLOTH_RING_SEGMENTS {
+            let angle = std::f32::consts::TAU * i as f32 / CLOTH_RING_SEGMENTS as f32;
+            let p = center + (u * f64::from(angle.cos()) + v * f64::from(angle.sin())) * radius;
+            let Some((screen, _)) = self.camera.project(p, r) else {
+                return;
+            };
+            path.push(screen);
+        }
+        if dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &path,
+                stroke,
+                CLOTH_RING_DASH,
+                CLOTH_RING_GAP,
+            ));
+        } else {
+            painter.add(egui::Shape::line(path, stroke));
+        }
+    }
+
+    /// Plane falloff's short axis/normal preview in the brush frame (CB-3).
+    fn draw_cloth_plane_preview(
+        &self,
+        painter: &Painter,
+        r: Rect,
+        hit: Hover,
+        radius: f64,
+        live: Option<&LiveStroke>,
+        color: Color32,
+    ) {
+        let delta = live.map_or(DVec3::ZERO, |l| l.cloth_grab_delta);
+        let fallback = {
+            let (_, right, _, _) = self.camera.basis();
+            let tangent = right - hit.normal * right.dot(hit.normal);
+            if tangent.length_squared() > 1e-12 {
+                tangent.normalize()
+            } else {
+                hit.normal.any_orthonormal_vector()
+            }
+        };
+        let delta = if delta.length_squared() > 1e-18 {
+            delta
+        } else {
+            fallback
+        };
+        let step = ClothStep {
+            center: hit.point,
+            last_center: hit.point,
+            view: self.sculpt_view(hit.point),
+            normal: hit.normal,
+            radius,
+            grab_delta: delta,
+            ..ClothStep::default()
+        };
+        let Some(plane) = falloff_plane(&step) else {
+            return;
+        };
+        let (area_no, area_co) = brush_plane(&step);
+        let len = radius * CLOTH_PLANE_PREVIEW;
+        let axis_stroke = Stroke::new(1.2_f32, color);
+        let normal_stroke = Stroke::new(1.0_f32, color.gamma_multiply(0.6));
+        for (dir, at, stroke) in [
+            (plane.normal, plane.point, axis_stroke),
+            (area_no, area_co, normal_stroke),
+        ] {
+            let dir = dir.normalize_or_zero() * len;
+            if let (Some((a, _)), Some((b, _))) = (
+                self.camera.project(at - dir, r),
+                self.camera.project(at + dir, r),
+            ) {
+                painter.line_segment([a, b], stroke);
             }
         }
     }

@@ -434,6 +434,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Sculpt Emboss", ""),
     ("Sculpt Attenuate", ""),
     ("Sculpt Spin", ""),
+    ("Sculpt Cloth", ""),
     ("Vertex Map Paint", ""),
     ("Vertex Map Smooth", ""),
     ("Vertex Map Scale Down", ""),

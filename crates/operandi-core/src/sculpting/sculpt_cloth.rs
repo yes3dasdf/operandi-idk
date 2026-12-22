@@ -17,8 +17,11 @@
 //! (`ClothSim`, constraints, integration, lazy buckets). CB-2: the eight
 //! deform-mode force rules and falloffs in `force` (`ClothStep`) and the
 //! stroke/area/symmetry driver in `step` (`ClothStroke`, `ClothMirror`,
-//! `ClothSpacing`). Still to come: the `SculptBrush::Cloth` stroke CB-3,
-//! collision CB-5 and the Cloth Filter tool CB-6.
+//! `ClothSpacing`). CB-3: the `SculptBrush::Cloth` stroke path in
+//! `crate::sculpt::Stroke`, the app pointer/undo/cancel/prefs wiring and
+//! the limit/falloff/plane cursor overlays. Still to come: the Cloth
+//! tool rows and guide (CB-4), collision (CB-5) and the Cloth Filter
+//! tool (CB-6).
 //!
 //! Ranges and defaults are Blender's (DNA/RNA values in the port plan's
 //! section 1 table), except `gravity`: Operandi has no scene gravity, so
@@ -96,7 +99,8 @@ pub enum ClothSimArea {
 
 /// The Cloth brush's settings (user prefs, never scene data). Carried on
 /// every `BrushSettings` so prefs written before cloth existed load with
-/// these defaults (CB-0); before CB-3 no brush reads them.
+/// these defaults (CB-0); `SculptBrush::Cloth` reads them through CB-3's
+/// stroke path.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClothSettings {

@@ -139,6 +139,22 @@
       }
     },
     {
+      "form": {
+        "style": "horizontal",
+        "controls": [
+          {
+            "command": "Sculpt Cloth",
+            "label": "Cloth",
+            "icon": "sculpt",
+            "tooltip": "Cloth · sculpt.cloth · {chord}\nSimulates the surface as cloth and pulls it with the brush.\nCtrl: reverse push, drag and inflate"
+          }
+        ]
+      }
+    },
+    {
+      "space": 6
+    },
+    {
       "heading": "Multiresolution",
       "look": "weak"
     },

@@ -19,7 +19,11 @@
 //! brushes) or a capture rule like Move's (grab brushes).
 use crate::fxhash::FxHashMap;
 use crate::sculpt_blender::{brushes, plane};
-use crate::sculpt_cloth::ClothSettings;
+use crate::sculpt_cloth::{
+    ClothDeform, ClothSettings,
+    force::ClothStep,
+    step::{ClothMirror, ClothStroke},
+};
 use crate::{Mesh, Result, Scene, Symmetry};
 use glam::{DMat3, DMat4, DVec3};
 use serde::{Deserialize, Serialize};
@@ -63,6 +67,9 @@ pub enum SculptBrush {
     Emboss,
     Attenuate,
     Spin,
+    /// Cloth brush (cloth port CB-3): a PBD simulation driven by spaced
+    /// steps, not dabs or a plain grab (`sculpt_cloth`).
+    Cloth,
     // Vertex Map Tools (spec vertex-map-tools, VMT-01): they paint the
     // selected weight map instead of moving points (sculpt_weights.rs).
     VmPaint,
@@ -168,12 +175,14 @@ pub enum BrushKind {
     Offset,
     /// The points under the brush at the press follow the pointer.
     Grab,
+    /// Cloth: spaced simulation steps, neither dabs nor a plain grab.
+    Cloth,
 }
 
 impl SculptBrush {
     /// Toolbox order, two to a row (SCT-01); Tangent and Center Pinch share
     /// one slot in the toolbox.
-    pub const ALL: [SculptBrush; 15] = [
+    pub const ALL: [SculptBrush; 16] = [
         Self::Push,
         Self::Inflate,
         Self::Fold,
@@ -189,6 +198,7 @@ impl SculptBrush {
         Self::Attenuate,
         Self::Spin,
         Self::Move,
+        Self::Cloth,
     ];
     /// The Vertex Map Tools section, in order (VMT-01).
     pub const VERTEX_MAP: [SculptBrush; 5] = [
@@ -228,6 +238,7 @@ impl SculptBrush {
             Self::Emboss => "Emboss",
             Self::Attenuate => "Attenuate",
             Self::Spin => "Spin",
+            Self::Cloth => "Cloth",
         }
     }
     /// The tool's command name (spec section 14, SCT names addendum).
@@ -249,6 +260,7 @@ impl SculptBrush {
             // SCT-04: the reference's long name is "Sculpt Erase".
             Self::Attenuate => "sculpt.shrink",
             Self::Spin => "sculpt.spin",
+            Self::Cloth => "sculpt.cloth",
             // Registry names (vertex-map-tools reply, 2026-11-11).
             Self::VmPaint => "sculpt.vmapPaint",
             Self::VmSmooth => "sculpt.vmapSmooth",
@@ -281,6 +293,7 @@ impl SculptBrush {
             }
             Self::Attenuate => "Fades stored sculpt detail back toward the unsculpted shape.",
             Self::Spin => "Swirls points around the brush centre.",
+            Self::Cloth => "Simulates the surface as cloth and pulls it with the brush.",
             Self::VmPaint => "Raises the selected weight map toward 100 %.",
             Self::VmSmooth => "Blurs the selected weight map's values.",
             Self::VmScaleDown => "Pulls the selected weight map's values toward 0.",
@@ -312,6 +325,7 @@ impl SculptBrush {
     pub fn kind(self) -> BrushKind {
         match self {
             Self::Move | Self::Emboss => BrushKind::Grab,
+            Self::Cloth => BrushKind::Cloth,
             _ => BrushKind::Offset,
         }
     }
@@ -332,6 +346,7 @@ impl SculptBrush {
             Self::Emboss => "reverse direction",
             Self::Attenuate => "nothing",
             Self::Spin => "spin the other way",
+            Self::Cloth => "reverse push, drag and inflate",
             Self::VmPaint => "lower toward 0",
             Self::VmSmooth => "sharpen",
             Self::VmScaleDown => "scale up",
@@ -432,6 +447,12 @@ impl SculptBrush {
                 offset_amount: 0.25,
                 density_mode: DensityMode::Additive,
                 normal_mode: NormalMode::BrushCenter,
+                ..base
+            },
+            // CB-0: Cloth's starting values are `ClothSettings::default()`
+            // (carried on every BrushSettings; `base` has them).
+            Self::Cloth => BrushSettings {
+                cloth: ClothSettings::default(),
                 ..base
             },
             // VMT-03..05: Paint Value, Smooth Amount and Scale Amount start
@@ -651,6 +672,7 @@ pub struct SculptSettings {
     pub emboss: BrushSettings,
     pub attenuate: BrushSettings,
     pub spin: BrushSettings,
+    pub cloth: BrushSettings,
     pub vm_paint: BrushSettings,
     pub vm_smooth: BrushSettings,
     pub vm_scale_down: BrushSettings,
@@ -684,6 +706,7 @@ impl Default for SculptSettings {
             emboss: SculptBrush::Emboss.defaults(),
             attenuate: SculptBrush::Attenuate.defaults(),
             spin: SculptBrush::Spin.defaults(),
+            cloth: SculptBrush::Cloth.defaults(),
             vm_paint: SculptBrush::VmPaint.defaults(),
             vm_smooth: SculptBrush::VmSmooth.defaults(),
             vm_scale_down: SculptBrush::VmScaleDown.defaults(),
@@ -715,6 +738,7 @@ impl SculptSettings {
             SculptBrush::Emboss => &self.emboss,
             SculptBrush::Attenuate => &self.attenuate,
             SculptBrush::Spin => &self.spin,
+            SculptBrush::Cloth => &self.cloth,
             SculptBrush::VmPaint => &self.vm_paint,
             SculptBrush::VmSmooth => &self.vm_smooth,
             SculptBrush::VmScaleDown => &self.vm_scale_down,
@@ -739,6 +763,7 @@ impl SculptSettings {
             SculptBrush::Emboss => &mut self.emboss,
             SculptBrush::Attenuate => &mut self.attenuate,
             SculptBrush::Spin => &mut self.spin,
+            SculptBrush::Cloth => &mut self.cloth,
             SculptBrush::VmPaint => &mut self.vm_paint,
             SculptBrush::VmSmooth => &mut self.vm_smooth,
             SculptBrush::VmScaleDown => &mut self.vm_scale_down,
@@ -1052,6 +1077,8 @@ pub struct Stroke {
     /// SF-25 Emboss: the signed raise a press gives at full weight, in
     /// metres, before any drag.
     emboss_press: f64,
+    /// Cloth: one simulation per target, started at the press (CB-3).
+    cloth: Vec<Option<ClothStroke>>,
     /// Painting builds: tips, inks and the mask on sculpt brushes
     /// (paint_sculpt.rs, PNT-243..260), and the dabs laid so far.
     paint: Option<std::sync::Arc<crate::paint_sculpt::SculptPaint>>,
@@ -1441,6 +1468,18 @@ impl Target {
             }
             None => self.partner[i] = NO_PARTNER,
         }
+    }
+
+    /// Pairs `v` with its mirror partner at the press before a bulk move
+    /// changes its position (CB-3 Cloth; `resolve_partner` needs points at
+    /// their press positions). Already-paired points are skipped.
+    fn pair_symmetric(&mut self, v: u32) {
+        if self.partner.is_empty() {
+            return;
+        }
+        let mut scratch = std::mem::take(&mut self.partner_scratch);
+        self.resolve_partner(v, &mut scratch);
+        self.partner_scratch = scratch;
     }
 
     /// SC-70: after a dab and its mirror, makes every pair they moved an
@@ -1887,10 +1926,20 @@ impl Stroke {
             return Err("Select or create a weight map first".into());
         }
         // Shift smooths: the surface, or with a Vertex Map Tool the map.
-        let acting = match (setup.shift, setup.brush.is_vertex_map()) {
-            (true, true) => SculptBrush::VmSmooth,
-            (true, false) => SculptBrush::Smooth,
-            (false, _) => setup.brush,
+        // Cloth has no Shift smoothing; Shift keeps cloth acting (CB-3).
+        let acting = if setup.brush == SculptBrush::Cloth {
+            setup.brush
+        } else {
+            match (setup.shift, setup.brush.is_vertex_map()) {
+                (true, true) => SculptBrush::VmSmooth,
+                (true, false) => SculptBrush::Smooth,
+                (false, _) => setup.brush,
+            }
+        };
+        let cloth = if acting == SculptBrush::Cloth {
+            (0..targets.len()).map(|_| None).collect()
+        } else {
+            Vec::new()
         };
         Ok(Some(Self {
             setup,
@@ -1903,6 +1952,7 @@ impl Stroke {
             last_center: None,
             press_plane: None,
             emboss_press: 0.,
+            cloth,
             paint: None,
             dabs: 0,
         }))
@@ -2002,12 +2052,61 @@ impl Stroke {
         self.acting.per_sample()
     }
 
+    /// The press of a Cloth stroke: snapshots were taken at `begin`; start
+    /// each target's simulation (built from those initial positions,
+    /// frozen points and falloff) and do not deform (CB-3).
+    fn press_cloth(&mut self, dab: Dab) {
+        if !(dab.center.is_finite() && dab.radius.is_finite() && dab.radius > 0.) {
+            return;
+        }
+        let dab = Dab {
+            view: dab.view.normalize_or_zero(),
+            normal: dab.normal.normalize_or_zero(),
+            ..dab
+        };
+        self.mouse_down = Some(dab.normal);
+        self.last_center = Some(dab.center);
+        let press = ClothStep {
+            center: dab.center,
+            last_center: dab.center,
+            view: dab.view,
+            normal: dab.normal,
+            radius: dab.radius,
+            strength: self.setup.settings.offset_amount * dab.pressure,
+            ..ClothStep::default()
+        };
+        let settings = self.setup.settings.cloth;
+        let symmetry = self.setup.symmetry;
+        for i in 0..self.targets.len() {
+            let t = &self.targets[i];
+            let Ok(mirror) = ClothMirror::new(t.world_m, symmetry) else {
+                continue;
+            };
+            let Ok(stroke) = ClothStroke::start(
+                &t.base,
+                mirror,
+                &settings,
+                &t.frozen,
+                t.falloff_w.as_deref(),
+                &press,
+            ) else {
+                continue;
+            };
+            self.cloth[i] = Some(stroke);
+        }
+    }
+
     /// The press, at `dab` (the surface under the pointer). Grab brushes
     /// capture there, and Emboss raises the patch a little (SF-25); a
     /// per-sample brush acts once (SF-15: the press counts as one pass);
     /// a dab brush does nothing until the pointer has travelled one dab
-    /// spacing (SF-03, SF-04).
+    /// spacing (SF-03, SF-04). Cloth starts its simulation without moving
+    /// anything (CB-3).
     pub fn press(&mut self, dab: Dab) {
+        if self.acting.kind() == BrushKind::Cloth {
+            self.press_cloth(dab);
+            return;
+        }
         if self.is_grab() || self.per_sample() {
             self.dab(dab);
             if self.acting == SculptBrush::Emboss && self.grab_started {
@@ -2028,6 +2127,10 @@ impl Stroke {
     /// strokes capture at their first dab and ignore the rest. For a
     /// per-sample brush (`per_sample`) one call is one pointer sample.
     pub fn dab(&mut self, dab: Dab) {
+        if self.acting.kind() == BrushKind::Cloth {
+            // Cloth moves only through spaced simulation steps (CB-3).
+            return;
+        }
         if !(dab.center.is_finite() && dab.radius.is_finite() && dab.radius > 0.) {
             return;
         }
@@ -2054,6 +2157,7 @@ impl Stroke {
         // SC-62 Low Pressure: light dabs smooth, hard ones sculpt.
         let low = self.setup.settings.smooth_mode == SmoothMode::LowPressure
             && self.acting != SculptBrush::Smooth
+            && self.acting != SculptBrush::Cloth
             && !self.acting.is_vertex_map()
             && dab.pressure < LOW_PRESSURE;
         let (acting, dab) = if low {
@@ -2078,6 +2182,57 @@ impl Stroke {
                 self.targets[i].keep_symmetric();
             }
         }
+    }
+
+    /// Applies one Cloth step to every simulated target and marks changed
+    /// points dirty so `flush`, `edit` and `restore` behave like any other
+    /// stroke (CB-3). Ctrl reverses Push, Drag and Inflate. A no-op unless
+    /// Cloth is acting; invalid steps are refused before any target moves.
+    pub fn cloth_step(&mut self, step: &ClothStep) -> Result<()> {
+        if self.acting.kind() != BrushKind::Cloth {
+            return Ok(());
+        }
+        step.validate()?;
+        let mut step = *step;
+        if self.setup.ctrl
+            && matches!(
+                self.setup.settings.cloth.deform_type,
+                ClothDeform::Push | ClothDeform::Drag | ClothDeform::Inflate
+            )
+        {
+            // Forces scale by strength; a negative strength reverses them.
+            step.strength = -step.strength;
+        }
+        let symmetry = self.setup.symmetry;
+        for i in 0..self.targets.len() {
+            let Some(cloth) = self.cloth.get_mut(i).and_then(Option::as_mut) else {
+                continue;
+            };
+            cloth.apply_step(&step)?;
+            let t = &mut self.targets[i];
+            let paired = symmetry.axis.is_some();
+            if paired {
+                // Pair before any position changes, while both sides are
+                // still at their press positions.
+                for &v in cloth.touched_points() {
+                    t.pair_symmetric(v);
+                }
+            }
+            for &v in cloth.touched_points() {
+                let p = cloth.world_position(v).unwrap_or(t.world[v as usize]);
+                if t.world[v as usize] != p {
+                    t.set(v, p);
+                }
+            }
+            // The two sequential symmetry passes can drift apart by PBD
+            // constraint order; keep the stroke's pairs exact like every
+            // other brush and feed the averaged points back to the solver.
+            if paired {
+                t.keep_symmetric();
+                cloth.store_world_positions(&t.world)?;
+            }
+        }
+        Ok(())
     }
 
     /// The direction a point moves for the normal modes (SC-50).
@@ -2207,11 +2362,12 @@ impl Stroke {
                 };
                 moves
             }
-            // Grab brushes, Smooth and the Vertex Map Tools are handled
-            // elsewhere.
+            // Grab brushes, Smooth, Cloth and the Vertex Map Tools are
+            // handled elsewhere.
             SculptBrush::Smooth
             | SculptBrush::Move
             | SculptBrush::Emboss
+            | SculptBrush::Cloth
             | SculptBrush::VmPaint
             | SculptBrush::VmSmooth
             | SculptBrush::VmScaleDown
@@ -2876,6 +3032,7 @@ mod toolbox_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sculpt_cloth::ClothSimArea;
     use crate::{Command, Editor, Face};
 
     /// `n` × `n` quads on the XY plane, 1 m wide, centred, facing +Z.
@@ -3667,5 +3824,282 @@ mod tests {
         assert_eq!(run(0.1), run(1.0));
         assert!(run(0.25) < 0.05);
         assert!((BrushSettings::default().spacing() - 0.1).abs() < 1e-12);
+    }
+
+    /// Cloth setup for stroke-layer tests: no gravity, full damping and a
+    /// small Local sphere so only the brush neighbourhood is simulated.
+    fn cloth_setup(ctrl: bool) -> StrokeSetup {
+        let mut st = setup(SculptBrush::Cloth);
+        st.ctrl = ctrl;
+        st.settings.offset_amount = 1.0;
+        st.settings.cloth = ClothSettings {
+            gravity: 0.0,
+            cloth_damping: 1.0,
+            cloth_sim_limit: 0.5,
+            ..ClothSettings::default()
+        };
+        st
+    }
+
+    /// A Drag-ready Cloth step from `last` to `center` on the XY grid.
+    fn cloth_drag_step(center: DVec3, last: DVec3) -> ClothStep {
+        ClothStep {
+            center,
+            last_center: last,
+            view: DVec3::Z,
+            normal: DVec3::Z,
+            radius: 0.2,
+            strength: 1.0,
+            grab_delta: center - last,
+            ..ClothStep::default()
+        }
+    }
+
+    #[test]
+    fn cloth_press_steps_and_edits_commit_through_the_stroke() {
+        let (e, id) = editor_with_grid(40);
+        let mut scene = e.scene.clone();
+        let mut s = Stroke::begin(&scene, &[id], cloth_setup(false))
+            .unwrap()
+            .unwrap();
+        let before = scene.item(id).unwrap().mesh.vertices.clone();
+        s.press(dab_at(0., 0.));
+        s.flush(&mut scene);
+        // The press starts the simulation and moves nothing (CB-3).
+        assert_eq!(s.label(), "Cloth Stroke");
+        assert!(s.edit().is_empty());
+        assert_eq!(scene.item(id).unwrap().mesh.vertices, before);
+        // Shift does not turn Cloth into Smooth (CB-3).
+        let shifted = Stroke::begin(
+            &scene,
+            &[id],
+            StrokeSetup {
+                shift: true,
+                ..cloth_setup(false)
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(shifted.label(), "Cloth Stroke");
+        assert_eq!(shifted.acting(), SculptBrush::Cloth);
+        // One step moves the centre, leaves the far corner alone, and the
+        // edit matches the flushed scene.
+        let step = cloth_drag_step(DVec3::new(0.02, 0., 0.), DVec3::ZERO);
+        s.cloth_step(&step).unwrap();
+        assert!(s.flush(&mut scene));
+        let edit = s.edit();
+        assert_eq!(edit.label, "Cloth Stroke");
+        assert_eq!(edit.items.len(), 1);
+        assert!(!edit.items[0].points.is_empty());
+        let after = &scene.item(id).unwrap().mesh.vertices;
+        let centre = 20 * 41 + 20;
+        assert!(
+            after[centre].x > before[centre].x + 1e-4,
+            "centre {:?} -> {:?}",
+            before[centre],
+            after[centre]
+        );
+        assert_eq!(after[0], before[0]);
+        for &(v, p) in &edit.items[0].points {
+            assert_eq!(after[v as usize], p);
+        }
+        // Cancel/undo restore puts the press-time points back.
+        s.restore(&mut scene);
+        assert_eq!(scene.item(id).unwrap().mesh.vertices, before);
+    }
+
+    #[test]
+    fn cloth_step_refuses_bad_steps_before_moving() {
+        let (e, id) = editor_with_grid(40);
+        let mut scene = e.scene.clone();
+        let mut s = Stroke::begin(&scene, &[id], cloth_setup(false))
+            .unwrap()
+            .unwrap();
+        s.press(dab_at(0., 0.));
+        let good = cloth_drag_step(DVec3::new(0.02, 0., 0.), DVec3::ZERO);
+        let bad_radius = ClothStep {
+            radius: 0.0,
+            ..good
+        };
+        let bad_center = ClothStep {
+            center: DVec3::new(f64::NAN, 0., 0.),
+            ..good
+        };
+        assert!(s.cloth_step(&bad_radius).is_err());
+        assert!(s.cloth_step(&bad_center).is_err());
+        s.flush(&mut scene);
+        assert!(s.edit().is_empty());
+        assert_eq!(scene.item(id).unwrap().mesh.vertices, grid(40).vertices);
+        s.cloth_step(&good).unwrap();
+        s.flush(&mut scene);
+        assert!(!s.edit().is_empty());
+    }
+
+    #[test]
+    fn cloth_ctrl_reverses_push_drag_and_inflate_only() {
+        let run = |deform: ClothDeform, ctrl: bool| -> Vec<DVec3> {
+            let (e, id) = editor_with_grid(40);
+            let mut scene = e.scene.clone();
+            let mut st = cloth_setup(ctrl);
+            st.settings.cloth.deform_type = deform;
+            let mut s = Stroke::begin(&scene, &[id], st).unwrap().unwrap();
+            s.press(dab_at(0., 0.));
+            let step = cloth_drag_step(DVec3::new(0.02, 0., 0.), DVec3::ZERO);
+            s.cloth_step(&step).unwrap();
+            s.flush(&mut scene);
+            scene.item(id).unwrap().mesh.vertices.clone()
+        };
+        let centre = 20 * 41 + 20;
+        for deform in [ClothDeform::Drag, ClothDeform::Push, ClothDeform::Inflate] {
+            let plain = run(deform, false);
+            let reversed = run(deform, true);
+            let (a, b) = (plain[centre], reversed[centre]);
+            assert!(a.length() > 1e-4, "{deform:?}: {a:?}");
+            assert!(a.dot(b) < 0., "{deform:?}: {a:?} vs {b:?}");
+            match deform {
+                ClothDeform::Drag => assert!(a.x > 0. && b.x < 0.),
+                ClothDeform::Push => assert!(a.z < 0. && b.z > 0.),
+                ClothDeform::Inflate => assert!(a.z > 0. && b.z < 0.),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            run(ClothDeform::Expand, false),
+            run(ClothDeform::Expand, true)
+        );
+    }
+
+    #[test]
+    fn cloth_keeps_locked_points_fixed() {
+        let (mut e, id) = editor_with_grid(40);
+        let locked = 20 * 41 + 20;
+        e.scene
+            .active_mut()
+            .unwrap()
+            .elements
+            .locked
+            .vertices
+            .insert(locked as u32);
+        let mut scene = e.scene.clone();
+        let before = grid(40).vertices;
+        let mut s = Stroke::begin(&scene, &[id], cloth_setup(false))
+            .unwrap()
+            .unwrap();
+        s.press(dab_at(0., 0.));
+        for k in 1..=4 {
+            let last = DVec3::new(0.02 * (k - 1) as f64, 0., 0.);
+            let center = DVec3::new(0.02 * k as f64, 0., 0.);
+            s.cloth_step(&cloth_drag_step(center, last)).unwrap();
+        }
+        s.flush(&mut scene);
+        let after = &scene.item(id).unwrap().mesh.vertices;
+        assert_eq!(after[locked], before[locked]);
+        // Lock Corners still freezes the grid corner too.
+        assert_eq!(after[0], before[0]);
+        let edit = s.edit();
+        assert!(
+            edit.items
+                .iter()
+                .flat_map(|i| i.points.iter())
+                .all(|&(v, _)| v as usize != locked),
+            "{edit:?}"
+        );
+        assert!(
+            after
+                .iter()
+                .zip(&before)
+                .any(|(a, b)| (a.x - b.x).abs() > 1e-5)
+        );
+    }
+
+    #[test]
+    fn cloth_symmetry_mirrors_every_step() {
+        let (e, id) = editor_with_grid(40);
+        let mut scene = e.scene.clone();
+        let before = grid(40).vertices;
+        let mut st = cloth_setup(false);
+        // Keep the two Local spheres clear of the symmetry plane and each
+        // other, so each probe only feels its own pass (as in CB-2's
+        // symmetry test): sequential overlapping passes are not averaged.
+        st.settings.cloth.cloth_sim_limit = 0.1;
+        st.symmetry = Symmetry::x();
+        let mut s = Stroke::begin(&scene, &[id], st).unwrap().unwrap();
+        s.press(Dab {
+            center: DVec3::new(0.3, 0., 0.),
+            ..dab_at(0., 0.)
+        });
+        for k in 1..=4 {
+            let last = DVec3::new(0.3 + 0.02 * (k - 1) as f64, 0., 0.);
+            let center = DVec3::new(0.3 + 0.02 * k as f64, 0., 0.);
+            s.cloth_step(&cloth_drag_step(center, last)).unwrap();
+        }
+        s.flush(&mut scene);
+        let after = &scene.item(id).unwrap().mesh.vertices;
+        let mut moved = false;
+        for j in 0..=40 {
+            for i in 0..=20 {
+                let a = after[j * 41 + i];
+                let b = after[j * 41 + (40 - i)];
+                assert!(
+                    (a.x + b.x).abs() < 1e-9
+                        && (a.y - b.y).abs() < 1e-9
+                        && (a.z - b.z).abs() < 1e-9,
+                    "({i},{j}): {a:?} vs {b:?}"
+                );
+                moved |= a != before[j * 41 + i];
+            }
+        }
+        assert!(moved);
+    }
+
+    #[test]
+    fn cloth_runs_on_every_active_mesh() {
+        let mut e = Editor::default();
+        e.dispatch(Command::NewMesh).unwrap();
+        let id1 = e.scene.active().unwrap().id;
+        e.scene.active_mut().unwrap().mesh = grid(40).into();
+        e.dispatch(Command::NewMesh).unwrap();
+        let id2 = e.scene.active().unwrap().id;
+        {
+            let item = e.scene.item_mut(id2).unwrap();
+            item.mesh = grid(40).into();
+            item.transform.translation = DVec3::new(0., 0., 0.1);
+        }
+        e.scene.selection.item = Some(id1);
+        e.scene.selection.also.push(id2);
+        let mut scene = e.scene.clone();
+        let mut st = cloth_setup(false);
+        st.settings.cloth.simulation_area = ClothSimArea::Global;
+        let mut s = Stroke::begin(&scene, &[id1, id2], st).unwrap().unwrap();
+        s.press(Dab {
+            center: DVec3::new(0., 0., 0.05),
+            ..dab_at(0., 0.)
+        });
+        let step = ClothStep {
+            center: DVec3::new(0.02, 0., 0.05),
+            last_center: DVec3::new(0., 0., 0.05),
+            view: DVec3::Z,
+            normal: DVec3::Z,
+            radius: 0.4,
+            strength: 1.0,
+            grab_delta: DVec3::new(0.02, 0., 0.),
+            ..ClothStep::default()
+        };
+        s.cloth_step(&step).unwrap();
+        s.flush(&mut scene);
+        let edit = s.edit();
+        assert_eq!(edit.items.len(), 2);
+        let centre = 20 * 41 + 20;
+        let before = grid(40).vertices;
+        for id in [id1, id2] {
+            let after = &scene.item(id).unwrap().mesh.vertices;
+            assert!(
+                after[centre].x > before[centre].x + 1e-4,
+                "item {id}: {:?} -> {:?}",
+                before[centre],
+                after[centre]
+            );
+            assert!(edit.items.iter().any(|i| i.item == id));
+        }
     }
 }

@@ -102,6 +102,7 @@ pub const TOOL_IDS: &[&str] = &[
     "sculpt.emboss",
     "sculpt.shrink",
     "sculpt.spin",
+    "sculpt.cloth",
     "sculpt.vmapPaint",
     "sculpt.vmapSmooth",
     "sculpt.vmapScale",

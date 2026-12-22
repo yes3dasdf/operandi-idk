@@ -3252,6 +3252,40 @@ impl Operandi {
         self.keep_uv_brush_exclusive();
     }
 
+    /// Esc during a drop drag, a Weld drag or a held Cloth stroke cancels
+    /// that interaction: the scene goes back to the press and nothing is
+    /// recorded (DA-6, CB-3).
+    fn escape_cancels_drag(&mut self, ctx: &Context) -> bool {
+        // DA-6: Esc during a drop drag ends it without a change.
+        if self.drop_drag.is_some()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.cancel_drop();
+            ctx.request_repaint();
+            return true;
+        }
+        // Escape during a Weld drag cancels just that drag (nothing has
+        // changed yet) and leaves Weld armed for another.
+        if self.weld_drag.is_some()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.weld_drag = None;
+            self.status = "Weld drag cancelled".into();
+            ctx.request_repaint();
+            return true;
+        }
+        // CB-3: Esc during a held Cloth stroke cancels it: the scene goes
+        // back to the press and nothing is recorded.
+        if self.sculpt.stroke.as_ref().is_some_and(|l| l.is_cloth())
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.cancel_sculpt_stroke();
+            self.status = "Stroke cancelled".into();
+            ctx.request_repaint();
+            return true;
+        }
+        false
+    }
     fn keyboard(&mut self, ctx: &Context) {
         // MN-02: a held tool key's release, before anything can return.
         self.key_hold_frame(ctx);
@@ -3265,22 +3299,9 @@ impl Operandi {
         if self.pie_input(ctx) {
             return;
         }
-        // DA-6: Esc during a drop drag ends it without a change.
-        if self.drop_drag.is_some()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            self.cancel_drop();
-            ctx.request_repaint();
-            return;
-        }
-        // Escape during a Weld drag cancels just that drag (nothing has
-        // changed yet) and leaves Weld armed for another.
-        if self.weld_drag.is_some()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            self.weld_drag = None;
-            self.status = "Weld drag cancelled".into();
-            ctx.request_repaint();
+        // DA-6 / CB-3: Esc ends a drop drag, a Weld drag or a held Cloth
+        // stroke without a change.
+        if self.escape_cancels_drag(ctx) {
             return;
         }
         if self.navigation.is_some() {

@@ -113,7 +113,8 @@ fn toolbox_order_names_and_starting_values() {
             "Emboss",
             "Attenuate",
             "Spin",
-            "Move"
+            "Move",
+            "Cloth"
         ]
     );
     for b in SculptBrush::ALL {
@@ -426,9 +427,10 @@ fn move_slide_keeps_points_on_the_surface() {
 #[test]
 fn every_brush_respects_shift_locks_and_symmetry() {
     // Acceptance 10 (core half): Shift smooths ("Smooth Stroke"); locked
-    // corners never move; symmetry mirrors.
+    // corners never move; symmetry mirrors. Cloth has no Shift smoothing
+    // and moves only through cloth steps (CB-3), tested separately.
     for b in SculptBrush::ALL {
-        if b.kind() == BrushKind::Grab {
+        if b.kind() == BrushKind::Grab || b == SculptBrush::Cloth {
             continue;
         }
         let (scene, id) = scene_with(grid(N));

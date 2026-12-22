@@ -188,6 +188,9 @@ pub struct ClothSim {
     created_edges: FxHashSet<(u32, u32)>,
     state: Vec<ClothPointState>,
     active_points: Vec<u32>,
+    /// The points of the last finished step, kept after `active_points`
+    /// is cleared so the stroke layer updates only those target points.
+    step_points: Vec<u32>,
     // Spatial point buckets for region activation and lazy constraints.
     buckets: Vec<Vec<u32>>,
     bucket_cells: Vec<ClothCell>,
@@ -310,6 +313,7 @@ impl ClothSim {
             created_edges: FxHashSet::default(),
             state: vec![ClothPointState::Uninitialized; n],
             active_points: Vec::new(),
+            step_points: Vec::new(),
             buckets,
             bucket_cells,
             bucket_cell_ids,
@@ -431,6 +435,11 @@ impl ClothSim {
     /// The point's current lazy state.
     pub fn point_state(&self, v: u32) -> Option<ClothPointState> {
         self.state.get(v as usize).copied()
+    }
+
+    /// The sorted unique points that took part in the last finished step.
+    pub fn step_points(&self) -> &[u32] {
+        &self.step_points
     }
 
     /// The point's base weight: 0 if frozen, else its active falloff weight.
@@ -675,10 +684,12 @@ impl ClothSim {
     /// inertia, deactivation). CB-2 applies gravity earlier in the brush
     /// force pass, before brush distances.
     pub fn finish_step(&mut self) {
+        self.step_points.clear();
         if self.active_points.is_empty() {
             return;
         }
         self.active_points.sort_unstable();
+        self.step_points.extend_from_slice(&self.active_points);
         self.satisfy_constraints();
         self.integrate();
         for k in 0..self.active_points.len() {

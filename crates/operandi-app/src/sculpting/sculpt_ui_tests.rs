@@ -3,6 +3,7 @@
 use crate::toolbox_form_tests::button_by_line;
 use crate::*;
 use operandi_core::sculpt::{NormalMode, OffsetMode, TipKind};
+use operandi_core::sculpt_cloth::{ClothDeform, ClothSimArea};
 use operandi_core::{SculptBrush, SculptEdit};
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
@@ -100,6 +101,15 @@ fn brush(a: &mut Operandi, b: SculptBrush, size: f64) {
     a.sculpt.settings.brush_mut(b).tip.size = size;
 }
 
+/// Cloth brush with gravity off and a small Local sphere so tests stay
+/// focused on the stroke layer (CB-3).
+fn cloth_brush(a: &mut Operandi, size: f64) {
+    brush(a, SculptBrush::Cloth, size);
+    let cloth = &mut a.sculpt.settings.cloth.cloth;
+    cloth.gravity = 0.0;
+    cloth.cloth_sim_limit = 0.5;
+}
+
 fn centre(a: &Operandi) -> Pos2 {
     a.camera
         .project(DVec3::ZERO, a.viewport_rect)
@@ -139,8 +149,9 @@ fn the_sculpt_tab_buttons_turn_brushes_on_and_off() {
         assert_eq!(a.sculpt.brush, Some(b));
         assert_eq!(a.tool_properties_title(), crate::sculpt_ui::title(b));
     }
-    // The same button again drops it (SC-93).
-    let p = button_by_line(&a, "Sculpt Move").center();
+    // The same button again drops it (SC-93). `ALL` ends with Cloth, so
+    // its button is the active one here.
+    let p = button_by_line(&a, "Sculpt Cloth").center();
     frame(
         &mut a,
         &ctx,
@@ -387,6 +398,290 @@ fn symmetry_strokes_both_sides_in_one_step() {
     assert_eq!(a.editor.history.undo.len(), 1, "both sides are one step");
 }
 
+// ---- Cloth brush stroke path (port plan CB-3) ----
+
+#[test]
+fn a_cloth_stroke_is_one_undo_step_and_saves() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    stroke(
+        &mut a,
+        &ctx,
+        c - vec2(30., 0.),
+        vec2(60., 0.),
+        6,
+        Modifiers::NONE,
+    );
+    let after = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    assert_ne!(after[MID], before[MID], "{}", a.status);
+    assert_eq!(a.editor.history.undo.len(), 1);
+    assert_eq!(a.editor.history.undo[0].label, "Cloth Stroke");
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    a.run(Command::Redo);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, after);
+    let dir = std::env::temp_dir().join(format!("operandi-cloth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cloth.opscene");
+    a.editor.save_committed(&path).unwrap();
+    let scene = operandi_core::persistence::load(&path).unwrap();
+    let id = a.editor.scene.active().unwrap().id;
+    assert_eq!(scene.item(id).unwrap().mesh.vertices, after);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn escape_cancels_a_cloth_stroke_and_restores_the_mesh() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    let from = c - vec2(30., 0.);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(from)]);
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(from, true, PointerButton::Primary, Modifiers::NONE)],
+    );
+    for k in 1..=4 {
+        let p = from + vec2(15. * k as f32, 0.);
+        frame(&mut a, &ctx, vec![Event::PointerMoved(p)]);
+    }
+    assert_ne!(
+        a.editor.scene.active().unwrap().mesh.vertices,
+        before,
+        "the drag must deform before cancel"
+    );
+    frame(&mut a, &ctx, vec![crate::tests::key(Key::Escape)]);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    assert!(a.editor.history.undo.is_empty());
+    assert!(a.sculpt.stroke.is_none());
+    // A late release after the cancel records nothing.
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(
+            from + vec2(60., 0.),
+            false,
+            PointerButton::Primary,
+            Modifiers::NONE,
+        )],
+    );
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    assert!(a.editor.history.undo.is_empty());
+}
+
+#[test]
+fn cloth_steps_only_after_pointer_travel() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(c)]);
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(c, true, PointerButton::Primary, Modifiers::NONE)],
+    );
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    // Holding still does not step, and neither does sub-step jitter.
+    for _ in 0..3 {
+        frame(&mut a, &ctx, vec![Event::PointerMoved(c)]);
+    }
+    frame(&mut a, &ctx, vec![Event::PointerMoved(c + vec2(4., 0.))]);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(
+            c + vec2(4., 0.),
+            false,
+            PointerButton::Primary,
+            Modifiers::NONE,
+        )],
+    );
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    assert!(a.editor.history.undo.is_empty());
+}
+
+#[test]
+fn cloth_off_mesh_moves_pause_and_reanchor() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    let off = a.viewport_rect.left_top() + vec2(20., 60.);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(c)]);
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(c, true, PointerButton::Primary, Modifiers::NONE)],
+    );
+    frame(&mut a, &ctx, vec![Event::PointerMoved(off)]);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    assert!(
+        a.sculpt.stroke.is_some(),
+        "off-mesh motion pauses the stroke"
+    );
+    // Re-entry re-anchors without stepping.
+    frame(&mut a, &ctx, vec![Event::PointerMoved(c)]);
+    assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    // A full 10 px of travel then steps.
+    frame(&mut a, &ctx, vec![Event::PointerMoved(c + vec2(12., 0.))]);
+    assert_ne!(a.editor.scene.active().unwrap().mesh.vertices, before);
+    frame(
+        &mut a,
+        &ctx,
+        vec![press(
+            c + vec2(12., 0.),
+            false,
+            PointerButton::Primary,
+            Modifiers::NONE,
+        )],
+    );
+    assert_eq!(a.editor.history.undo.len(), 1);
+    assert_eq!(a.editor.history.undo[0].label, "Cloth Stroke");
+}
+
+#[test]
+fn cloth_grab_and_snake_hook_follow_the_cursor() {
+    for mode in [ClothDeform::Grab, ClothDeform::SnakeHook] {
+        let (mut a, ctx) = app();
+        cloth_brush(&mut a, 60.);
+        a.sculpt.settings.cloth.cloth.deform_type = mode;
+        let c = centre(&a);
+        stroke(
+            &mut a,
+            &ctx,
+            c - vec2(30., 0.),
+            vec2(60., 0.),
+            6,
+            Modifiers::NONE,
+        );
+        let right = mid(&a).x;
+        assert!(
+            right > 0.002,
+            "{mode:?}: right drag gave x {right} ({})",
+            a.status
+        );
+        assert_eq!(a.editor.history.undo.last().unwrap().label, "Cloth Stroke");
+        a.run(Command::Undo);
+        assert_eq!(mid(&a).x, 0.);
+        stroke(
+            &mut a,
+            &ctx,
+            c + vec2(30., 0.),
+            vec2(-60., 0.),
+            6,
+            Modifiers::NONE,
+        );
+        let left = mid(&a).x;
+        assert!(left < -0.002, "{mode:?}: left drag gave x {left}");
+    }
+}
+
+#[test]
+fn cloth_ctrl_inverts_the_brush_force() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    let before = mid(&a);
+    let c = centre(&a);
+    stroke(
+        &mut a,
+        &ctx,
+        c - vec2(30., 0.),
+        vec2(60., 0.),
+        6,
+        Modifiers::CTRL,
+    );
+    let after = mid(&a);
+    assert!(
+        after.x < before.x - 0.002,
+        "Ctrl should reverse the rightward drag: {before:?} -> {after:?} ({})",
+        a.status
+    );
+}
+
+#[test]
+fn cloth_local_area_leaves_far_points_untouched() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    a.sculpt.settings.cloth.cloth.simulation_area = ClothSimArea::Local;
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    stroke(
+        &mut a,
+        &ctx,
+        c - vec2(30., 0.),
+        vec2(60., 0.),
+        6,
+        Modifiers::NONE,
+    );
+    let after = &a.editor.scene.active().unwrap().mesh.vertices;
+    assert_ne!(after[MID], before[MID]);
+    for idx in [0, 10 * (N as usize + 1) + 10, (N as usize + 1).pow(2) - 1] {
+        assert_eq!(after[idx], before[idx], "far point {idx} moved");
+    }
+}
+
+#[test]
+fn cloth_keeps_locked_points_fixed() {
+    let (mut a, ctx) = app();
+    cloth_brush(&mut a, 60.);
+    a.editor
+        .scene
+        .active_mut()
+        .unwrap()
+        .elements
+        .locked
+        .vertices
+        .insert(MID as u32);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let c = centre(&a);
+    stroke(
+        &mut a,
+        &ctx,
+        c - vec2(30., 0.),
+        vec2(60., 0.),
+        6,
+        Modifiers::NONE,
+    );
+    let after = &a.editor.scene.active().unwrap().mesh.vertices;
+    assert_eq!(after[MID], before[MID]);
+    assert_ne!(after[MID + 1], before[MID + 1], "neighbour moved");
+    assert_eq!(a.editor.history.undo.len(), 1);
+}
+
+#[test]
+fn old_sculpt_prefs_load_with_cloth_defaults_and_cloth_prefs_survive_restart() {
+    let mut a = Operandi::empty();
+    let path = a.environment.paths().sculpt_settings();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"sculpt":{"push":{"offset_amount":0.4},"lock_borders":true}}"#,
+    )
+    .unwrap();
+    a.load_sculpt_settings();
+    assert_eq!(a.sculpt.settings.push.offset_amount, 0.4);
+    assert!(a.sculpt.settings.lock_borders);
+    assert_eq!(a.sculpt.settings.cloth, SculptBrush::Cloth.defaults());
+    // Cloth settings save and load like every other brush's.
+    a.sculpt.settings.cloth.cloth.deform_type = ClothDeform::SnakeHook;
+    a.sculpt.settings.cloth.cloth.cloth_mass = 0.5;
+    a.save_sculpt_settings();
+    let mut b = Operandi::empty();
+    b.environment = a.environment.clone();
+    b.load_sculpt_settings();
+    assert_eq!(
+        b.sculpt.settings.cloth.cloth.deform_type,
+        ClothDeform::SnakeHook
+    );
+    assert_eq!(b.sculpt.settings.cloth.cloth.cloth_mass, 0.5);
+}
+
 /// SC-110 probe (opt-in, release): stroke frames on a 100k-point grid with
 /// a 100 px brush, through the whole viewport frame (GPU geometry patched
 /// on the CPU side). Run with
@@ -583,6 +878,9 @@ fn duplicate_tools_and_sculpt_brushes_have_their_own_icons() {
         (SculptBrush::Emboss, icons::Icon::SculptEmboss),
         (SculptBrush::Attenuate, icons::Icon::SculptAttenuate),
         (SculptBrush::Spin, icons::Icon::SculptSpin),
+        // CB-3 placeholder icon (the generic Sculpt artwork); CB-4 replaces
+        // it with the studio-rendered `SculptCloth`.
+        (SculptBrush::Cloth, icons::Icon::Sculpt),
         (SculptBrush::VmPaint, icons::Icon::VmapPaint),
         (SculptBrush::VmSmooth, icons::Icon::VmapSmooth),
         (SculptBrush::VmScaleDown, icons::Icon::VmapScaleDown),

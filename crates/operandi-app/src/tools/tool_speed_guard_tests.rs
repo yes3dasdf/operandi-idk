@@ -522,6 +522,15 @@ fn sculpt_strokes_stay_on_the_fast_path() {
         // Small against the grid: the surface patch falls back to a full
         // evaluation once the moved region is over half the mesh.
         a.sculpt.settings.brush_mut(brush).tip.size = 30.;
+        if brush == operandi_core::SculptBrush::Cloth {
+            // Cloth's region is the brush sphere extended by its simulation
+            // limit (Blender's default 2.5 radii), which on this small grid
+            // covers over half the mesh, so the surface legitimately takes
+            // the full-rebuild path. Shrink the limit to the guard's
+            // "small against the grid" premise; the spaced-step drag path
+            // is still exercised.
+            a.sculpt.settings.brush_mut(brush).cloth.cloth_sim_limit = 0.1;
+        }
         let start = a
             .camera
             .project(DVec3::ZERO, a.viewport_rect)

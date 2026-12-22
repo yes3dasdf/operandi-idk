@@ -17,9 +17,11 @@ polygons, and Voxel Remesh to an all-quad surface).
   core `ClothSim` (CB-1), the eight deform-mode force rules and falloffs
   (`force.rs`, `ClothStep`; CB-2) and the stroke driver for Local/Global/
   Dynamic areas and symmetry (`step.rs`, `ClothStroke`, `ClothMirror`,
-  `ClothSpacing`; CB-2) of the cloth port, adapted from GPL code like
-  `sculpt_blender/`; the `SculptBrush::Cloth` stroke, collision, filter and
-  UI follow in later phases.
+  `ClothSpacing`; CB-2), plus the `SculptBrush::Cloth` stroke path in
+  `sculpt.rs` and its app pointer/undo/cancel/prefs/cursor wiring (CB-3) of
+  the cloth port, adapted from GPL code like `sculpt_blender/`; the full
+  Cloth tool rows and guide (CB-4), collision (CB-5) and Cloth Filter
+  (CB-6) follow in later phases.
 - `multires.rs`: multiresolution levels (provisional; open questions
   MR-Q01..Q08 in SPECIFICATION_QUESTIONS.md).
 - `sculpt_weights.rs`: Paint, Smooth, Scale Down, Erase, Set Value on
