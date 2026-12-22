@@ -9,21 +9,26 @@
 // brush settings").
 
 //! Point-mesh PBD simulation core for the Cloth brush and Cloth Filter
-//! (port plan CB-1).
+//! (port plan CB-1, extended by CB-2).
 //!
 //! `ClothSim` owns the per-point solver arrays, constraints and point
 //! buckets for one target mesh in world space. It is deliberately free of
-//! sculpt stroke, brush-input and UI state: the app and stroke layer map
-//! world results back to item-local points (`local_positions`) and feed
-//! forces/targets into it. Lazy constraint building and region activation
-//! use a spatial bucket index instead of Blender's PBVH leaves.
+//! sculpt stroke and UI state: the app and stroke layer map world results
+//! back to item-local points (`local_positions`) and feed forces/targets
+//! into it. Lazy constraint building and region activation use a spatial
+//! bucket index instead of Blender's PBVH leaves.
 //!
-//! CB-1 covers the solver core only. Forces per deform mode, plane falloff
-//! and the Local/Global/Dynamic area step are CB-2; collision is a no-op
-//! hook until CB-5.
+//! CB-2 adds the per-step context (current radius, simulation/cursor
+//! locations, force falloff mode and distance curve) and Blender's exact
+//! constraint-creation scope: structural/softbody constraints only inside
+//! the Local limit sphere, Grab radial strength from the distance curve,
+//! Grab plane/Snake Hook deformation strengths and the pin boundary
+//! falloff. Force rules, falloff factors and the step/area/symmetry driver
+//! live in `force.rs` and `step.rs`. Collision is a no-op hook until CB-5.
 
-use super::{ClothDeform, ClothSettings, ClothSimArea};
+use super::{ClothDeform, ClothForceFalloff, ClothSettings, ClothSimArea};
 use crate::fxhash::{FxHashMap, FxHashSet};
+use crate::sculpt_blender::curve::Curve;
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec3};
 
@@ -197,6 +202,22 @@ pub struct ClothSim {
     pin_boundary: bool,
     gravity: DVec3,
     area: ClothFalloff,
+    /// Force falloff mode fixed at creation (CB-2 constraint strengths).
+    force_falloff: ClothForceFalloff,
+    /// Brush radius at the press: Local constraint scope, pin boundary and
+    /// the Grab radial deformation radius use this radius.
+    initial_radius: f64,
+    /// `cloth_brush_simulation_location_get`: Local keeps the press
+    /// location, Global/Dynamic use the current cursor. Constraint creation
+    /// measures Grab's radial scope from it.
+    sim_location: DVec3,
+    /// `location_symm`: the current pass's cursor in world space; the pin
+    /// boundary falloff is measured around it with `initial_radius`.
+    cursor_location: DVec3,
+    /// Distance falloff curve (Blender `curve_distance_falloff_preset`) for
+    /// Grab radial deformation constraint strengths. CB-2 passes it from the
+    /// step input (provisional default `Curve::Smooth`).
+    curve: Curve,
 }
 
 impl ClothSim {
@@ -216,6 +237,9 @@ impl ClothSim {
         area: ClothFalloff,
     ) -> Result<Self> {
         settings.validate()?;
+        if !(area.radius.is_finite() && area.radius >= 0.0 && area.location.is_finite()) {
+            return Err("Cloth simulation area must be finite with a non-negative radius".into());
+        }
         let n = mesh.vertices.len();
         if frozen.len() != n {
             return Err("Cloth frozen flags must match the mesh points".into());
@@ -270,6 +294,8 @@ impl ClothSim {
         } else {
             0.0
         };
+        let initial_radius = area.radius;
+        let area_location = area.location;
         Ok(Self {
             pos: init_pos.clone(),
             prev_pos: init_pos.clone(),
@@ -303,6 +329,11 @@ impl ClothSim {
             // `gravity_direction = {0, 0, 1}`, `sculpt_cloth.cc`).
             gravity: DVec3::new(0.0, 0.0, -settings.gravity),
             area,
+            force_falloff: settings.force_falloff,
+            initial_radius,
+            sim_location: area_location,
+            cursor_location: area_location,
+            curve: Curve::Smooth,
         })
     }
 
@@ -431,6 +462,53 @@ impl ClothSim {
         self.area = area;
     }
 
+    /// Sets `cloth_brush_simulation_location_get`: the Local press location
+    /// or Global/Dynamic current cursor used for constraint creation.
+    pub fn set_sim_location(&mut self, location: DVec3) {
+        if location.is_finite() {
+            self.sim_location = location;
+        }
+    }
+
+    /// Sets the current pass cursor (`location_symm`) for boundary pins.
+    pub fn set_cursor_location(&mut self, location: DVec3) {
+        if location.is_finite() {
+            self.cursor_location = location;
+        }
+    }
+
+    /// Sets the distance falloff curve used by Grab deformation constraints.
+    pub fn set_curve(&mut self, curve: Curve) {
+        self.curve = curve;
+    }
+
+    /// Brush radius at the press.
+    pub fn initial_radius(&self) -> f64 {
+        self.initial_radius
+    }
+
+    /// Force falloff mode fixed at creation.
+    pub fn force_falloff(&self) -> ClothForceFalloff {
+        self.force_falloff
+    }
+
+    /// Active points taking part in the current step (sorted during the
+    /// solver pass).
+    pub fn active_points(&self) -> &[u32] {
+        &self.active_points
+    }
+
+    /// Clears every point's deformation strength (Blender's Grab/Snake Hook
+    /// force pass resets the array before filling active points).
+    pub fn reset_deformation_strengths(&mut self) {
+        self.deformation_strength.fill(0.0);
+    }
+
+    /// Deformation mode fixed at creation.
+    pub fn deform_type(&self) -> ClothDeform {
+        self.deform_type
+    }
+
     /// Solver mass.
     pub fn mass(&self) -> f64 {
         self.mass
@@ -509,6 +587,17 @@ impl ClothSim {
         }
     }
 
+    /// Adds a raw force to point `v`, matching Blender's `apply_forces`:
+    /// `acceleration += force / mass`. The caller's force already carries
+    /// the brush factors (base weight, simulation falloff, radius curve and
+    /// strength); no weighting is applied here (CB-2).
+    pub fn add_raw_force(&mut self, v: u32, force: DVec3) {
+        let i = v as usize;
+        if i < self.acceleration.len() && force.is_finite() {
+            self.acceleration[i] += force * self.mass_inv;
+        }
+    }
+
     fn add_force_at(&mut self, i: usize, force: DVec3) {
         let weight = self.base_weight[i] * self.area.weight(self.pos[i]);
         self.acceleration[i] += force * (weight * self.mass_inv);
@@ -577,8 +666,19 @@ impl ClothSim {
         if self.active_points.is_empty() {
             return;
         }
-        self.active_points.sort_unstable();
         self.apply_gravity();
+        self.finish_step();
+    }
+
+    /// One simulation step for the active points without gravity: Blender's
+    /// `do_simulation_step` (solver iterations, integration with damping and
+    /// inertia, deactivation). CB-2 applies gravity earlier in the brush
+    /// force pass, before brush distances.
+    pub fn finish_step(&mut self) {
+        if self.active_points.is_empty() {
+            return;
+        }
+        self.active_points.sort_unstable();
         self.satisfy_constraints();
         self.integrate();
         for k in 0..self.active_points.len() {
@@ -593,6 +693,13 @@ impl ClothSim {
     /// neighbours and between those neighbours (shear/bending), softbody
     /// pull when plasticity is on, deformation pull for Grab/Snake Hook,
     /// and a boundary pin inside the simulation falloff.
+    ///
+    /// Blender's scope differs per kind: structural and softbody links only
+    /// inside the Local limit sphere (`initial_radius × (1 + sim_limit)`)
+    /// and everywhere for Global/Dynamic; Grab/Snake Hook deformation
+    /// constraints are outside that filter (Grab radial only inside the
+    /// brush radius with curve strength × 0.1, Grab plane 0.1 everywhere,
+    /// Snake Hook 0.35 everywhere); boundary pins are independent of it.
     fn init_point(&mut self, v: u32) {
         let i = v as usize;
         if self.state.get(i) != Some(&ClothPointState::Uninitialized) {
@@ -600,27 +707,45 @@ impl ClothSim {
         }
         self.state[i] = ClothPointState::Inactive;
         let start = self.constraints.len() as u32;
-        if self.softbody_strength > 0.0 {
-            self.push_point_constraint(v, ClothConstraintKind::Softbody, 1.0);
-        }
-        let neighbors = self.neighbors[i].clone();
-        for &n in &neighbors {
-            self.add_structural(v, n);
-        }
-        for &a in &neighbors {
-            for &b in &neighbors {
-                if a != b {
-                    self.add_structural(a, b);
+        let len_squared = self.init_pos[i].distance_squared(self.sim_location);
+        let limit = self.initial_radius * (1.0 + self.area.sim_limit);
+        let structural_radius_squared = if self.area.area == ClothSimArea::Local {
+            limit * limit
+        } else {
+            f64::MAX
+        };
+        if len_squared < structural_radius_squared {
+            if self.softbody_strength > 0.0 {
+                self.push_point_constraint(v, ClothConstraintKind::Softbody, 1.0);
+            }
+            let neighbors = self.neighbors[i].clone();
+            for &n in &neighbors {
+                self.add_structural(v, n);
+            }
+            for &a in &neighbors {
+                for &b in &neighbors {
+                    if a != b {
+                        self.add_structural(a, b);
+                    }
                 }
             }
         }
         match self.deform_type {
             ClothDeform::Grab => {
-                self.push_point_constraint(
-                    v,
-                    ClothConstraintKind::Deformation,
-                    CLOTH_DEFORMATION_GRAB_STRENGTH,
-                );
+                if self.force_falloff == ClothForceFalloff::Plane {
+                    self.push_point_constraint(
+                        v,
+                        ClothConstraintKind::Deformation,
+                        CLOTH_DEFORMATION_GRAB_STRENGTH,
+                    );
+                } else if len_squared < self.initial_radius * self.initial_radius {
+                    let fade = self.curve.strength(len_squared.sqrt(), self.area.radius);
+                    self.push_point_constraint(
+                        v,
+                        ClothConstraintKind::Deformation,
+                        fade * CLOTH_DEFORMATION_GRAB_STRENGTH,
+                    );
+                }
             }
             ClothDeform::SnakeHook => {
                 self.push_point_constraint(
@@ -632,12 +757,25 @@ impl ClothSim {
             _ => {}
         }
         if self.pin_boundary && self.area.area != ClothSimArea::Dynamic {
-            let sim_falloff = self.area.weight(self.init_pos[i]);
+            let sim_falloff = self.boundary_falloff(self.init_pos[i]);
             if sim_falloff < 1.0 {
                 self.push_point_constraint(v, ClothConstraintKind::Pin, 1.0 - sim_falloff);
             }
         }
         self.owned[i] = (start, self.constraints.len() as u32);
+    }
+
+    /// Blender's pin falloff call: `cloth_brush_simulation_falloff_get` with
+    /// `initial_radius` and the current cursor location.
+    fn boundary_falloff(&self, p: DVec3) -> f64 {
+        ClothFalloff {
+            area: self.area.area,
+            location: self.cursor_location,
+            radius: self.initial_radius,
+            sim_limit: self.area.sim_limit,
+            sim_falloff: self.area.sim_falloff,
+        }
+        .weight(p)
     }
 
     /// Adds a deduplicated undirected structural edge with its rest length
@@ -931,122 +1069,9 @@ fn build_buckets(
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::*;
     use super::*;
-    use crate::Face;
     use glam::DQuat;
-
-    fn face(vertices: Vec<u32>) -> Face {
-        Face {
-            vertices,
-            uv: None,
-            material: String::new(),
-            smooth: false,
-            part: None,
-            material_label: None,
-        }
-    }
-
-    fn grid(n: u32) -> Mesh {
-        let mut mesh = Mesh::default();
-        for j in 0..=n {
-            for i in 0..=n {
-                mesh.vertices.push(DVec3::new(
-                    i as f64 / n as f64 - 0.5,
-                    j as f64 / n as f64 - 0.5,
-                    0.,
-                ));
-            }
-        }
-        for j in 0..n {
-            for i in 0..n {
-                let a = j * (n + 1) + i;
-                mesh.faces.push(face(vec![a, a + 1, a + n + 2, a + n + 1]));
-            }
-        }
-        mesh
-    }
-
-    /// Octahedron of radius 1, faces wound outward.
-    fn sphere() -> Mesh {
-        let mut mesh = Mesh {
-            vertices: vec![
-                DVec3::X,
-                DVec3::NEG_X,
-                DVec3::Y,
-                DVec3::NEG_Y,
-                DVec3::Z,
-                DVec3::NEG_Z,
-            ],
-            ..Default::default()
-        };
-        for vertices in [
-            vec![0, 2, 4],
-            vec![2, 1, 4],
-            vec![1, 3, 4],
-            vec![3, 0, 4],
-            vec![2, 0, 5],
-            vec![1, 2, 5],
-            vec![3, 1, 5],
-            vec![0, 3, 5],
-        ] {
-            mesh.faces.push(face(vertices));
-        }
-        mesh
-    }
-
-    fn edge_mesh(a: DVec3, b: DVec3) -> Mesh {
-        let mut mesh = Mesh {
-            vertices: vec![a, b],
-            ..Default::default()
-        };
-        mesh.faces.push(face(vec![0, 1]));
-        mesh
-    }
-
-    fn point_mesh(p: DVec3) -> Mesh {
-        Mesh {
-            vertices: vec![p],
-            ..Default::default()
-        }
-    }
-
-    fn settings_no_gravity() -> ClothSettings {
-        ClothSettings {
-            gravity: 0.0,
-            ..ClothSettings::default()
-        }
-    }
-
-    fn global(settings: &ClothSettings) -> ClothFalloff {
-        ClothFalloff::new(ClothSimArea::Global, DVec3::ZERO, 1.0, settings)
-    }
-
-    fn make(
-        mesh: &Mesh,
-        settings: &ClothSettings,
-        frozen: &[bool],
-        falloff: Option<&[f64]>,
-        area: ClothFalloff,
-    ) -> ClothSim {
-        ClothSim::new(mesh, DMat4::IDENTITY, settings, frozen, falloff, area).unwrap()
-    }
-
-    fn sim_all(
-        mesh: &Mesh,
-        settings: &ClothSettings,
-        frozen: &[bool],
-        falloff: Option<&[f64]>,
-        area: ClothFalloff,
-    ) -> ClothSim {
-        let mut sim = make(mesh, settings, frozen, falloff, area);
-        sim.ensure_all();
-        sim
-    }
-
-    fn step_all(sim: &mut ClothSim) {
-        sim.activate_all();
-        sim.step();
-    }
 
     #[test]
     fn cloth_structural_constraint_returns_stretched_edge_to_rest_length() {
@@ -1861,12 +1886,21 @@ mod tests {
 
         let mesh = point_mesh(local_p);
         let frozen = vec![false];
-        let mut identity = make(&mesh, &settings, &frozen, None, global(&settings));
+        // Grab's radial deformation constraints live inside the brush
+        // radius around the simulation location, so centre each Global
+        // area on its own point.
+        let local_area = ClothFalloff::new(ClothSimArea::Global, local_p, 1.0, &settings);
+        let world_area = ClothFalloff::new(
+            ClothSimArea::Global,
+            world.transform_point3(local_p),
+            1.0,
+            &settings,
+        );
+        let mut identity = make(&mesh, &settings, &frozen, None, local_area);
         identity.ensure_all();
         identity.set_deformation_target(0, local_target, 1.0);
 
-        let mut moved =
-            ClothSim::new(&mesh, world, &settings, &frozen, None, global(&settings)).unwrap();
+        let mut moved = ClothSim::new(&mesh, world, &settings, &frozen, None, world_area).unwrap();
         assert_eq!(
             moved.initial_positions()[0],
             world.transform_point3(local_p)

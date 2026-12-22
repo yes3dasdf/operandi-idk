@@ -12,11 +12,14 @@ polygons, and Voxel Remesh to an all-quad surface).
 - `sculpt_blender/`: brush maths ported from GPL code (falloff curves, the
   brush plane, Kelvinlets, per-point brush rules), kept in its own module
   with its licence notice.
-- `sculpt_cloth.rs`, `sculpt_cloth/sim.rs`: Cloth brush and Cloth Filter
-  settings (types, ranges, defaults; CB-0) and the PBD simulation core
-  `ClothSim` (CB-1) of the cloth port, adapted from GPL code like
-  `sculpt_blender/`; forces, stroke, collision and filter follow in later
-  phases.
+- `sculpt_cloth.rs`, `sculpt_cloth/{sim,force,step}.rs`: Cloth brush and
+  Cloth Filter settings (types, ranges, defaults; CB-0), the PBD simulation
+  core `ClothSim` (CB-1), the eight deform-mode force rules and falloffs
+  (`force.rs`, `ClothStep`; CB-2) and the stroke driver for Local/Global/
+  Dynamic areas and symmetry (`step.rs`, `ClothStroke`, `ClothMirror`,
+  `ClothSpacing`; CB-2) of the cloth port, adapted from GPL code like
+  `sculpt_blender/`; the `SculptBrush::Cloth` stroke, collision, filter and
+  UI follow in later phases.
 - `multires.rs`: multiresolution levels (provisional; open questions
   MR-Q01..Q08 in SPECIFICATION_QUESTIONS.md).
 - `sculpt_weights.rs`: Paint, Smooth, Scale Down, Erase, Set Value on

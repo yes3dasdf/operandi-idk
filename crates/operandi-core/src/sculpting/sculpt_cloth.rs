@@ -14,9 +14,11 @@
 //! CB-0 (2026-12-21): the settings contract — types, ranges and
 //! defaults, saved in user prefs through `BrushSettings::cloth`
 //! (`crate::sculpt`). CB-1: the point-mesh PBD solver core in `sim`
-//! (`ClothSim`, constraints, integration, lazy buckets). Still to come:
-//! the forces and simulation areas CB-2, the `SculptBrush::Cloth` stroke
-//! CB-3, collision CB-5 and the Cloth Filter tool CB-6.
+//! (`ClothSim`, constraints, integration, lazy buckets). CB-2: the eight
+//! deform-mode force rules and falloffs in `force` (`ClothStep`) and the
+//! stroke/area/symmetry driver in `step` (`ClothStroke`, `ClothMirror`,
+//! `ClothSpacing`). Still to come: the `SculptBrush::Cloth` stroke CB-3,
+//! collision CB-5 and the Cloth Filter tool CB-6.
 //!
 //! Ranges and defaults are Blender's (DNA/RNA values in the port plan's
 //! section 1 table), except `gravity`: Operandi has no scene gravity, so
@@ -25,8 +27,15 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
+/// Step input, force rules and force falloffs (CB-2).
+pub mod force;
 /// The Cloth PBD simulation core (CB-1).
 pub mod sim;
+/// Stroke driver: areas, symmetry and step state (CB-2).
+pub mod step;
+
+#[cfg(test)]
+mod test_support;
 
 /// Blender `cloth_mass` range (DNA/RNA): the simulated points' mass; brush
 /// forces are divided by it.
