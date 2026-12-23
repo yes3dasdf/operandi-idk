@@ -3,7 +3,7 @@
 use crate::toolbox_form_tests::button_by_line;
 use crate::*;
 use operandi_core::sculpt::{NormalMode, OffsetMode, TipKind};
-use operandi_core::sculpt_cloth::{ClothDeform, ClothSimArea};
+use operandi_core::sculpt_cloth::{ClothDeform, ClothForceFalloff, ClothSettings, ClothSimArea};
 use operandi_core::{SculptBrush, SculptEdit};
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
@@ -878,9 +878,7 @@ fn duplicate_tools_and_sculpt_brushes_have_their_own_icons() {
         (SculptBrush::Emboss, icons::Icon::SculptEmboss),
         (SculptBrush::Attenuate, icons::Icon::SculptAttenuate),
         (SculptBrush::Spin, icons::Icon::SculptSpin),
-        // CB-3 placeholder icon (the generic Sculpt artwork); CB-4 replaces
-        // it with the studio-rendered `SculptCloth`.
-        (SculptBrush::Cloth, icons::Icon::Sculpt),
+        (SculptBrush::Cloth, icons::Icon::SculptCloth),
         (SculptBrush::VmPaint, icons::Icon::VmapPaint),
         (SculptBrush::VmSmooth, icons::Icon::VmapSmooth),
         (SculptBrush::VmScaleDown, icons::Icon::VmapScaleDown),
@@ -1229,6 +1227,274 @@ fn toolbox_brush_forms_have_the_spec_rows() {
     // Move gains Move Mode after Sculpt Mode (SCT-49).
     a.activate_sculpt(SculptBrush::Move);
     assert_eq!(labels(&a)[..2], ["Sculpt Mode", "Move Mode"]);
+}
+
+/// CB-4: the Cloth brush's exact rows, order, starting values and choice
+/// lists, with its own studio icon in the Sculpt tab.
+#[test]
+fn cloth_form_has_the_spec_rows_and_defaults() {
+    use crate::form::{Kind, Unit};
+    use crate::sculpt_ui::SculptFields;
+    use crate::tool_form::{Bind, ToolFields};
+    let (mut a, _ctx) = app();
+    a.activate_sculpt(SculptBrush::Cloth);
+    let sections = form_sections(&a);
+    let names: Vec<&str> = sections.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["Sculpt: Cloth", "Smooth Brush"]);
+    assert_eq!(
+        sections[0].1,
+        [
+            "Sculpt Mode",
+            "Offset Amount",
+            "—",
+            "Deformation Type",
+            "Force Falloff",
+            "Simulation Area",
+            "Cloth Mass",
+            "Cloth Damping",
+            "Simulation Limit",
+            "Simulation Falloff",
+            "Soft Body Plasticity",
+            "Pin Simulation Boundary",
+            "Gravity",
+            "—",
+            "(own)",
+        ]
+    );
+    assert_eq!(
+        sections[1].1,
+        ["Size", "Auto Scale", "Bias", "Shape Preset", "(own)"]
+    );
+    assert_eq!(
+        crate::sculpt_ui::brush_icon(SculptBrush::Cloth),
+        icons::Icon::SculptCloth
+    );
+    let p = SculptFields::params(&a).unwrap();
+    assert_eq!(p.offset_amount, 0.3);
+    assert_eq!(p.cloth, ClothSettings::default());
+    let form = SculptFields::form(&a, &p);
+    let field = |label: &str| {
+        form.fields()
+            .into_iter()
+            .find(|f| f.row.label == label)
+            .unwrap_or_else(|| panic!("{label} row"))
+    };
+    let choices = |label: &str| match &field(label).row.kind {
+        Kind::Choice(n) => n.clone(),
+        k => panic!("{label} is {k:?}"),
+    };
+    assert_eq!(
+        choices("Deformation Type"),
+        [
+            "Drag",
+            "Push",
+            "Grab",
+            "Pinch Point",
+            "Pinch Perpendicular",
+            "Inflate",
+            "Expand",
+            "Snake Hook",
+        ]
+    );
+    assert_eq!(choices("Force Falloff"), ["Radial", "Plane"]);
+    assert_eq!(choices("Simulation Area"), ["Local", "Global", "Dynamic"]);
+    // Numeric rows carry their unit, limits and default (UIC-90).
+    let number = |label: &str| {
+        let f = field(label);
+        let Bind::Number { get, .. } = &f.bind else {
+            panic!("{label} isn't a number");
+        };
+        match &f.row.kind {
+            Kind::Number { unit, min, max } => (*unit, *min, *max, get(&p), f.suffix),
+            k => panic!("{label} is {k:?}"),
+        }
+    };
+    assert_eq!(number("Cloth Mass"), (Unit::Scalar, 0.01, 2.0, 1.0, ""));
+    assert_eq!(
+        number("Cloth Damping"),
+        (Unit::Percent, 1.0, 100.0, 1.0, " %")
+    );
+    assert_eq!(
+        number("Simulation Limit"),
+        (Unit::Suffix("×"), 0.1, 10.0, 2.5, "×")
+    );
+    assert_eq!(
+        number("Simulation Falloff"),
+        (Unit::Percent, 0.0, 100.0, 75.0, " %")
+    );
+    assert_eq!(
+        number("Soft Body Plasticity"),
+        (Unit::Percent, 0.0, 100.0, 0.0, " %")
+    );
+    assert_eq!(number("Gravity"), (Unit::Scalar, 0.0, 2.0, 1.0, ""));
+    let Bind::Check { get, .. } = &field("Pin Simulation Boundary").bind else {
+        panic!("Pin Simulation Boundary isn't a check");
+    };
+    assert!(!get(&p));
+}
+
+/// CB-4: every Cloth row reads and writes its own Cloth setting, and the
+/// numeric setters refuse out-of-range or non-finite input with the row's
+/// validation message.
+#[test]
+fn cloth_rows_edit_their_settings_and_validate_ranges() {
+    use crate::sculpt_ui::SculptFields;
+    use crate::tool_form::{Bind, ToolFields};
+    let (mut a, _ctx) = app();
+    a.activate_sculpt(SculptBrush::Cloth);
+    let p = SculptFields::params(&a).unwrap();
+    let form = SculptFields::form(&a, &p);
+    let field = |label: &str| {
+        form.fields()
+            .into_iter()
+            .find(|f| f.row.label == label)
+            .unwrap_or_else(|| panic!("{label} row"))
+    };
+    let mut q = p;
+    for (label, index) in [
+        ("Deformation Type", 7),
+        ("Force Falloff", 1),
+        ("Simulation Area", 2),
+    ] {
+        let Bind::Choice { set, .. } = &field(label).bind else {
+            panic!("{label} isn't a choice");
+        };
+        set(&mut q, index);
+    }
+    for (label, value) in [
+        ("Cloth Mass", 0.5),
+        ("Cloth Damping", 50.0),
+        ("Simulation Limit", 4.0),
+        ("Simulation Falloff", 40.0),
+        ("Soft Body Plasticity", 30.0),
+        ("Gravity", 0.5),
+    ] {
+        let Bind::Number { set, .. } = &field(label).bind else {
+            panic!("{label} isn't a number");
+        };
+        set(&mut q, value).unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
+    let Bind::Check { set, .. } = &field("Pin Simulation Boundary").bind else {
+        panic!("Pin Simulation Boundary isn't a check");
+    };
+    set(&mut q, true);
+    a.form_change::<SculptFields>(move |p| *p = q);
+    let c = a.sculpt.settings.cloth.cloth;
+    assert_eq!(c.deform_type, ClothDeform::SnakeHook);
+    assert_eq!(c.force_falloff, ClothForceFalloff::Plane);
+    assert_eq!(c.simulation_area, ClothSimArea::Dynamic);
+    assert_eq!(c.cloth_mass, 0.5);
+    assert_eq!(c.cloth_damping, 0.5);
+    assert_eq!(c.cloth_sim_limit, 4.0);
+    assert_eq!(c.cloth_sim_falloff, 0.4);
+    assert_eq!(c.cloth_constraint_softbody_strength, 0.3);
+    assert!(c.use_cloth_pin_simulation_boundary);
+    assert_eq!(c.gravity, 0.5);
+    // Out-of-range and non-finite values are refused with `validate`'s why.
+    let refusal = |label: &str, value: f64| {
+        let mut bad = p;
+        let Bind::Number { set, .. } = &field(label).bind else {
+            panic!("{label} isn't a number");
+        };
+        set(&mut bad, value).expect_err(label)
+    };
+    assert_eq!(
+        refusal("Cloth Mass", 5.0),
+        "Cloth Mass must be from 0.01 to 2"
+    );
+    assert_eq!(
+        refusal("Cloth Mass", f64::NAN),
+        "Cloth values must be finite numbers"
+    );
+    assert_eq!(
+        refusal("Cloth Damping", 0.5),
+        "Cloth Damping must be from 1 % to 100 %"
+    );
+    assert_eq!(
+        refusal("Simulation Limit", 0.05),
+        "Simulation Limit must be from 0.1 to 10"
+    );
+    assert_eq!(
+        refusal("Simulation Falloff", 120.0),
+        "Simulation Falloff must be from 0 % to 100 %"
+    );
+    assert_eq!(
+        refusal("Soft Body Plasticity", -1.0),
+        "Soft Body Plasticity must be from 0 % to 100 %"
+    );
+    assert_eq!(refusal("Gravity", 2.5), "Gravity must be from 0 to 2");
+}
+
+/// CB-4: rows that only apply to some simulation areas stay in place but
+/// grey out with a reason (UIC-117).
+#[test]
+fn cloth_rows_grey_outside_their_simulation_area() {
+    use crate::form::When;
+    use crate::sculpt_ui::SculptFields;
+    use crate::tool_form::ToolFields;
+    let (mut a, _ctx) = app();
+    a.activate_sculpt(SculptBrush::Cloth);
+    let state = |a: &Operandi, label: &str| -> (When, Option<String>) {
+        let p = SculptFields::params(a).unwrap();
+        let form = SculptFields::form(a, &p);
+        let f = form
+            .fields()
+            .into_iter()
+            .find(|f| f.row.label == label)
+            .unwrap_or_else(|| panic!("{label} row"));
+        (f.row.when.clone(), f.disabled_tip.clone())
+    };
+    let live = |a: &Operandi, label: &str| {
+        let (when, tip) = state(a, label);
+        assert_ne!(when, When::Never, "{label} live");
+        assert!(tip.is_none(), "{label} has no disabled tip");
+    };
+    let greyed = |a: &Operandi, label: &str| {
+        let (when, tip) = state(a, label);
+        assert_eq!(when, When::Never, "{label} greyed");
+        assert!(tip.is_some_and(|t| !t.is_empty()), "{label} says why");
+    };
+    for label in [
+        "Deformation Type",
+        "Force Falloff",
+        "Simulation Area",
+        "Cloth Mass",
+        "Cloth Damping",
+        "Simulation Limit",
+        "Simulation Falloff",
+        "Soft Body Plasticity",
+        "Pin Simulation Boundary",
+        "Gravity",
+    ] {
+        live(&a, label);
+    }
+    for area in [ClothSimArea::Global, ClothSimArea::Dynamic] {
+        a.form_change::<SculptFields>(move |p| p.cloth.simulation_area = area);
+        for label in [
+            "Deformation Type",
+            "Force Falloff",
+            "Simulation Area",
+            "Cloth Mass",
+            "Cloth Damping",
+            "Soft Body Plasticity",
+            "Gravity",
+        ] {
+            live(&a, label);
+        }
+        // Pin Simulation Boundary is Local-only.
+        greyed(&a, "Pin Simulation Boundary");
+        match area {
+            ClothSimArea::Global => {
+                greyed(&a, "Simulation Limit");
+                greyed(&a, "Simulation Falloff");
+            }
+            ClothSimArea::Dynamic => {
+                live(&a, "Simulation Limit");
+                live(&a, "Simulation Falloff");
+            }
+            ClothSimArea::Local => unreachable!(),
+        }
+    }
 }
 
 /// SCT-45: on a plain mesh Attenuate is greyed with its reason and its command refuses.

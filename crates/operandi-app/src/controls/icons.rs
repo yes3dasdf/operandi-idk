@@ -207,6 +207,8 @@ pub enum Icon {
     SculptEmboss,
     SculptAttenuate,
     SculptSpin,
+    // Cloth brush (CB-4); rendered artwork only, in `rendered only:` below.
+    SculptCloth,
     // Vertex Map Tools (batch 17, VMT-01).
     VmapPaint,
     VmapSmooth,
@@ -1234,6 +1236,7 @@ icon_files! {
     ListStitchGenerator => "item-list-stitch-generator",
     ListSurfaceGenerator => "item-list-surface-generator",
     ListVdbVolume => "item-list-vdb-volume",
+    SculptCloth => "sculpt-cloth",
     LinkCopy => "link-copy",
     LinkIndependent => "link-independent",
     LinkProportional => "link-proportional",

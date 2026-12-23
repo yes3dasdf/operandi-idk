@@ -145,7 +145,7 @@
           {
             "command": "Sculpt Cloth",
             "label": "Cloth",
-            "icon": "sculpt",
+            "icon": "sculpt-cloth",
             "tooltip": "Cloth · sculpt.cloth · {chord}\nSimulates the surface as cloth and pulls it with the brush.\nCtrl: reverse push, drag and inflate"
           }
         ]

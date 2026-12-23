@@ -1379,6 +1379,25 @@ mod tests {
             parse_sculpt("tool.set {sculpt.push} ?"),
             Some(SculptLine::ToolSet(SculptBrush::Push, Switch::Query))
         );
+        assert_eq!(
+            parse_sculpt("sculpt.cloth"),
+            Some(SculptLine::Start(SculptBrush::Cloth))
+        );
+        assert_eq!(
+            parse_sculpt("Sculpt Cloth"),
+            Some(SculptLine::Start(SculptBrush::Cloth))
+        );
+        for (line, switch) in [
+            ("tool.set sculpt.cloth on", Switch::On),
+            ("tool.set {sculpt.cloth} off", Switch::Off),
+            ("tool.set sculpt.cloth ?", Switch::Query),
+        ] {
+            assert_eq!(
+                parse_sculpt(line),
+                Some(SculptLine::ToolSet(SculptBrush::Cloth, switch)),
+                "{line}"
+            );
+        }
         assert!(matches!(
             parse_sculpt("sculpt.push x"),
             Some(SculptLine::Usage(_))

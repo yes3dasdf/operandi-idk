@@ -19,9 +19,9 @@
 //! stroke/area/symmetry driver in `step` (`ClothStroke`, `ClothMirror`,
 //! `ClothSpacing`). CB-3: the `SculptBrush::Cloth` stroke path in
 //! `crate::sculpt::Stroke`, the app pointer/undo/cancel/prefs wiring and
-//! the limit/falloff/plane cursor overlays. Still to come: the Cloth
-//! tool rows and guide (CB-4), collision (CB-5) and the Cloth Filter
-//! tool (CB-6).
+//! the limit/falloff/plane cursor overlays. CB-4 adds the Cloth Tool
+//! Properties rows, studio icon and guide page. Still to come: collision
+//! (CB-5) and the Cloth Filter tool (CB-6).
 //!
 //! Ranges and defaults are Blender's (DNA/RNA values in the port plan's
 //! section 1 table), except `gravity`: Operandi has no scene gravity, so

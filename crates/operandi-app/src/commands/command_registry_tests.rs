@@ -528,6 +528,34 @@ fn stage_two_parser_fixes() {
     assert_eq!(a.status, "1");
 }
 
+/// CB-4: the Cloth brush starts, toggles and answers tool.set like the
+/// other sculpt brushes, and its toolbox button report lights while on.
+#[test]
+fn cloth_brush_commands_toggle_and_answer() {
+    let mut a = box_app();
+    let state = a.line_state("Sculpt Cloth").expect("Sculpt Cloth action");
+    assert!(state.unavailable.is_none(), "{:?}", state.unavailable);
+    assert!(!state.on);
+    a.execute("sculpt.cloth");
+    assert_eq!(a.sculpt.brush, Some(SculptBrush::Cloth), "{}", a.status);
+    assert!(a.line_state("Sculpt Cloth").unwrap().on);
+    // The bare command toggles off.
+    a.execute("sculpt.cloth");
+    assert_eq!(a.sculpt.brush, None, "{}", a.status);
+    // Modo's tool.set forms turn it on, answer and turn it off.
+    a.execute("tool.set sculpt.cloth on");
+    assert_eq!(a.sculpt.brush, Some(SculptBrush::Cloth), "{}", a.status);
+    a.execute("tool.set sculpt.cloth ?");
+    assert_eq!(a.status, "1");
+    a.execute("tool.set {sculpt.cloth} off");
+    assert_eq!(a.sculpt.brush, None, "{}", a.status);
+    a.execute("tool.set sculpt.cloth ?");
+    assert_eq!(a.status, "0");
+    // The Input Map action name selects it like the command.
+    a.execute("Sculpt Cloth");
+    assert_eq!(a.sculpt.brush, Some(SculptBrush::Cloth), "{}", a.status);
+}
+
 /// UIC-165: Modo names run the same operation as their phrase.
 #[test]
 fn modo_names_run_their_phrases() {

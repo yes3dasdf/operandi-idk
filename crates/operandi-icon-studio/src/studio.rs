@@ -833,6 +833,8 @@ pub enum Sample {
     SculptCenterPinch,
     /// Sculpt Tangent Pinch: a ridge pinched to a line.
     SculptTangentPinch,
+    /// Sculpt Cloth: a draped surface with soft folds and a brush ring.
+    SculptCloth,
     /// Vertex Map Paint: a red weight stroke.
     VmapPaint,
     /// Vertex Map Smooth: a red patch, ragged edge smoothed.
@@ -1533,7 +1535,7 @@ pub enum Sample {
 }
 
 impl Sample {
-    pub const ALL: [Sample; 614] = [
+    pub const ALL: [Sample; 615] = [
         Sample::Cube,
         Sample::SelectedFace,
         Sample::Sphere,
@@ -1799,6 +1801,7 @@ impl Sample {
         Sample::SculptSpin,
         Sample::SculptCenterPinch,
         Sample::SculptTangentPinch,
+        Sample::SculptCloth,
         Sample::VmapPaint,
         Sample::VmapSmooth,
         Sample::VmapScaleDown,
@@ -2410,6 +2413,7 @@ impl Sample {
             Sample::SculptCarve => "sculpt-carve",
             Sample::SculptScar => "sculpt-scar",
             Sample::SculptClay => "sculpt-clay",
+            Sample::SculptCloth => "sculpt-cloth",
             Sample::SculptSmooth => "sculpt-smooth",
             Sample::SculptAttenuate => "sculpt-attenuate",
             Sample::SculptSmudge => "sculpt-smudge",
@@ -7949,86 +7953,6 @@ fn sample_mesh(sample: Sample) -> Result<Mesh> {
                 )?,
             ])?
         }
-        Sample::VmapPaint => merge(vec![
-            heightfield(
-                40,
-                0.55,
-                |_, _| 0.,
-                |x, z| {
-                    if (z - 0.22 * (x * 5.).sin()).abs() < 0.11 && x.abs() < 0.42 {
-                        "Axis X"
-                    } else {
-                        CLAY
-                    }
-                },
-            )?,
-            brush_ring(0.38, 0.22 * (0.38_f64 * 5.).sin(), 0.08, 0.15)?,
-        ])?,
-        Sample::VmapSmooth => heightfield(
-            64,
-            0.55,
-            |_, _| 0.,
-            |x, z| {
-                let r = (x * x + z * z).sqrt();
-                let a = z.atan2(x);
-                let edge = if x - z < 0. {
-                    0.32 + 0.07 * (9. * a).sin().signum()
-                } else {
-                    0.34
-                };
-                if r < edge { "Axis X" } else { CLAY }
-            },
-        )?,
-        Sample::VmapScaleDown => merge(vec![
-            heightfield(
-                40,
-                0.55,
-                |_, _| 0.,
-                |x, z| {
-                    if (x * x + z * z).sqrt() < 0.22 {
-                        "Axis X"
-                    } else {
-                        CLAY
-                    }
-                },
-            )?,
-            brush_ring(0., 0., 0.04, 0.4)?,
-            arrow(
-                DVec3::new(0., 0.62, 0.),
-                DVec3::new(0., 0.08, 0.),
-                0.06,
-                "New",
-            )?,
-        ])?,
-        Sample::VmapErase => merge(vec![
-            heightfield(
-                48,
-                0.55,
-                |_, _| 0.,
-                |x, z| {
-                    let stroke = ((x - z) / std::f64::consts::SQRT_2).abs() < 0.08;
-                    if (x * x + z * z).sqrt() < 0.4 && !stroke {
-                        "Axis X"
-                    } else {
-                        CLAY
-                    }
-                },
-            )?,
-            brush_ring(0.25, -0.25, 0.06, 0.14)?,
-        ])?,
-        Sample::VmapSetValue => {
-            let lift = DVec3::Y * 0.3 + toward(0.25);
-            merge(vec![
-                heightfield(24, 0.55, |_, _| 0., |_, _| "Axis X")?,
-                tube(
-                    &[flat(-0.5, 0.) + lift, flat(0.5, 0.) + lift],
-                    0.05,
-                    10,
-                    CLAY,
-                )?,
-                ball(flat(0.18, 0.) + lift, 0.11, "Selected")?,
-            ])?
-        }
         Sample::TipSmooth => {
             let mut p: Vec<(f64, f64)> = (0..=16)
                 .map(|k| {
@@ -8126,30 +8050,6 @@ fn sample_mesh(sample: Sample) -> Result<Mesh> {
                     flat(0.42, y) - DVec3::new(0.14, 0.025, 0.14),
                     flat(0.42, y) + DVec3::new(0.14, 0.025, 0.14),
                     if k == 2 { "Selected" } else { CLAY },
-                )?);
-            }
-            merge(parts)?
-        }
-        Sample::VmapTransfer => {
-            let low = deformed(heightfield(16, 0.55, |_, _| 0., |_, _| CLAY)?, |v| {
-                v - DVec3::Y * 0.42
-            });
-            let high = deformed(
-                heightfield(
-                    16,
-                    0.36,
-                    |_, _| 0.,
-                    |x, z| if x + z < 0.1 { "Axis X" } else { CLAY },
-                )?,
-                |v| v * DVec3::new(1., 0.6, 1.) + DVec3::Y * 0.22,
-            );
-            let mut parts = vec![low, high];
-            for (x, z) in [(-0.28, 0.12), (0.12, -0.28)] {
-                parts.push(arrow(
-                    DVec3::new(x, -0.38, z),
-                    DVec3::new(x, 0.08, z),
-                    0.045,
-                    "New",
                 )?);
             }
             merge(parts)?
@@ -11402,8 +11302,30 @@ fn sample_mesh(sample: Sample) -> Result<Mesh> {
             operandi_core::primitive::append_geometry(&mut bulb, base)?;
             bulb
         }
+        Sample::SculptCloth => sculpt_cloth_mesh()?,
         other => return Err(format!("{other:?} is drawn by a UV sample function")),
     })
+}
+
+/// Cloth brush: a draped surface with soft folds and a brush ring.
+fn sculpt_cloth_mesh() -> Result<Mesh> {
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    merge(vec![
+        heightfield(
+            64,
+            0.55,
+            |x, z| {
+                let u = (x + z) * c;
+                let v = (x - z) * c;
+                // Loose hanging folds: three rounded ridges that bend a
+                // little along their length, fading at the rim.
+                let fold = (v * 10. + 0.9 * (u * 5.).sin()).sin();
+                0.17 * fold * fold * bell(v, 0.42) * bell(u, 0.5)
+            },
+            |_, _| CLAY,
+        )?,
+        brush_ring(0.12, 0.12, 0.2, 0.26)?,
+    ])
 }
 
 /// How far from the picture's centre a point may land, metres: two 32 px

@@ -16,7 +16,9 @@ use operandi_core::sculpt::{
     StrokeSetup, TipKind, TipShape,
 };
 use operandi_core::sculpt_cloth::{
-    ClothDeform, ClothForceFalloff, ClothSettings, ClothSimArea,
+    CLOTH_DAMPING_RANGE, CLOTH_GRAVITY_RANGE, CLOTH_MASS_RANGE, CLOTH_SIM_FALLOFF_RANGE,
+    CLOTH_SIM_LIMIT_RANGE, CLOTH_SOFTBODY_STRENGTH_RANGE, ClothDeform, ClothForceFalloff,
+    ClothSettings, ClothSimArea,
     force::{ClothStep, brush_plane, falloff_plane},
     step::ClothSpacing,
 };
@@ -59,8 +61,7 @@ pub(crate) fn brush_icon(brush: SculptBrush) -> icons::Icon {
         SculptBrush::Emboss => icons::Icon::SculptEmboss,
         SculptBrush::Attenuate => icons::Icon::SculptAttenuate,
         SculptBrush::Spin => icons::Icon::SculptSpin,
-        // CB-3 placeholder: CB-4 adds the studio-rendered `SculptCloth`.
-        SculptBrush::Cloth => icons::Icon::Sculpt,
+        SculptBrush::Cloth => icons::Icon::SculptCloth,
         SculptBrush::VmPaint => icons::Icon::VmapPaint,
         SculptBrush::VmSmooth => icons::Icon::VmapSmooth,
         SculptBrush::VmScaleDown => icons::Icon::VmapScaleDown,
@@ -314,6 +315,17 @@ pub(crate) enum Row {
     SetColor,
     Color,
     Alpha,
+    /// Cloth brush rows (CB-4; `ClothSettings` in `sculpt_cloth.rs`).
+    ClothDeformationType,
+    ClothForceFalloff,
+    ClothSimulationArea,
+    ClothMass,
+    ClothDamping,
+    ClothSimulationLimit,
+    ClothSimulationFalloff,
+    ClothSoftBodyPlasticity,
+    ClothPinSimulationBoundary,
+    ClothGravity,
     /// Lock Borders and Lock Corners (SCT-01, SI-24): the Sculpt tab's
     /// switches, at the bottom of every sculpt brush's form.
     Locks,
@@ -430,9 +442,26 @@ pub(crate) fn toolbox_rows(brush: SculptBrush) -> (Vec<Row>, Vec<Row>) {
             ],
             vec![],
         ),
-        // CB-3: a working Cloth brush before CB-4 adds its own rows and
-        // toolbox button; strength uses Offset Amount (middle-drag).
-        SculptBrush::Cloth => (vec![SculptMode, Divider, OffsetAmount], vec![]),
+        // CB-4: the Cloth brush's settings (Blender's cloth rows) in one
+        // block with the shared strength row.
+        SculptBrush::Cloth => (
+            vec![
+                SculptMode,
+                OffsetAmount,
+                Divider,
+                ClothDeformationType,
+                ClothForceFalloff,
+                ClothSimulationArea,
+                ClothMass,
+                ClothDamping,
+                ClothSimulationLimit,
+                ClothSimulationFalloff,
+                ClothSoftBodyPlasticity,
+                ClothPinSimulationBoundary,
+                ClothGravity,
+            ],
+            vec![],
+        ),
         // VMT-03: the Vertex Map Tools' forms (Erase has none, and they
         // have no locks).
         SculptBrush::VmPaint
@@ -500,6 +529,214 @@ struct RowCtx {
     pen_seen: bool,
 }
 
+/// SI-10, SPM: Sculpt Mode's choices and image-only entries (`SCT-07`).
+
+/// A scalar Cloth setting with its range shown as the row's limits.
+fn cloth_scalar(
+    key: &str,
+    label: &str,
+    unit: Unit,
+    range: (f64, f64),
+    get: impl Fn(&ClothSettings) -> f64 + 'static,
+    set: impl Fn(&mut ClothSettings, f64) + 'static,
+) -> tf::Field<BrushSettings> {
+    let mut field = tf::number(
+        key,
+        label,
+        unit,
+        move |p: &BrushSettings| get(&p.cloth),
+        move |p, v| {
+            set(&mut p.cloth, v);
+            p.validate()
+        },
+    );
+    field.row = field.row.range(range.0, range.1);
+    field
+}
+
+/// A Cloth setting stored as a 0..1 factor but shown as a percentage.
+fn cloth_percent(
+    key: &str,
+    label: &str,
+    range: (f64, f64),
+    get: impl Fn(&ClothSettings) -> f64 + 'static,
+    set: impl Fn(&mut ClothSettings, f64) + 'static,
+) -> tf::Field<BrushSettings> {
+    let mut field = pct(
+        key,
+        label,
+        move |p: &BrushSettings| get(&p.cloth),
+        move |p, v| set(&mut p.cloth, v),
+    );
+    field.row = field.row.range(range.0, range.1);
+    field
+}
+
+/// CB-4: the Cloth brush's own rows (Deformation Type through Gravity),
+/// plus the gating of the rows that only apply to some simulation areas.
+fn cloth_row_field(row: Row, p: &BrushSettings) -> tf::Field<BrushSettings> {
+    let area = p.cloth.simulation_area;
+    let global = area == ClothSimArea::Global;
+    let local = area == ClothSimArea::Local;
+    match row {
+        Row::ClothDeformationType => tf::choice(
+            "sculpt_cloth_deformation_type",
+            "Deformation Type",
+            &[
+                (ClothDeform::Drag, "Drag"),
+                (ClothDeform::Push, "Push"),
+                (ClothDeform::Grab, "Grab"),
+                (ClothDeform::PinchPoint, "Pinch Point"),
+                (ClothDeform::PinchPerpendicular, "Pinch Perpendicular"),
+                (ClothDeform::Inflate, "Inflate"),
+                (ClothDeform::Expand, "Expand"),
+                (ClothDeform::SnakeHook, "Snake Hook"),
+            ],
+            |p: &BrushSettings| p.cloth.deform_type,
+            |p, d| p.cloth.deform_type = d,
+        )
+        .tip("How the brush deforms the cloth: Drag pulls along the stroke, Push pushes in, Grab and Snake Hook stretch, Pinch gathers, Inflate and Expand swell"),
+        Row::ClothForceFalloff => tf::choice(
+            "sculpt_cloth_force_falloff",
+            "Force Falloff",
+            &[
+                (ClothForceFalloff::Radial, "Radial"),
+                (ClothForceFalloff::Plane, "Plane"),
+            ],
+            |p: &BrushSettings| p.cloth.force_falloff,
+            |p, f| p.cloth.force_falloff = f,
+        )
+        .tip(
+            "Radial: the force falls off around the brush centre. Plane: with distance from a \
+             plane through the brush facing the stroke direction",
+        ),
+        Row::ClothSimulationArea => tf::choice(
+            "sculpt_cloth_simulation_area",
+            "Simulation Area",
+            &[
+                (ClothSimArea::Local, "Local"),
+                (ClothSimArea::Global, "Global"),
+                (ClothSimArea::Dynamic, "Dynamic"),
+            ],
+            |p: &BrushSettings| p.cloth.simulation_area,
+            |p, a| p.cloth.simulation_area = a,
+        )
+        .tip("Local: a fixed area around the first touch. Global: the whole mesh. Dynamic: an area that moves with the brush"),
+        Row::ClothMass => cloth_scalar(
+            "sculpt_cloth_mass",
+            "Cloth Mass",
+            Unit::Scalar,
+            CLOTH_MASS_RANGE,
+            |c| c.cloth_mass,
+            |c, v| c.cloth_mass = v,
+        )
+        .tip("Mass of the simulated points; brush forces are divided by it"),
+        Row::ClothDamping => cloth_percent(
+            "sculpt_cloth_damping",
+            "Cloth Damping",
+            (CLOTH_DAMPING_RANGE.0 * 100., CLOTH_DAMPING_RANGE.1 * 100.),
+            |c| c.cloth_damping,
+            |c, v| c.cloth_damping = v,
+        )
+        .tip("How much motion each step loses; higher values settle sooner"),
+        Row::ClothSimulationLimit => cloth_scalar(
+            "sculpt_cloth_sim_limit",
+            "Simulation Limit",
+            Unit::Suffix("×"),
+            CLOTH_SIM_LIMIT_RANGE,
+            |c| c.cloth_sim_limit,
+            |c, v| c.cloth_sim_limit = v,
+        )
+        .tip("How far past the brush the simulation area reaches, in brush radii")
+        .enabled_if(
+            !global,
+            "Global simulates the whole mesh: there is no simulation area limit",
+        ),
+        Row::ClothSimulationFalloff => cloth_percent(
+            "sculpt_cloth_sim_falloff",
+            "Simulation Falloff",
+            (
+                CLOTH_SIM_FALLOFF_RANGE.0 * 100.,
+                CLOTH_SIM_FALLOFF_RANGE.1 * 100.,
+            ),
+            |c| c.cloth_sim_falloff,
+            |c, v| c.cloth_sim_falloff = v,
+        )
+        .tip(
+            "Share of the simulation limit that keeps full strength before fading toward the \
+             outer limit",
+        )
+        .enabled_if(!global, "Global has no simulation area edge to fade"),
+        Row::ClothSoftBodyPlasticity => cloth_percent(
+            "sculpt_cloth_soft_body_plasticity",
+            "Soft Body Plasticity",
+            (
+                CLOTH_SOFTBODY_STRENGTH_RANGE.0 * 100.,
+                CLOTH_SOFTBODY_STRENGTH_RANGE.1 * 100.,
+            ),
+            |c| c.cloth_constraint_softbody_strength,
+            |c, v| c.cloth_constraint_softbody_strength = v,
+        )
+        .tip(
+            "How strongly the cloth pulls back toward the shape it had when the stroke began; \
+             0 % turns it off",
+        ),
+        Row::ClothPinSimulationBoundary => tf::check(
+            "sculpt_cloth_pin_simulation_boundary",
+            "Pin Simulation Boundary",
+            |p: &BrushSettings| p.cloth.use_cloth_pin_simulation_boundary,
+            |p, on| p.cloth.use_cloth_pin_simulation_boundary = on,
+        )
+        .tip("Hold the edge of the local simulation area in place so the rest of the cloth can move inside it")
+        .enabled_if(
+            local,
+            "Pin Simulation Boundary only applies to a Local simulation area",
+        ),
+        Row::ClothGravity => cloth_scalar(
+            "sculpt_cloth_gravity",
+            "Gravity",
+            Unit::Scalar,
+            CLOTH_GRAVITY_RANGE,
+            |c| c.gravity,
+            |c, v| c.gravity = v,
+        )
+        .tip("Downward pull on the cloth; 0 is off"),
+        _ => unreachable!("not a Cloth row: {row:?}"),
+    }
+}
+
+/// The image- and UV-only rows: shown greyed with why (SCT-07, UIC-117,
+/// SI-Q3). They hold no setting until those features exist.
+fn image_only_row(row: Row) -> Option<tf::Field<BrushSettings>> {
+    Some(match row {
+        Row::SoftFilter => tf::check("sculpt_soft_filter", "Soft Filter", |_| false, |_, _| {})
+            .tip("Smooths an image map's detail more gently")
+            .enabled_if(false, IMAGE_ONLY),
+        Row::RigidUvs => tf::check("sculpt_rigid_uvs", "Rigid UVs", |_| false, |_, _| {})
+            .tip("Keeps the moved points' UVs fixed")
+            .enabled_if(false, "UV sculpting isn't in Operandi yet"),
+        Row::PaintMode => tf::choice(
+            "sculpt_paint_mode",
+            "Paint Mode",
+            &[((), "Automatic")],
+            |_| (),
+            |_, ()| {},
+        )
+        .tip("How image sculpting and image painting combine")
+        .enabled_if(false, IMAGE_ONLY),
+        Row::SetColor => tf::check("sculpt_set_color", "Set Color", |_| false, |_, _| {})
+            .tip("Paint a colour into an image map while sculpting")
+            .enabled_if(false, IMAGE_ONLY),
+        Row::Color => tf::value("sculpt_color", "Color", "1.0 0.0 0.0")
+            .tip("The colour Set Color paints")
+            .enabled_if(false, IMAGE_ONLY),
+        Row::Alpha => pct("sculpt_alpha", "Alpha", |_| 1., |_, _| {})
+            .tip("How strongly Set Color paints")
+            .enabled_if(false, IMAGE_ONLY),
+        _ => return None,
+    })
+}
+
 /// The field for one brush row; `None` for dividers and the locks (drawn
 /// by `locks_item`).
 fn row_field(
@@ -521,9 +758,22 @@ fn row_field(
         brush,
         SculptBrush::Inflate | SculptBrush::Push | SculptBrush::Smooth | SculptBrush::Move
     );
+    if let Some(field) = image_only_row(row) {
+        return Some(field);
+    }
     Some(match row {
         Row::Divider | Row::Locks => return None,
         Row::SculptMode => sculpt_mode_field(foundation),
+        Row::ClothDeformationType
+        | Row::ClothForceFalloff
+        | Row::ClothSimulationArea
+        | Row::ClothMass
+        | Row::ClothDamping
+        | Row::ClothSimulationLimit
+        | Row::ClothSimulationFalloff
+        | Row::ClothSoftBodyPlasticity
+        | Row::ClothPinSimulationBoundary
+        | Row::ClothGravity => cloth_row_field(row, p),
         Row::MoveMode => tf::choice(
             "sculpt_move_mode",
             "Move Mode",

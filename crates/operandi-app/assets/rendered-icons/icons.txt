@@ -501,6 +501,7 @@ sculpt-attenuate SculptAttenuate
 sculpt-carve SculptCarve
 sculpt-center-pinch SculptCenterPinch
 sculpt-clay SculptClay
+sculpt-cloth SculptCloth
 sculpt-emboss SculptEmboss
 sculpt-flatten SculptFlatten
 sculpt-fold SculptFold

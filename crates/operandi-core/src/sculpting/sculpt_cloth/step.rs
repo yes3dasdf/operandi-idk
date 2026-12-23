@@ -355,10 +355,16 @@ impl ClothStroke {
             ClothSimArea::Local => initial_center,
             ClothSimArea::Global | ClothSimArea::Dynamic => step.center,
         };
+        // Local's sphere is fixed at the press; Dynamic follows the step's
+        // brush radius (e.g. pen pressure or a size drag).
+        let area_radius = match area_kind {
+            ClothSimArea::Local => self.initial_radius,
+            ClothSimArea::Global | ClothSimArea::Dynamic => step.radius,
+        };
         self.sim.set_area(ClothFalloff::new(
             area_kind,
             sim_location,
-            step.radius,
+            area_radius,
             &self.settings,
         ));
         self.sim.set_sim_location(sim_location);
@@ -662,6 +668,32 @@ mod tests {
             initial_constraints,
             "Local constraints are built once, never rebuilt"
         );
+    }
+
+    #[test]
+    fn cloth_local_area_keeps_the_press_radius_when_the_step_radius_changes() {
+        let settings = area_settings(
+            ClothDeform::Drag,
+            ClothForceFalloff::Radial,
+            ClothSimArea::Local,
+        );
+        let mesh = grid(8);
+        let frozen = vec![false; mesh.vertices.len()];
+        let center = DVec3::ZERO;
+        let radius = 0.25;
+        let mut stroke = start(
+            &mesh,
+            identity_mirror(),
+            &settings,
+            &frozen,
+            None,
+            &press_at(center, radius),
+        );
+        let step = drag_step(center, radius * 3.0, DVec3::new(0.1, 0.0, 0.0));
+        stroke.apply_step(&step).unwrap();
+        let area = stroke.simulation().area();
+        assert_eq!(area.radius, radius);
+        assert_eq!(area.limit(), radius * (1.0 + settings.cloth_sim_limit));
     }
 
     #[test]
