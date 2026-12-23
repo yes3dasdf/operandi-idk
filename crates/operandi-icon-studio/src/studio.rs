@@ -2155,6 +2155,9 @@ impl Sample {
 
     /// File stem and icon slug.
     pub fn slug(self) -> &'static str {
+        if let Some(slug) = self.sculpt_slug() {
+            return slug;
+        }
         match self {
             Sample::Cube => "prim-cube",
             Sample::SelectedFace => "select-polygon",
@@ -2406,27 +2409,6 @@ impl Sample {
             Sample::LevelDown => "multires-level-down",
             Sample::DeleteHigher => "multires-delete-higher",
             Sample::ApplyMultires => "multires-apply",
-            Sample::SculptPush => "sculpt-push",
-            Sample::SculptMove => "sculpt-move",
-            Sample::SculptInflate => "sculpt-inflate",
-            Sample::SculptFold => "sculpt-fold",
-            Sample::SculptCarve => "sculpt-carve",
-            Sample::SculptScar => "sculpt-scar",
-            Sample::SculptClay => "sculpt-clay",
-            Sample::SculptCloth => "sculpt-cloth",
-            Sample::SculptSmooth => "sculpt-smooth",
-            Sample::SculptAttenuate => "sculpt-attenuate",
-            Sample::SculptSmudge => "sculpt-smudge",
-            Sample::SculptFlatten => "sculpt-flatten",
-            Sample::SculptEmboss => "sculpt-emboss",
-            Sample::SculptSpin => "sculpt-spin",
-            Sample::SculptCenterPinch => "sculpt-center-pinch",
-            Sample::SculptTangentPinch => "sculpt-tangent-pinch",
-            Sample::VmapPaint => "vmap-paint",
-            Sample::VmapSmooth => "vmap-smooth",
-            Sample::VmapScaleDown => "vmap-scale-down",
-            Sample::VmapErase => "vmap-erase",
-            Sample::VmapSetValue => "vmap-set-value",
             Sample::TipSmooth => "tip-smooth",
             Sample::TipHard => "tip-hard",
             Sample::TipSphere => "tip-sphere",
@@ -2686,6 +2668,35 @@ impl Sample {
     }
 
     /// The slug of a UV tab sample, or `None` for any other sample.
+    /// Sculpt and vertex-map samples' slugs, split out of [`Sample::slug`]
+    /// so the big match stays under its allowlisted size.
+    fn sculpt_slug(self) -> Option<&'static str> {
+        Some(match self {
+            Sample::SculptPush => "sculpt-push",
+            Sample::SculptMove => "sculpt-move",
+            Sample::SculptInflate => "sculpt-inflate",
+            Sample::SculptFold => "sculpt-fold",
+            Sample::SculptCarve => "sculpt-carve",
+            Sample::SculptScar => "sculpt-scar",
+            Sample::SculptClay => "sculpt-clay",
+            Sample::SculptCloth => "sculpt-cloth",
+            Sample::SculptSmooth => "sculpt-smooth",
+            Sample::SculptAttenuate => "sculpt-attenuate",
+            Sample::SculptSmudge => "sculpt-smudge",
+            Sample::SculptFlatten => "sculpt-flatten",
+            Sample::SculptEmboss => "sculpt-emboss",
+            Sample::SculptSpin => "sculpt-spin",
+            Sample::SculptCenterPinch => "sculpt-center-pinch",
+            Sample::SculptTangentPinch => "sculpt-tangent-pinch",
+            Sample::VmapPaint => "vmap-paint",
+            Sample::VmapSmooth => "vmap-smooth",
+            Sample::VmapScaleDown => "vmap-scale-down",
+            Sample::VmapErase => "vmap-erase",
+            Sample::VmapSetValue => "vmap-set-value",
+            _ => return None,
+        })
+    }
+
     fn uv_slug(self) -> Option<&'static str> {
         Some(match self {
             Sample::UvProject => "uv-project",
@@ -8000,27 +8011,7 @@ fn sample_mesh(sample: Sample) -> Result<Mesh> {
                 "New",
             )?,
         ])?,
-        Sample::TipText => {
-            let q = glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_4);
-            merge(vec![
-                brush_tip(&[(0.5, -0.02), (0.5, 0.0), (0., 0.0)])?,
-                deformed(
-                    merge(vec![
-                        block_by(
-                            DVec3::new(-0.34, 0., 0.14),
-                            DVec3::new(0.34, 0.2, 0.3),
-                            "New",
-                        )?,
-                        block_by(
-                            DVec3::new(-0.08, 0., -0.36),
-                            DVec3::new(0.08, 0.2, 0.3),
-                            "New",
-                        )?,
-                    ])?,
-                    |v| q * v,
-                ),
-            ])?
-        }
+        Sample::TipText => tip_text_mesh()?,
         Sample::TipTexture => {
             let mut parts = vec![brush_tip(&[(0.5, -0.02), (0.5, 0.0), (0., 0.0)])?];
             for i in -2..=2 {
@@ -11325,6 +11316,29 @@ fn sculpt_cloth_mesh() -> Result<Mesh> {
             |_, _| CLAY,
         )?,
         brush_ring(0.12, 0.12, 0.2, 0.26)?,
+    ])
+}
+
+/// Tip Text icon mesh, split out of [`sample_mesh`].
+fn tip_text_mesh() -> Result<Mesh> {
+    let q = glam::DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_4);
+    merge(vec![
+        brush_tip(&[(0.5, -0.02), (0.5, 0.0), (0., 0.0)])?,
+        deformed(
+            merge(vec![
+                block_by(
+                    DVec3::new(-0.34, 0., 0.14),
+                    DVec3::new(0.34, 0.2, 0.3),
+                    "New",
+                )?,
+                block_by(
+                    DVec3::new(-0.08, 0., -0.36),
+                    DVec3::new(0.08, 0.2, 0.3),
+                    "New",
+                )?,
+            ])?,
+            |v| q * v,
+        ),
     ])
 }
 

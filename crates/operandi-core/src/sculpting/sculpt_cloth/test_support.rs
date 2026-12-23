@@ -13,7 +13,7 @@ pub(crate) fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: String::new().into(),
         smooth: false,
         part: None,
         material_label: None,

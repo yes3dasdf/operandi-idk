@@ -336,8 +336,6 @@ pub(crate) enum Row {
 /// Jason's "match", SI-Q3).
 const IMAGE_ONLY: &str = "Image sculpting isn't in Operandi yet";
 
-/// Inflate's form rows (SI §2: one block with dividers).
-
 /// The rows of a brush's form, in order (SCT-12..48, SI-10..24): the brush
 /// section and the Stroke section (empty: the Stroke rows sit in the brush
 /// section after a divider).
@@ -528,8 +526,6 @@ struct RowCtx {
     /// A pen has come near a tablet this session (SC-62).
     pen_seen: bool,
 }
-
-/// SI-10, SPM: Sculpt Mode's choices and image-only entries (`SCT-07`).
 
 /// A scalar Cloth setting with its range shown as the row's limits.
 fn cloth_scalar(
@@ -2192,7 +2188,6 @@ impl Operandi {
             return false;
         };
         live.stroke.restore(&mut self.editor.scene);
-        #[cfg(feature = "painting")]
         if !self.painting.brush.mask_lent.is_empty() {
             self.finish_mask_stroke(None);
         }
