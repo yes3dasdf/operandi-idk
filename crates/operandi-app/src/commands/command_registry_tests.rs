@@ -80,6 +80,7 @@ fn every_registry_tool_id_is_a_tool() {
         "edge.addLoop",
         "edge.addPoint",
         "DragWeld",
+        "sculpt.clothFilter",
         "*.Slide",
     ] {
         expected.insert(id.to_ascii_lowercase());
