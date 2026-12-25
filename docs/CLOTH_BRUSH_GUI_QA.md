@@ -10,8 +10,8 @@ command is `sculpt.cloth`.
    and Offset Amount read, in order: Deformation Type, Force Falloff,
    Simulation Area, Cloth Mass, Cloth Damping, Simulation Limit,
    Simulation Falloff, Soft Body Plasticity, Pin Simulation Boundary,
-   Gravity. Defaults: Drag, Radial, Local, 1, 1 %, 2.5×, 75 %, 0 %,
-   Off, 1.
+   Use Collision, Gravity. Defaults: Drag, Radial, Local, 1, 1 %, 2.5×,
+   75 %, 0 %, Off, Off, 1.
 2. **Row gating.** Simulation Limit and Simulation Falloff grey out with
    a reason under Global; Pin Simulation Boundary greys under Global
    and Dynamic. All other rows stay put.
@@ -52,6 +52,30 @@ command is `sculpt.cloth`.
     press; no masks, face sets or textures; multiresolution untested with
     Cloth — use a plain mesh.
 
-Provisional items behind these gestures: CLOTH-Q01…Q11 in
+## Cloth Filter (CB-6)
+
+13. **Tool selection.** Click **Cloth Filter** in the Sculpt tab (`sculpt.clothFilter`).
+    Tool Properties reads Type, Mass, Damping, Orientation, Force Axis X/Y/Z
+    and Use Collisions. Defaults: Gravity, 1, 1 %, World, On/On/On, Off.
+    Force Axis X/Y/Z grey out with a reason unless Type is Scale.
+14. **Horizontal drag.** Press on a mesh and drag right: the status line
+    shows the strength percentage rising; drag left to reverse it. A press
+    with no horizontal move records nothing. Vertical motion alone does not
+    change strength.
+15. **Every type.** Test Gravity (Local, World, View), Inflate, Expand,
+    Pinch and Scale on a grid and a sphere. With Scale, toggle the Force
+    Axis rows and check that disabled axes stay close to their press
+    positions (structural bleed only).
+16. **Collisions and multiple meshes.** With Use Collisions on and a
+    second visible mesh below, expanding/gravity stops on the collider;
+    hidden and active target meshes do not collide. Select two meshes and
+    check both filter in one drag.
+17. **Undo and cancel.** Release: one "Cloth Filter Stroke" step in the
+    history; undo, redo and save/reopen agree. Esc mid-drag restores both
+    meshes and records nothing.
+
+Provisional items behind these gestures: CLOTH-Q01…Q12 in
 `docs/SPECIFICATION_QUESTIONS.md` (gravity row, cursor plane, step
-spacing, row gating, static collision snapshot).
+spacing, row gating, static collision snapshot, filter defaults).
+Placeholder icon: Cloth Filter uses the rendered `sculpt-cloth` artwork
+until a `sculpt-cloth-filter` studio render is approved.

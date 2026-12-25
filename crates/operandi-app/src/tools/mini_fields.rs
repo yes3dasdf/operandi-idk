@@ -248,6 +248,10 @@ const PANELS: &[(ToolPanel, &[&str])] = &[
     (ToolPanel::Pen, &["pen_type", "pen_segments"]),
     (ToolPanel::Reduction, &["red_number"]),
     (
+        ToolPanel::ClothFilter,
+        &["sculpt_cloth_filter_type", "sculpt_cloth_filter_mass"],
+    ),
+    (
         ToolPanel::Sculpt,
         &["sculpt_mode", "sculpt_offset_amount", "sculpt_size"],
     ),

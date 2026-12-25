@@ -235,6 +235,10 @@ impl ClothFilterAxis {
     pub const fn or(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
+
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
 }
 
 /// The Cloth Filter's settings (CB-6; defined in CB-0 so its contract is

@@ -153,6 +153,9 @@ impl Operandi {
         match self.tool_panel_kind() {
             T::Utility => self.tool_has_mini::<create_utility::UtilityFields>(),
             T::Sculpt => self.tool_has_mini::<sculpt_ui::SculptFields>(),
+            T::ClothFilter => {
+                self.tool_has_mini::<crate::sculpting::sculpt_cloth_filter::ClothFilterFields>()
+            }
             T::Draw => self.tool_has_mini::<draw_tools::DrawFields>(),
             T::Pen => self.tool_has_mini::<pen_interactive_ui::PenFields>(),
             T::SolidSketch => self.tool_has_mini::<solid_sketch_ui::SolidSketchFields>(),
@@ -176,6 +179,9 @@ impl Operandi {
         match self.tool_panel_kind() {
             T::Utility => self.tool_panel_mini::<create_utility::UtilityFields>(ui),
             T::Sculpt => self.tool_panel_mini::<sculpt_ui::SculptFields>(ui),
+            T::ClothFilter => {
+                self.tool_panel_mini::<crate::sculpting::sculpt_cloth_filter::ClothFilterFields>(ui)
+            }
             T::Draw => self.tool_panel_mini::<draw_tools::DrawFields>(ui),
             T::Pen => self.tool_panel_mini::<pen_interactive_ui::PenFields>(ui),
             T::SolidSketch => self.tool_panel_mini::<solid_sketch_ui::SolidSketchFields>(ui),

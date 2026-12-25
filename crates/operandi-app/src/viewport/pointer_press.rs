@@ -748,7 +748,7 @@ impl Operandi {
             });
             return true;
         }
-        if self.sculpt.brush.is_some()
+        if (self.sculpt.brush.is_some() || self.sculpt.filter_on)
             && input::navigation(modifiers).is_none()
             && !modifiers.mac_cmd
             && self

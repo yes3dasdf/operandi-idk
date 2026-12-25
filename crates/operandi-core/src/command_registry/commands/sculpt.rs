@@ -19,6 +19,7 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("sculpt.shrink", Sculpt, "Starts the Attenuate sculpt brush.").tool(),
     script("sculpt.spin", Sculpt, "Starts the Spin sculpt brush.").tool(),
     script("sculpt.cloth", Sculpt, "Starts the Cloth sculpt brush.").tool().operandi(),
+    script("sculpt.clothFilter", Sculpt, "Starts the Cloth Filter tool.").tool().operandi(),
     script("sculpt.vmapPaint", Sculpt, "Starts the Paint Vertex Map Tool.").tool(),
     script("sculpt.vmapSmooth", Sculpt, "Starts the Smooth Vertex Map Tool.").tool(),
     script("sculpt.vmapScale", Sculpt, "Starts the Scale Down Vertex Map Tool.").tool(),

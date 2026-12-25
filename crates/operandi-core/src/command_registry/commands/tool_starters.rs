@@ -426,6 +426,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.set sculpt.spin on").tool(),
     action("Sculpt Cloth", Sculpt, "Starts the Cloth sculpt brush.")
         .modo("tool.set sculpt.cloth on").tool(),
+    action("Sculpt Cloth Filter", Sculpt, "Starts the Cloth Filter tool.")
+        .modo("tool.set sculpt.clothFilter on").tool(),
     action("Vertex Map Paint", Sculpt, "Starts the Paint Vertex Map Tool.")
         .modo("tool.set sculpt.vmapPaint on").tool(),
     action("Vertex Map Smooth", Sculpt, "Starts the Smooth Vertex Map Tool.")

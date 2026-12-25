@@ -785,6 +785,8 @@ pub enum SculptLine {
     Start(crate::SculptBrush),
     /// `tool.set sculpt.push on|off|?`.
     ToolSet(crate::SculptBrush, Switch),
+    /// `sculpt.clothFilter` and `tool.set sculpt.clothFilter on|off|?`.
+    ClothFilter(Switch),
     Tip(crate::sculpt::TipKind),
     /// `sculpt.borderLock` (false) / `sculpt.cornerLock` (true).
     Lock {
@@ -842,6 +844,187 @@ pub fn morph_map_line(text: &str) -> bool {
         })
 }
 
+/// A falloff command name from the Add Falloff menu
+/// (`tool.set falloff.<kind>` and `falloff.<kind> ...`).
+fn falloff_kind(name: &str) -> Option<crate::Falloff> {
+    match name {
+        "falloff.vertexmap" => Some(crate::Falloff::VertexMap(Default::default())),
+        "falloff.invert" => Some(crate::Falloff::Invert),
+        "falloff.selection" => Some(crate::Falloff::Selection(Default::default())),
+        "falloff.softselection" => Some(crate::Falloff::SoftSelection(Default::default())),
+        "falloff.element" => Some(crate::Falloff::Element(Default::default())),
+        "falloff.coplanar" => Some(crate::Falloff::Coplanar(Default::default())),
+        "falloff.screen" => Some(crate::Falloff::Screen(Default::default())),
+        "falloff.lasso" => Some(crate::Falloff::Lasso(Default::default())),
+        "falloff.airbrush" => Some(crate::Falloff::Airbrush(Default::default())),
+        "falloff.noise" => Some(crate::Falloff::Noise(Default::default())),
+        "falloff.image" => Some(crate::Falloff::Image(Default::default())),
+        "falloff.path" => Some(crate::Falloff::Path(Default::default())),
+        "falloff.random" => Some(crate::Falloff::Random(Default::default())),
+        "falloff.curvature" => Some(crate::Falloff::Curvature(Default::default())),
+        _ => None,
+    }
+}
+
+/// Parses one `falloff.<kind> [arguments]` line (split out of
+/// [`parse_sculpt`] to keep its size under the function-size limit).
+fn parse_sculpt_falloff(
+    mut f: crate::Falloff,
+    keyed: &impl Fn(&str, usize) -> Option<String>,
+) -> SculptLine {
+    let mode = keyed("mode", 0).map(|m| m.to_ascii_lowercase());
+    let index = keyed("index", 1).map(|i| i.parse::<u32>());
+    let mix = match keyed("mix", 2).map(|m| m.to_ascii_lowercase()).as_deref() {
+        None | Some("multiply") => crate::MixMode::Multiply,
+        Some("add") => crate::MixMode::Add,
+        Some("subtract") => crate::MixMode::Subtract,
+        Some("max") => crate::MixMode::Max,
+        Some("min") => crate::MixMode::Min,
+        Some(_) => {
+            return SculptLine::Usage("mix is multiply, add, subtract, max or min".into());
+        }
+    };
+    // falloff.selection steps shape p0 p1 mix (registry 2026-11-13):
+    // keyed arguments only, so the mix position stays the Vertex Map one.
+    if let crate::Falloff::Selection(sel) = &mut f {
+        if let Some(err) = parse_selection_falloff(sel, &|k| keyed(k, usize::MAX)) {
+            return err;
+        }
+    }
+    if let Err(e) = batch2_falloff_args(&mut f, &|k| keyed(k, usize::MAX)) {
+        return SculptLine::Usage(e);
+    }
+    if let crate::Falloff::VertexMap(v) = &mut f {
+        match mode.as_deref() {
+            None | Some("magnitude") => {}
+            Some("component") => v.mode = crate::VertexMapMode::Component,
+            Some(_) => return SculptLine::Usage("mode is magnitude or component".into()),
+        }
+        match index {
+            None => {}
+            Some(Ok(i)) => v.index = i,
+            Some(Err(_)) => return SculptLine::Usage("index is a whole number".into()),
+        }
+    }
+    SculptLine::Falloff {
+        falloff: f,
+        mix,
+        on: Some(true),
+    }
+}
+
+/// The `steps`, `shape`, `p0`, `p1` arguments of `falloff.selection`.
+fn parse_selection_falloff(
+    sel: &mut crate::falloff::SelectionFalloff,
+    key: &impl Fn(&str) -> Option<String>,
+) -> Option<SculptLine> {
+    if let Some(steps) = key("steps") {
+        match steps.parse::<u32>() {
+            Ok(n) if (1..=crate::falloff::MAX_SELECTION_STEPS).contains(&n) => sel.steps = n,
+            _ => {
+                return Some(SculptLine::Usage(
+                    "steps is a whole number from 1 to 1000".into(),
+                ));
+            }
+        }
+    }
+    let number = |k: &str| key(k).map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite()));
+    let (p0, p1) = (number("p0"), number("p1"));
+    if matches!(p0, Some(None)) || matches!(p1, Some(None)) {
+        return Some(SculptLine::Usage("p0 and p1 are numbers".into()));
+    }
+    if let Some(shape) = key("shape") {
+        sel.shape = match shape.to_ascii_lowercase().as_str() {
+            "0" | "linear" => crate::FalloffShape::Linear,
+            "1" | "easein" => crate::FalloffShape::EaseIn,
+            "2" | "easeout" => crate::FalloffShape::EaseOut,
+            "3" | "smooth" => crate::FalloffShape::Smooth,
+            "4" | "custom" => crate::FalloffShape::Custom {
+                ease_in: 0.,
+                ease_out: 0.,
+            },
+            _ => {
+                return Some(SculptLine::Usage(
+                    "shape is linear, easeIn, easeOut, smooth or custom (0-4)".into(),
+                ));
+            }
+        };
+    }
+    if let crate::FalloffShape::Custom { ease_in, ease_out } = &mut sel.shape {
+        if let Some(Some(v)) = p0 {
+            *ease_in = v;
+        }
+        if let Some(Some(v)) = p1 {
+            *ease_out = v;
+        }
+    }
+    None
+}
+
+/// The weight-map and live-deformers lines (`vertMap.new`,
+/// `select.vertexMap`, `sculpt.liveWeightEdit`).
+fn parse_sculpt_map_line(
+    first: &str,
+    lower: &[String],
+    keyed: &impl Fn(&str, usize) -> Option<String>,
+    flag: &impl Fn(Option<String>) -> Option<Option<bool>>,
+) -> Option<SculptLine> {
+    match first {
+        "vertmap.new" => {
+            // vertMap.new name type init color value (VM-03).
+            let Some(name) = keyed("name", 0) else {
+                return Some(SculptLine::Usage(
+                    "Use vertMap.new <name> [weight] [init] [value:<number>]".into(),
+                ));
+            };
+            if keyed("type", 1).is_some_and(|t| !t.eq_ignore_ascii_case("weight")) {
+                return Some(SculptLine::Usage("Operandi makes weight maps only".into()));
+            }
+            let Some(init) = flag(keyed("init", 2)) else {
+                return Some(SculptLine::Usage("init is true or false".into()));
+            };
+            let value = match keyed("value", 4).map(|v| v.parse::<f64>()) {
+                None => None,
+                Some(Ok(v)) if v.is_finite() => Some(v),
+                Some(_) => return Some(SculptLine::Usage("value must be a number".into())),
+            };
+            // A value fills every point; init alone fills with 0.
+            let value = match (init, value) {
+                (Some(false), _) => None,
+                (Some(true), v) => Some(v.unwrap_or(0.)),
+                (None, v) => v,
+            };
+            Some(SculptLine::NewWeightMap { name, value })
+        }
+        "select.vertexmap" => {
+            // select.vertexMap name type mode: set or add selects, remove
+            // deselects (one map at a time, VM-02).
+            let name = keyed("name", 0);
+            let mode = keyed("mode", 2).unwrap_or_else(|| "set".into());
+            Some(match mode.to_ascii_lowercase().as_str() {
+                "set" | "add" => SculptLine::SelectWeightMap(name),
+                "remove" => SculptLine::SelectWeightMap(None),
+                _ => SculptLine::Usage("mode is set, add or remove".into()),
+            })
+        }
+        "sculpt.liveweightedit" => {
+            let switch = match flag(keyed("live", 0)) {
+                Some(None) if lower.get(1).map(String::as_str) == Some("?") => Switch::Query,
+                Some(None) => Switch::Toggle,
+                Some(Some(true)) => Switch::On,
+                Some(Some(false)) => Switch::Off,
+                None => {
+                    return Some(SculptLine::Usage(
+                        "Use sculpt.liveWeightEdit live:true|false".into(),
+                    ));
+                }
+            };
+            Some(SculptLine::LiveDeformers(switch))
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_sculpt(text: &str) -> Option<SculptLine> {
     use crate::SculptBrush;
     use crate::sculpt::TipKind;
@@ -885,26 +1068,6 @@ pub fn parse_sculpt(text: &str) -> Option<SculptLine> {
             _ => None,
         }
     };
-    // Falloffs added from the Add Falloff menu (tool.set falloff.<kind>).
-    let falloff_kind = |name: &str| -> Option<crate::Falloff> {
-        match name {
-            "falloff.vertexmap" => Some(crate::Falloff::VertexMap(Default::default())),
-            "falloff.invert" => Some(crate::Falloff::Invert),
-            "falloff.selection" => Some(crate::Falloff::Selection(Default::default())),
-            "falloff.softselection" => Some(crate::Falloff::SoftSelection(Default::default())),
-            "falloff.element" => Some(crate::Falloff::Element(Default::default())),
-            "falloff.coplanar" => Some(crate::Falloff::Coplanar(Default::default())),
-            "falloff.screen" => Some(crate::Falloff::Screen(Default::default())),
-            "falloff.lasso" => Some(crate::Falloff::Lasso(Default::default())),
-            "falloff.airbrush" => Some(crate::Falloff::Airbrush(Default::default())),
-            "falloff.noise" => Some(crate::Falloff::Noise(Default::default())),
-            "falloff.image" => Some(crate::Falloff::Image(Default::default())),
-            "falloff.path" => Some(crate::Falloff::Path(Default::default())),
-            "falloff.random" => Some(crate::Falloff::Random(Default::default())),
-            "falloff.curvature" => Some(crate::Falloff::Curvature(Default::default())),
-            _ => None,
-        }
-    };
     if first == "tool.set"
         && let Some(f) = lower.get(1).and_then(|n| falloff_kind(n))
     {
@@ -919,150 +1082,41 @@ pub fn parse_sculpt(text: &str) -> Option<SculptLine> {
             on,
         });
     }
-    if let Some(mut f) = falloff_kind(first) {
-        let mode = keyed("mode", 0).map(|m| m.to_ascii_lowercase());
-        let index = keyed("index", 1).map(|i| i.parse::<u32>());
-        let mix = match keyed("mix", 2).map(|m| m.to_ascii_lowercase()).as_deref() {
-            None | Some("multiply") => crate::MixMode::Multiply,
-            Some("add") => crate::MixMode::Add,
-            Some("subtract") => crate::MixMode::Subtract,
-            Some("max") => crate::MixMode::Max,
-            Some("min") => crate::MixMode::Min,
-            Some(_) => {
-                return Some(SculptLine::Usage(
-                    "mix is multiply, add, subtract, max or min".into(),
-                ));
-            }
-        };
-        // falloff.selection steps shape p0 p1 mix (registry 2026-11-13):
-        // keyed arguments only, so the mix position stays the Vertex Map one.
-        if let crate::Falloff::Selection(sel) = &mut f {
-            let key = |k: &str| keyed(k, usize::MAX);
-            if let Some(steps) = key("steps") {
-                match steps.parse::<u32>() {
-                    Ok(n) if (1..=crate::falloff::MAX_SELECTION_STEPS).contains(&n) => {
-                        sel.steps = n
-                    }
-                    _ => {
-                        return Some(SculptLine::Usage(
-                            "steps is a whole number from 1 to 1000".into(),
-                        ));
-                    }
-                }
-            }
-            let number = |k: &str| key(k).map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite()));
-            let (p0, p1) = (number("p0"), number("p1"));
-            if matches!(p0, Some(None)) || matches!(p1, Some(None)) {
-                return Some(SculptLine::Usage("p0 and p1 are numbers".into()));
-            }
-            if let Some(shape) = key("shape") {
-                sel.shape = match shape.to_ascii_lowercase().as_str() {
-                    "0" | "linear" => crate::FalloffShape::Linear,
-                    "1" | "easein" => crate::FalloffShape::EaseIn,
-                    "2" | "easeout" => crate::FalloffShape::EaseOut,
-                    "3" | "smooth" => crate::FalloffShape::Smooth,
-                    "4" | "custom" => crate::FalloffShape::Custom {
-                        ease_in: 0.,
-                        ease_out: 0.,
-                    },
-                    _ => {
-                        return Some(SculptLine::Usage(
-                            "shape is linear, easeIn, easeOut, smooth or custom (0-4)".into(),
-                        ));
-                    }
-                };
-            }
-            if let crate::FalloffShape::Custom { ease_in, ease_out } = &mut sel.shape {
-                if let Some(Some(v)) = p0 {
-                    *ease_in = v;
-                }
-                if let Some(Some(v)) = p1 {
-                    *ease_out = v;
-                }
-            }
-        }
-        if let Err(e) = batch2_falloff_args(&mut f, &|k| keyed(k, usize::MAX)) {
-            return Some(SculptLine::Usage(e));
-        }
-        if let crate::Falloff::VertexMap(v) = &mut f {
-            match mode.as_deref() {
-                None | Some("magnitude") => {}
-                Some("component") => v.mode = crate::VertexMapMode::Component,
-                Some(_) => return Some(SculptLine::Usage("mode is magnitude or component".into())),
-            }
-            match index {
-                None => {}
-                Some(Ok(i)) => v.index = i,
-                Some(Err(_)) => return Some(SculptLine::Usage("index is a whole number".into())),
-            }
-        }
-        return Some(SculptLine::Falloff {
-            falloff: f,
-            mix,
-            on: Some(true),
-        });
+    if let Some(f) = falloff_kind(first) {
+        return Some(parse_sculpt_falloff(f, &keyed));
     }
-    match first.as_str() {
-        "vertmap.new" => {
-            // vertMap.new name type init color value (VM-03).
-            let Some(name) = keyed("name", 0) else {
-                return Some(SculptLine::Usage(
-                    "Use vertMap.new <name> [weight] [init] [value:<number>]".into(),
-                ));
-            };
-            if keyed("type", 1).is_some_and(|t| !t.eq_ignore_ascii_case("weight")) {
-                return Some(SculptLine::Usage("Operandi makes weight maps only".into()));
-            }
-            let Some(init) = flag(keyed("init", 2)) else {
-                return Some(SculptLine::Usage("init is true or false".into()));
-            };
-            let value = match keyed("value", 4).map(|v| v.parse::<f64>()) {
-                None => None,
-                Some(Ok(v)) if v.is_finite() => Some(v),
-                Some(_) => return Some(SculptLine::Usage("value must be a number".into())),
-            };
-            // A value fills every point; init alone fills with 0.
-            let value = match (init, value) {
-                (Some(false), _) => None,
-                (Some(true), v) => Some(v.unwrap_or(0.)),
-                (None, v) => v,
-            };
-            return Some(SculptLine::NewWeightMap { name, value });
-        }
-        "select.vertexmap" => {
-            // select.vertexMap name type mode: set or add selects, remove
-            // deselects (one map at a time, VM-02).
-            let name = keyed("name", 0);
-            let mode = keyed("mode", 2).unwrap_or_else(|| "set".into());
-            return Some(match mode.to_ascii_lowercase().as_str() {
-                "set" | "add" => SculptLine::SelectWeightMap(name),
-                "remove" => SculptLine::SelectWeightMap(None),
-                _ => SculptLine::Usage("mode is set, add or remove".into()),
-            });
-        }
-        "sculpt.liveweightedit" => {
-            let switch = match flag(keyed("live", 0)) {
-                Some(None) if lower.get(1).map(String::as_str) == Some("?") => Switch::Query,
-                Some(None) => Switch::Toggle,
-                Some(Some(true)) => Switch::On,
-                Some(Some(false)) => Switch::Off,
-                None => {
-                    return Some(SculptLine::Usage(
-                        "Use sculpt.liveWeightEdit live:true|false".into(),
-                    ));
-                }
-            };
-            return Some(SculptLine::LiveDeformers(switch));
-        }
-        _ => {}
+    if let Some(line) = parse_sculpt_map_line(first, &lower, &keyed, &flag) {
+        return Some(line);
     }
     // Input-map actions ("Sculpt Push", "Sculpt Tangent Pinch").
     if lower.len() >= 2 && first == "sculpt" {
         let name = lower[1..].join(" ");
+        if name.eq_ignore_ascii_case("Cloth Filter") {
+            return Some(SculptLine::ClothFilter(Switch::Toggle));
+        }
         return SculptBrush::ALL
             .into_iter()
             .find(|b| b.label().eq_ignore_ascii_case(&name))
             .map(SculptLine::Start);
+    }
+    if first == "sculpt.clothfilter" {
+        return Some(if lower.len() == 1 {
+            SculptLine::ClothFilter(Switch::Toggle)
+        } else {
+            SculptLine::Usage("sculpt.clothFilter takes no arguments".into())
+        });
+    }
+    if first == "tool.set"
+        && lower
+            .get(1)
+            .is_some_and(|n| n.eq_ignore_ascii_case("sculpt.clothfilter"))
+    {
+        return Some(match lower.get(2).map(String::as_str) {
+            Some("on" | "1") => SculptLine::ClothFilter(Switch::On),
+            Some("off" | "0") => SculptLine::ClothFilter(Switch::Off),
+            Some("?") => SculptLine::ClothFilter(Switch::Query),
+            _ => SculptLine::Usage("Use tool.set sculpt.clothFilter on, off or ?".into()),
+        });
     }
     if first == "tool.set"
         && let Some(name) = lower.get(1)
@@ -1395,6 +1449,25 @@ mod tests {
             assert_eq!(
                 parse_sculpt(line),
                 Some(SculptLine::ToolSet(SculptBrush::Cloth, switch)),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            parse_sculpt("sculpt.clothFilter"),
+            Some(SculptLine::ClothFilter(Switch::Toggle))
+        );
+        assert_eq!(
+            parse_sculpt("Sculpt Cloth Filter"),
+            Some(SculptLine::ClothFilter(Switch::Toggle))
+        );
+        for (line, switch) in [
+            ("tool.set sculpt.clothFilter on", Switch::On),
+            ("tool.set {sculpt.clothFilter} off", Switch::Off),
+            ("tool.set sculpt.clothFilter ?", Switch::Query),
+        ] {
+            assert_eq!(
+                parse_sculpt(line),
+                Some(SculptLine::ClothFilter(switch)),
                 "{line}"
             );
         }

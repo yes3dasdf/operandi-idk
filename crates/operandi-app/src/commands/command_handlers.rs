@@ -731,7 +731,7 @@ fn sculpt_answers(r: &mut Commands) {
             title: None,
         }
     }
-    let lit: [(&str, StateHandler); 6] = [
+    let lit: [(&str, StateHandler); 7] = [
         ("brush.smooth", |a, _| {
             tip(a, operandi_core::sculpt::TipKind::Smooth)
         }),
@@ -749,6 +749,9 @@ fn sculpt_answers(r: &mut Commands) {
         }),
         ("sculpt.remesh", |a, _| {
             remesh_state(a, crate::remesh_dialog::RemeshKind::Remesh)
+        }),
+        ("Sculpt Cloth Filter", |a, _| {
+            CommandState::lit(a.sculpt.filter_on)
         }),
     ];
     for (name, state) in lit {

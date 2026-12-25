@@ -20,8 +20,9 @@
 use crate::fxhash::FxHashMap;
 use crate::sculpt_blender::{brushes, plane};
 use crate::sculpt_cloth::{
-    ClothDeform, ClothSettings,
+    ClothDeform, ClothFilterSettings, ClothSettings,
     collider::ClothColliders,
+    filter::{ClothFilter, ClothFilterView},
     force::ClothStep,
     step::{ClothMirror, ClothStroke},
 };
@@ -1083,6 +1084,9 @@ pub struct Stroke {
     /// Cloth: static colliders gathered at the press from the other visible
     /// mesh items, shared by every target's simulation (CB-5).
     cloth_colliders: std::sync::Arc<ClothColliders>,
+    /// The Cloth Filter shares `Stroke`'s snapshot/undo path with a different
+    /// label (CB-6).
+    label_override: Option<&'static str>,
     /// Painting builds: tips, inks and the mask on sculpt brushes
     /// (paint_sculpt.rs, PNT-243..260), and the dabs laid so far.
     paint: Option<std::sync::Arc<crate::paint_sculpt::SculptPaint>>,
@@ -1967,6 +1971,7 @@ impl Stroke {
             emboss_press: 0.,
             cloth,
             cloth_colliders,
+            label_override: None,
             paint: None,
             dabs: 0,
         }))
@@ -2023,11 +2028,19 @@ impl Stroke {
     }
     /// The undo label (SC-92).
     pub fn label(&self) -> String {
+        if let Some(label) = self.label_override {
+            return label.to_owned();
+        }
         if self.acting.is_vertex_map() {
             format!("Vertex Map {} Stroke", self.acting.label())
         } else {
             format!("{} Stroke", self.acting.label())
         }
+    }
+    /// Uses a different undo label for a tool sharing the stroke snapshot
+    /// (the Cloth Filter, CB-6).
+    pub fn set_label_override(&mut self, label: &'static str) {
+        self.label_override = Some(label);
     }
 
     /// The nearest surface of the stroke's meshes along a world ray, from
@@ -2245,6 +2258,70 @@ impl Stroke {
             if paired {
                 t.keep_symmetric();
                 cloth.store_world_positions(&t.world)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Invokes a Cloth Filter over every target of the stroke (CB-6): one
+    /// full-mesh simulation per target, with the press-time view frame,
+    /// protection/falloff and static colliders. The stroke stays at the
+    /// press positions until the first `apply_cloth_filter_step`.
+    pub fn start_cloth_filter(
+        &self,
+        settings: &ClothFilterSettings,
+        view: ClothFilterView,
+        pinch_point: Option<DVec3>,
+        colliders: std::sync::Arc<ClothColliders>,
+    ) -> Result<Vec<ClothFilter>> {
+        let mut filters = Vec::with_capacity(self.targets.len());
+        for t in &self.targets {
+            let mut filter = ClothFilter::start(
+                &t.base,
+                t.world_m,
+                view,
+                settings,
+                &t.frozen,
+                t.falloff_w.as_deref(),
+                pinch_point,
+            )?;
+            if settings.use_collision {
+                filter.set_colliders(colliders.clone());
+            }
+            filters.push(filter);
+        }
+        Ok(filters)
+    }
+
+    /// Applies one Cloth Filter drag step to every target and marks changed
+    /// points dirty, so `flush`, `edit` and `restore` behave like any other
+    /// stroke (CB-6).
+    pub fn apply_cloth_filter_step(
+        &mut self,
+        filters: &mut [ClothFilter],
+        strength: f64,
+    ) -> Result<()> {
+        let symmetry = self.setup.symmetry;
+        for (i, filter) in filters.iter_mut().enumerate() {
+            let Some(t) = self.targets.get_mut(i) else {
+                continue;
+            };
+            filter.apply_strength(strength)?;
+            let paired = symmetry.axis.is_some();
+            if paired {
+                for &v in filter.touched_points() {
+                    t.pair_symmetric(v);
+                }
+            }
+            for &v in filter.touched_points() {
+                let p = filter.world_position(v).unwrap_or(t.world[v as usize]);
+                if t.world[v as usize] != p {
+                    t.set(v, p);
+                }
+            }
+            if paired {
+                t.keep_symmetric();
+                filter.store_world_positions(&t.world)?;
             }
         }
         Ok(())
@@ -4211,6 +4288,73 @@ mod tests {
         assert_eq!(e.scene.item(id).unwrap().mesh.vertices, after);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cloth_collision.opscene");
+        crate::persistence::save(&path, &e.scene).unwrap();
+        let loaded = crate::persistence::load(&path).unwrap();
+        assert_eq!(loaded.item(id).unwrap().mesh.vertices, after);
+    }
+
+    #[test]
+    fn cloth_filter_drags_every_active_mesh_as_one_undo_step() {
+        use crate::sculpt_cloth::{ClothFilterKind, ClothFilterSettings};
+
+        let (mut e, id) = editor_with_grid(6);
+        let before = e.scene.item(id).unwrap().mesh.vertices.clone();
+        e.dispatch(Command::NewMesh).unwrap();
+        let second = e.scene.active().unwrap().id;
+        {
+            let item = e.scene.item_mut(second).unwrap();
+            item.mesh = grid(6).into();
+        }
+        e.scene.selection.item = Some(id);
+        e.scene.select_item(Some(second));
+        let before_second = e.scene.item(second).unwrap().mesh.vertices.clone();
+
+        let settings = ClothFilterSettings {
+            kind: ClothFilterKind::Inflate,
+            mass: 1.0,
+            damping: 1.0,
+            ..ClothFilterSettings::default()
+        };
+        let mut s = Stroke::begin(&e.scene, &[id, second], setup(SculptBrush::Cloth))
+            .unwrap()
+            .unwrap();
+        s.set_label_override("Cloth Filter Stroke");
+        let mut filters = s
+            .start_cloth_filter(
+                &settings,
+                crate::sculpt_cloth::filter::ClothFilterView::default(),
+                None,
+                std::sync::Arc::new(ClothColliders::empty()),
+            )
+            .unwrap();
+        assert_eq!(filters.len(), 2);
+        // No movement at the press.
+        assert_eq!(s.edit().items.len(), 0);
+        for strength in [0.5, 0.5, 0.5] {
+            s.apply_cloth_filter_step(&mut filters, strength).unwrap();
+        }
+        s.flush(&mut e.scene);
+        let after = e.scene.item(id).unwrap().mesh.vertices.clone();
+        let after_second = e.scene.item(second).unwrap().mesh.vertices.clone();
+        assert_ne!(after, before);
+        assert_ne!(after_second, before_second);
+        let edit = s.edit();
+        assert_eq!(edit.label, "Cloth Filter Stroke");
+        assert_eq!(edit.items.len(), 2);
+        s.restore(&mut e.scene);
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, before);
+        assert_eq!(e.scene.item(second).unwrap().mesh.vertices, before_second);
+
+        e.dispatch(Command::SculptStroke(Box::new(edit))).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, after);
+        assert_eq!(e.scene.item(second).unwrap().mesh.vertices, after_second);
+        assert_eq!(e.history.undo.last().unwrap().label, "Cloth Filter Stroke");
+        e.dispatch(Command::Undo).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, before);
+        e.dispatch(Command::Redo).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, after);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cloth_filter.opscene");
         crate::persistence::save(&path, &e.scene).unwrap();
         let loaded = crate::persistence::load(&path).unwrap();
         assert_eq!(loaded.item(id).unwrap().mesh.vertices, after);

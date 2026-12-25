@@ -17,8 +17,8 @@ use operandi_core::sculpt::{
 };
 use operandi_core::sculpt_cloth::{
     CLOTH_DAMPING_RANGE, CLOTH_GRAVITY_RANGE, CLOTH_MASS_RANGE, CLOTH_SIM_FALLOFF_RANGE,
-    CLOTH_SIM_LIMIT_RANGE, CLOTH_SOFTBODY_STRENGTH_RANGE, ClothDeform, ClothForceFalloff,
-    ClothSettings, ClothSimArea,
+    CLOTH_SIM_LIMIT_RANGE, CLOTH_SOFTBODY_STRENGTH_RANGE, ClothDeform, ClothFilterSettings,
+    ClothForceFalloff, ClothSettings, ClothSimArea,
     force::{ClothStep, brush_plane, falloff_plane},
     step::ClothSpacing,
 };
@@ -204,6 +204,8 @@ fn pen_pressure(p: Pos2) -> f64 {
 #[serde(default)]
 pub(crate) struct Saved {
     pub sculpt: SculptSettings,
+    #[serde(default)]
+    pub filter: ClothFilterSettings,
 }
 
 impl Saved {
@@ -216,6 +218,11 @@ impl Saved {
             .unwrap_or_default();
         Self {
             sculpt: saved.sculpt.sanitized(),
+            filter: if saved.filter.validate().is_ok() {
+                saved.filter
+            } else {
+                ClothFilterSettings::default()
+            },
         }
     }
     fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -249,6 +256,12 @@ pub(crate) struct SculptState {
     pub brush: Option<SculptBrush>,
     pub settings: SculptSettings,
     pub stroke: Option<LiveStroke>,
+    /// The Cloth Filter tool is on (CB-6; separate from `SculptBrush`).
+    pub filter_on: bool,
+    /// The Cloth Filter's user prefs (saved in the data folder).
+    pub filter_settings: ClothFilterSettings,
+    /// A held Cloth Filter drag.
+    pub filter: Option<crate::sculpting::sculpt_cloth_filter::LiveClothFilter>,
     /// The document and morph pick set aside while a stroke shapes the
     /// picked morph (MRF-14, `Editor::begin_morph_stroke`).
     pub morph_stroke: Option<operandi_core::morph_edit::MorphStroke>,
@@ -256,6 +269,7 @@ pub(crate) struct SculptState {
     pub adjust_at: Option<Pos2>,
     /// The last settings written to the data folder.
     saved: Option<SculptSettings>,
+    last_saved_filter: ClothFilterSettings,
     /// The New Weight Map form's fields (VM-03).
     pub new_map: NewMapDraft,
     hover: std::cell::RefCell<Option<(HoverKey, Option<Hover>)>>,
@@ -1329,6 +1343,8 @@ impl Operandi {
     pub(crate) fn load_sculpt_settings(&mut self) {
         let saved = Saved::load(&self.environment.paths().sculpt_settings());
         self.sculpt.settings = saved.sculpt.clone();
+        self.sculpt.filter_settings = saved.filter;
+        self.sculpt.last_saved_filter = saved.filter;
         self.sculpt.saved = Some(saved.sculpt);
     }
 
@@ -1337,16 +1353,22 @@ impl Operandi {
         let Some(saved) = &self.sculpt.saved else {
             return;
         };
-        if *saved == self.sculpt.settings || self.sculpt.stroke.is_some() {
+        if (*saved == self.sculpt.settings
+            && self.sculpt.last_saved_filter == self.sculpt.filter_settings)
+            || self.sculpt.stroke.is_some()
+            || self.sculpt.filter.is_some()
+        {
             return;
         }
         let now = Saved {
             sculpt: self.sculpt.settings.clone(),
+            filter: self.sculpt.filter_settings,
         };
         if let Err(e) = now.save(&self.environment.paths().sculpt_settings()) {
             self.status = format!("Couldn't save the sculpt brush settings: {e}");
         }
         self.sculpt.saved = Some(now.sculpt);
+        self.sculpt.last_saved_filter = now.filter;
     }
 
     /// A brush button or command: turn the brush on, or off when it is
@@ -1365,6 +1387,7 @@ impl Operandi {
             return;
         }
         self.finish_sculpt_stroke();
+        self.sculpt.filter_on = false;
         self.drop_paint();
         self.drop_draw();
         self.utility = None;
@@ -1407,6 +1430,7 @@ impl Operandi {
         {
             self.finish_sculpt_stroke();
             self.sculpt.brush = None;
+            self.sculpt.filter_on = false;
         }
     }
 
@@ -1678,6 +1702,16 @@ impl Operandi {
             return false;
         };
         match line {
+            SculptLine::ClothFilter(switch) => {
+                let active = self.sculpt.filter_on;
+                match switch {
+                    Switch::Toggle => self.activate_cloth_filter(),
+                    Switch::On if !active => self.activate_cloth_filter(),
+                    Switch::Off if active => self.drop_cloth_filter(),
+                    Switch::Query => self.status = if active { "1" } else { "0" }.into(),
+                    _ => {}
+                }
+            }
             SculptLine::Start(brush) => self.activate_sculpt(brush),
             SculptLine::ToolSet(brush, switch) => {
                 let active = self.sculpt.brush == Some(brush);
@@ -1736,7 +1770,7 @@ impl Operandi {
 
     /// The world radius of a dab at `p` (SC-20, SC-21): Size pixels at
     /// that depth, or with Auto Scale the size fixed on the model.
-    fn sculpt_radius(&mut self, p: DVec3, r: Rect) -> Option<f64> {
+    pub(crate) fn sculpt_radius(&mut self, p: DVec3, r: Rect) -> Option<f64> {
         let brush = self.sculpt.brush?;
         let mpp = self.camera.metres_per_pixel(p, r)?;
         let tip = &mut self.sculpt.settings.brush_mut(brush).tip;
@@ -1850,6 +1884,9 @@ impl Operandi {
         // A stroke still held (its release never came) is finished as its
         // own step before a new one starts (Astra P5-001).
         self.finish_sculpt_stroke();
+        if self.sculpt.filter_on {
+            return self.cloth_filter_press(p, r);
+        }
         let Some(brush) = self.sculpt.brush else {
             return input::GestureKind::Blocked;
         };
@@ -1989,6 +2026,10 @@ impl Operandi {
     /// Step spacing (SC-41), Move's grab following the pointer (SC-81), or
     /// Cloth's spaced simulation steps (CB-3).
     pub(crate) fn sculpt_drag(&mut self, p: Pos2, r: Rect) {
+        if self.sculpt.filter.is_some() {
+            self.cloth_filter_drag(p);
+            return;
+        }
         let Some(mut live) = self.sculpt.stroke.take() else {
             return;
         };
@@ -2197,6 +2238,10 @@ impl Operandi {
     /// Esc during a held stroke: put the meshes back as they were at the
     /// press and record nothing (CB-3).
     pub(crate) fn cancel_sculpt_stroke(&mut self) -> bool {
+        if let Some(live) = self.sculpt.filter.take() {
+            live.restore(&mut self.editor.scene);
+            return true;
+        }
         let Some(live) = self.sculpt.stroke.take() else {
             return false;
         };
@@ -2213,6 +2258,10 @@ impl Operandi {
     /// was at the press and the command sets the stroke's points, so the
     /// stroke is an ordinary edit.
     pub(crate) fn finish_sculpt_stroke(&mut self) {
+        if self.sculpt.filter.is_some() {
+            self.finish_cloth_filter_stroke();
+            return;
+        }
         let Some(live) = self.sculpt.stroke.take() else {
             return;
         };

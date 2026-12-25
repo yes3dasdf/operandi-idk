@@ -330,6 +330,6 @@ impl Operandi {
         if self.painting.brush.live.is_some() {
             return true;
         }
-        self.sculpt.stroke.is_some()
+        self.sculpt.stroke.is_some() || self.sculpt.filter.is_some()
     }
 }

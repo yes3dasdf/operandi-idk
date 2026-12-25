@@ -147,6 +147,12 @@
             "label": "Cloth",
             "icon": "sculpt-cloth",
             "tooltip": "Cloth · sculpt.cloth · {chord}\nSimulates the surface as cloth and pulls it with the brush.\nCtrl: reverse push, drag and inflate"
+          },
+          {
+            "command": "Sculpt Cloth Filter",
+            "label": "Cloth Filter",
+            "icon": "sculpt-cloth",
+            "tooltip": "Cloth Filter · sculpt.clothFilter · {chord}\nGravity, Inflate, Expand, Pinch and Scale over the whole mesh.\nDrag horizontally to set strength; Esc cancels"
           }
         ]
       }

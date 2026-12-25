@@ -28,6 +28,9 @@ fn keys(a: &Operandi) -> (Vec<String>, Vec<String>) {
         ToolPanel::Primitive => keys_of::<primitive_panel::PrimitiveFields>(a),
         ToolPanel::Utility => keys_of::<create_utility::UtilityFields>(a),
         ToolPanel::Sculpt => keys_of::<sculpt_ui::SculptFields>(a),
+        ToolPanel::ClothFilter => {
+            keys_of::<crate::sculpting::sculpt_cloth_filter::ClothFilterFields>(a)
+        }
         ToolPanel::Draw => keys_of::<draw_tools::DrawFields>(a),
         ToolPanel::Pen => keys_of::<pen_interactive_ui::PenFields>(a),
         ToolPanel::SolidSketch => keys_of::<solid_sketch_ui::SolidSketchFields>(a),

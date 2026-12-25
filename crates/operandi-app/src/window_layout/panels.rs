@@ -10,6 +10,8 @@ pub(crate) enum ToolPanel {
     Utility,
     /// The active sculpt brush (sculpt_ui.rs).
     Sculpt,
+    /// The Cloth Filter tool (sculpt_cloth_filter.rs).
+    ClothFilter,
     Draw,
     Pen,
     SolidSketch,
@@ -527,6 +529,8 @@ impl Operandi {
         let e = &self.editor;
         if self.utility.is_some() {
             ToolPanel::Utility
+        } else if self.sculpt.filter_on {
+            ToolPanel::ClothFilter
         } else if self.sculpt.brush.is_some() {
             ToolPanel::Sculpt
         } else if self.draw.is_some() {
@@ -595,6 +599,9 @@ impl Operandi {
                 // Painting builds: tips, nozzle, inks and the mask (PNT-151).
                 self.sculpt_painting_properties(ui);
             }
+            ToolPanel::ClothFilter => {
+                self.tool_panel::<crate::sculpting::sculpt_cloth_filter::ClothFilterFields>(ui);
+            }
             ToolPanel::Draw => self.tool_panel::<draw_tools::DrawFields>(ui),
             ToolPanel::Pen => self.tool_panel::<pen_interactive_ui::PenFields>(ui),
             ToolPanel::SolidSketch => self.tool_panel::<solid_sketch_ui::SolidSketchFields>(ui),
@@ -635,6 +642,9 @@ impl Operandi {
         match self.tool_panel_kind() {
             ToolPanel::Utility => self.confirm_form::<create_utility::UtilityFields>(),
             ToolPanel::Sculpt => self.confirm_form::<sculpt_ui::SculptFields>(),
+            ToolPanel::ClothFilter => {
+                self.confirm_form::<crate::sculpting::sculpt_cloth_filter::ClothFilterFields>()
+            }
             ToolPanel::Draw => self.confirm_form::<draw_tools::DrawFields>(),
             ToolPanel::Pen => self.confirm_form::<pen_interactive_ui::PenFields>(),
             ToolPanel::SolidSketch => self.confirm_form::<solid_sketch_ui::SolidSketchFields>(),

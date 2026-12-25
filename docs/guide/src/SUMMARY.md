@@ -201,6 +201,7 @@
         - [Reset, Freeze and Zero transforms](modeling/reset-freeze-transforms.md)
 - [Sculpting]()
     - [Cloth brush](sculpting/cloth-brush.md)
+    - [Cloth Filter](sculpting/cloth-filter.md)
     - [Inflate brush](sculpting/inflate-brush.md)
     - [Move brush](sculpting/move-brush.md)
     - [Multiresolution](sculpting/multiresolution.md)

@@ -3276,7 +3276,8 @@ impl Operandi {
         }
         // CB-3: Esc during a held Cloth stroke cancels it: the scene goes
         // back to the press and nothing is recorded.
-        if self.sculpt.stroke.as_ref().is_some_and(|l| l.is_cloth())
+        if (self.sculpt.stroke.as_ref().is_some_and(|l| l.is_cloth())
+            || self.sculpt.filter.is_some())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.cancel_sculpt_stroke();
