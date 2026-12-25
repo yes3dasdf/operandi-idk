@@ -87,6 +87,21 @@ from the brush:
   for **Grab** and **Snake Hook**). It works like a slab: points on either
   side of the plane within the brush radius are affected.
 
+## Collision
+
+Turn on **Use Collision** to keep the simulated cloth from passing through
+other mesh items in the scene. Every other visible mesh item counts as a
+collider; the active sculpt targets never collide with themselves, and
+hidden items and non-mesh items such as cameras and locators are ignored.
+
+Colliders are taken where they are when the stroke starts and stay still
+while you drag: animation and deformation of the collider are not followed
+during a cloth stroke. Simulated points that move into a collider stop on
+its surface with a little friction and a small offset outside it. The cost
+grows with the number of collider triangles near the brush. Turn **Use
+Collision** off to skip collision checks, or hide meshes you don't want
+the cloth to hit.
+
 ## Properties
 
 | Name | What it does | Default |
@@ -102,6 +117,7 @@ from the brush:
 | **Simulation Falloff** | Share of the simulation limit that keeps full strength before fading toward the outer limit. Greyed with **Global**. Range 0 % to 100 %. | 75 % |
 | **Soft Body Plasti&#99;ity** | How strongly the cloth pulls back toward the shape it had when the stroke began. 0 % turns it off. Range 0 % to 100 %. | 0 % |
 | **Pin Simulation Boundary** | Holds the edge of the **Local** simulation area in place so the cloth inside can move. Greyed with **Global** and **Dynamic**. | Off |
+| **Use Collision** | Keeps simulated points outside other visible mesh items. Colliders stay still where they are when the stroke starts. Off skips collision checks. | Off |
 | **Gravity** | Downward pull on the cloth against world up. 0 turns it off. Range 0 to 2. | 1 |
 | **Lock Borders** | Points on open edges never move. The same switch as in the Sculpt tab. | Off |
 | **Lock Corners** | Border points used by only one polygon never move. Also in the Sculpt tab. | On |
@@ -119,9 +135,10 @@ brush tip:
 
 ## Limits and what is not supported yet
 
-- Cloth does not collide with other mesh items: simulated points can pass
-  through other meshes. There is no **Enable Collision** row in this
-  version.
+- Colliders are static snapshots taken at the press, not animated or
+  deforming collision meshes, and only other visible mesh items count:
+  hidden items and non-mesh items are ignored. There are no per-polygon
+  collision settings.
 - Sculpt masks, auto-masking, face sets, textures and region clipping are
   not in Operandi. Cloth respects locked and hidden points, the current
   selection, the active falloff, and the **Lock Borders** and **Lock

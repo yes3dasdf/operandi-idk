@@ -26,11 +26,16 @@
 //! falloff. Force rules, falloff factors and the step/area/symmetry driver
 //! live in `force.rs` and `step.rs`. Collision is a no-op hook until CB-5.
 
-use super::{ClothDeform, ClothForceFalloff, ClothSettings, ClothSimArea};
+use super::collider::{ClothColliders, resolve_collision};
+use super::{
+    ClothDeform, ClothFilterKind, ClothFilterSettings, ClothForceFalloff, ClothSettings,
+    ClothSimArea,
+};
 use crate::fxhash::{FxHashMap, FxHashSet};
 use crate::sculpt_blender::curve::Curve;
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec3};
+use std::sync::Arc;
 
 /// Blender `CLOTH_SIMULATION_ITERATIONS` (`sculpt_cloth.cc`).
 pub const CLOTH_SIMULATION_ITERATIONS: usize = 5;
@@ -221,6 +226,29 @@ pub struct ClothSim {
     /// Grab radial deformation constraint strengths. CB-2 passes it from the
     /// step input (provisional default `Curve::Smooth`).
     curve: Curve,
+    /// Static world-space colliders gathered at the stroke press (CB-5);
+    /// empty when Use Collision is off.
+    colliders: Arc<ClothColliders>,
+    /// True for the Cloth Filter (CB-6): no brush deformation constraints,
+    /// no pin boundary, all-point structural scope and optional all-point
+    /// deformation targets (Scale).
+    filter_mode: bool,
+    /// True when the filter kind needs deformation target constraints
+    /// (Scale only; Blender `needs_deform_coords`).
+    filter_deform: bool,
+}
+
+/// Fixed solver parameters captured when a simulation is created.
+struct SimParams {
+    mass: f64,
+    damping: f64,
+    softbody_strength: f64,
+    deform_type: ClothDeform,
+    pin_boundary: bool,
+    gravity: DVec3,
+    force_falloff: ClothForceFalloff,
+    filter_mode: bool,
+    filter_deform: bool,
 }
 
 impl ClothSim {
@@ -240,6 +268,71 @@ impl ClothSim {
         area: ClothFalloff,
     ) -> Result<Self> {
         settings.validate()?;
+        let params = SimParams {
+            mass: settings.cloth_mass,
+            damping: settings.cloth_damping,
+            softbody_strength: settings.cloth_constraint_softbody_strength,
+            deform_type: settings.deform_type,
+            pin_boundary: settings.use_cloth_pin_simulation_boundary,
+            // World up is +Z; gravity pulls down along −Z (plan §1, Blender
+            // `gravity_direction = {0, 0, 1}`, `sculpt_cloth.cc`).
+            gravity: DVec3::new(0.0, 0.0, -settings.gravity),
+            force_falloff: settings.force_falloff,
+            filter_mode: false,
+            filter_deform: false,
+        };
+        Self::build(mesh, world, &params, frozen, falloff, area)
+    }
+
+    /// Creates the simulation for one Cloth Filter target (CB-6,
+    /// Blender `SCULPT_OT_cloth_filter`): mass and damping from
+    /// [`ClothFilterSettings`], no softbody plasticity, no pin boundary,
+    /// Global area and all-point constraints; Scale (the only deformation
+    /// filter) gets a deformation target constraint on every point
+    /// (`CLOTH_DEFORMATION_TARGET_STRENGTH`).
+    pub fn new_filter(
+        mesh: &Mesh,
+        world: DMat4,
+        settings: &ClothFilterSettings,
+        frozen: &[bool],
+        falloff: Option<&[f64]>,
+    ) -> Result<Self> {
+        settings.validate()?;
+        let area = ClothFalloff {
+            area: ClothSimArea::Global,
+            location: DVec3::ZERO,
+            radius: 1.0,
+            sim_limit: 0.0,
+            sim_falloff: 0.0,
+        };
+        let params = SimParams {
+            mass: settings.mass,
+            damping: settings.damping,
+            softbody_strength: 0.0,
+            // Unused in filter mode; keep the default for field invariants.
+            deform_type: ClothDeform::Drag,
+            pin_boundary: false,
+            gravity: DVec3::ZERO,
+            force_falloff: ClothForceFalloff::Radial,
+            filter_mode: true,
+            filter_deform: settings.kind == ClothFilterKind::Scale,
+        };
+        let mut sim = Self::build(mesh, world, &params, frozen, falloff, area)?;
+        // Blender's filter invoke builds constraints for every point up
+        // front (`ensure_nodes_constraints` with `FLT_MAX`) before the
+        // first drag step activates them.
+        sim.ensure_all();
+        Ok(sim)
+    }
+
+    fn build(
+        mesh: &Mesh,
+        world: DMat4,
+        params: &SimParams,
+        frozen: &[bool],
+        falloff: Option<&[f64]>,
+        area: ClothFalloff,
+    ) -> Result<Self> {
         if !(area.radius.is_finite() && area.radius >= 0.0 && area.location.is_finite()) {
             return Err("Cloth simulation area must be finite with a non-negative radius".into());
         }
@@ -292,8 +385,8 @@ impl ClothSim {
             .collect();
         let neighbors = adjacency(mesh, n);
         let (buckets, bucket_cells, bucket_cell_ids, cell_inv) = build_buckets(&init_pos);
-        let mass_inv = if settings.cloth_mass > 0.0 && settings.cloth_mass.is_finite() {
-            1.0 / settings.cloth_mass
+        let mass_inv = if params.mass > 0.0 && params.mass.is_finite() {
+            1.0 / params.mass
         } else {
             0.0
         };
@@ -323,21 +416,22 @@ impl ClothSim {
             base_weight,
             neighbors,
             to_local,
-            mass: settings.cloth_mass,
+            mass: params.mass,
             mass_inv,
-            damping: settings.cloth_damping,
-            softbody_strength: settings.cloth_constraint_softbody_strength,
-            deform_type: settings.deform_type,
-            pin_boundary: settings.use_cloth_pin_simulation_boundary,
-            // World up is +Z; gravity pulls down along −Z (plan §1, Blender
-            // `gravity_direction = {0, 0, 1}`, `sculpt_cloth.cc`).
-            gravity: DVec3::new(0.0, 0.0, -settings.gravity),
+            damping: params.damping,
+            softbody_strength: params.softbody_strength,
+            deform_type: params.deform_type,
+            pin_boundary: params.pin_boundary,
+            gravity: params.gravity,
             area,
-            force_falloff: settings.force_falloff,
+            force_falloff: params.force_falloff,
             initial_radius,
             sim_location: area_location,
             cursor_location: area_location,
             curve: Curve::Smooth,
+            colliders: Arc::new(ClothColliders::empty()),
+            filter_mode: params.filter_mode,
+            filter_deform: params.filter_deform,
         })
     }
 
@@ -489,6 +583,17 @@ impl ClothSim {
     /// Sets the distance falloff curve used by Grab deformation constraints.
     pub fn set_curve(&mut self, curve: Curve) {
         self.curve = curve;
+    }
+
+    /// Sets the static colliders used by collision (CB-5). An empty set
+    /// turns collision off.
+    pub fn set_colliders(&mut self, colliders: Arc<ClothColliders>) {
+        self.colliders = colliders;
+    }
+
+    /// The static colliders used by collision.
+    pub fn colliders(&self) -> &ClothColliders {
+        &self.colliders
     }
 
     /// Brush radius at the press.
@@ -741,36 +846,46 @@ impl ClothSim {
                 }
             }
         }
-        match self.deform_type {
-            ClothDeform::Grab => {
-                if self.force_falloff == ClothForceFalloff::Plane {
-                    self.push_point_constraint(
-                        v,
-                        ClothConstraintKind::Deformation,
-                        CLOTH_DEFORMATION_GRAB_STRENGTH,
-                    );
-                } else if len_squared < self.initial_radius * self.initial_radius {
-                    let fade = self.curve.strength(len_squared.sqrt(), self.area.radius);
-                    self.push_point_constraint(
-                        v,
-                        ClothConstraintKind::Deformation,
-                        fade * CLOTH_DEFORMATION_GRAB_STRENGTH,
-                    );
-                }
-            }
-            ClothDeform::SnakeHook => {
+        if self.filter_mode {
+            if self.filter_deform {
                 self.push_point_constraint(
                     v,
                     ClothConstraintKind::Deformation,
-                    CLOTH_DEFORMATION_SNAKEHOOK_STRENGTH,
+                    CLOTH_DEFORMATION_TARGET_STRENGTH,
                 );
             }
-            _ => {}
-        }
-        if self.pin_boundary && self.area.area != ClothSimArea::Dynamic {
-            let sim_falloff = self.boundary_falloff(self.init_pos[i]);
-            if sim_falloff < 1.0 {
-                self.push_point_constraint(v, ClothConstraintKind::Pin, 1.0 - sim_falloff);
+        } else {
+            match self.deform_type {
+                ClothDeform::Grab => {
+                    if self.force_falloff == ClothForceFalloff::Plane {
+                        self.push_point_constraint(
+                            v,
+                            ClothConstraintKind::Deformation,
+                            CLOTH_DEFORMATION_GRAB_STRENGTH,
+                        );
+                    } else if len_squared < self.initial_radius * self.initial_radius {
+                        let fade = self.curve.strength(len_squared.sqrt(), self.area.radius);
+                        self.push_point_constraint(
+                            v,
+                            ClothConstraintKind::Deformation,
+                            fade * CLOTH_DEFORMATION_GRAB_STRENGTH,
+                        );
+                    }
+                }
+                ClothDeform::SnakeHook => {
+                    self.push_point_constraint(
+                        v,
+                        ClothConstraintKind::Deformation,
+                        CLOTH_DEFORMATION_SNAKEHOOK_STRENGTH,
+                    );
+                }
+                _ => {}
+            }
+            if self.pin_boundary && self.area.area != ClothSimArea::Dynamic {
+                let sim_falloff = self.boundary_falloff(self.init_pos[i]);
+                if sim_falloff < 1.0 {
+                    self.push_point_constraint(v, ClothConstraintKind::Pin, 1.0 - sim_falloff);
+                }
             }
         }
         self.owned[i] = (start, self.constraints.len() as u32);
@@ -903,9 +1018,18 @@ impl ClothSim {
         }
     }
 
-    /// Blender `cloth_brush_solve_collision`: no-op until CB-5 installs the
-    /// collider raycast.
-    fn collide(&mut self, _i: usize) {}
+    /// Blender `cloth_brush_solve_collision`: cast the point's movement since
+    /// the last iteration against the static collider BVH and place it on the
+    /// hit plane with the friction factor and surface offset (CB-5).
+    fn collide(&mut self, i: usize) {
+        if self.colliders.is_empty() {
+            return;
+        }
+        if let Some(p) = resolve_collision(&self.colliders, self.last_iteration_pos[i], self.pos[i])
+        {
+            self.pos[i] = p;
+        }
+    }
 
     fn factor_index(&self, i: usize) -> f64 {
         self.base_weight[i] * self.area.weight(self.init_pos[i])
@@ -1080,6 +1204,7 @@ fn build_buckets(
 
 #[cfg(test)]
 mod tests {
+    use super::super::collider::CLOTH_COLLISION_OFFSET;
     use super::super::test_support::*;
     use super::*;
     use glam::DQuat;
@@ -1942,6 +2067,87 @@ mod tests {
         assert!(actual_world.z.abs() > 1.0, "world stays in item space");
         let mapped = to_local.transform_point3(actual_world);
         assert!(mapped.distance(actual_local) < 1e-15);
+    }
+
+    fn plane_triangles(z: f64, half: f64) -> Vec<[DVec3; 3]> {
+        let a = DVec3::new(-half, -half, z);
+        let b = DVec3::new(half, -half, z);
+        let c = DVec3::new(half, half, z);
+        let d = DVec3::new(-half, half, z);
+        vec![[a, b, c], [a, c, d]]
+    }
+
+    #[test]
+    fn cloth_collision_stops_a_point_on_a_plane_with_friction_and_offset() {
+        let mesh = point_mesh(DVec3::new(0.0, 0.0, 0.2));
+        let settings = settings_no_gravity();
+        let frozen = vec![false];
+        let area = global(&settings);
+
+        let mut free = sim_all(&mesh, &settings, &frozen, None, area);
+        free.activate_all();
+        free.add_raw_force(0, DVec3::new(0.0, 0.0, -100.0));
+        free.finish_step();
+        let passed = free.world_position(0).unwrap();
+        assert!(
+            (passed.z + 0.8).abs() < 1e-12,
+            "collision off moves freely: {passed:?}"
+        );
+
+        let mut hit = sim_all(&mesh, &settings, &frozen, None, area);
+        hit.set_colliders(Arc::new(ClothColliders::from_triangles(plane_triangles(
+            0.0, 4.0,
+        ))));
+        hit.activate_all();
+        hit.add_raw_force(0, DVec3::new(0.0, 0.0, -100.0));
+        hit.finish_step();
+        let stopped = hit.world_position(0).unwrap();
+        assert!((stopped.x).abs() < 1e-12 && (stopped.y).abs() < 1e-12);
+        assert!(
+            (stopped.z - CLOTH_COLLISION_OFFSET).abs() < 1e-12,
+            "stopped at {stopped:?}"
+        );
+
+        // Oblique crossing: lateral movement past the surface keeps 35 %,
+        // the normal gains the 0.005 offset.
+        let mut oblique = sim_all(&mesh, &settings, &frozen, None, area);
+        oblique.set_colliders(Arc::new(ClothColliders::from_triangles(plane_triangles(
+            0.0, 4.0,
+        ))));
+        oblique.activate_all();
+        oblique.add_raw_force(0, DVec3::new(-50.0, 0.0, -100.0));
+        oblique.finish_step();
+        let p = oblique.world_position(0).unwrap();
+        assert!((p.x + 0.24).abs() < 1e-12, "friction result {p:?}");
+        assert!(p.y.abs() < 1e-12);
+        assert!((p.z - CLOTH_COLLISION_OFFSET).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cloth_collision_uses_the_nearest_of_several_colliders() {
+        let mesh = point_mesh(DVec3::new(0.0, 0.0, 0.2));
+        let mut settings = settings_no_gravity();
+        settings.cloth_damping = 1.0;
+        let frozen = vec![false];
+        let area = global(&settings);
+        let mut sim = sim_all(&mesh, &settings, &frozen, None, area);
+        let mut tris = plane_triangles(0.0, 4.0);
+        tris.extend(plane_triangles(0.1, 4.0));
+        sim.set_colliders(Arc::new(ClothColliders::from_triangles(tris)));
+        sim.activate_all();
+        sim.add_raw_force(0, DVec3::new(0.0, 0.0, -100.0));
+        sim.finish_step();
+        let p = sim.world_position(0).unwrap();
+        assert!(
+            (p.z - (0.1 + CLOTH_COLLISION_OFFSET)).abs() < 1e-12,
+            "nearest plane should win: {p:?}"
+        );
+        // An empty collider set leaves the simulation untouched.
+        sim.activate_all();
+        sim.set_colliders(Arc::new(ClothColliders::empty()));
+        sim.add_raw_force(0, DVec3::new(0.0, 0.0, -10.0));
+        sim.finish_step();
+        assert!(sim.world_position(0).unwrap().z < 0.1);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::fxhash::FxHashMap;
 use crate::sculpt_blender::{brushes, plane};
 use crate::sculpt_cloth::{
     ClothDeform, ClothSettings,
+    collider::ClothColliders,
     force::ClothStep,
     step::{ClothMirror, ClothStroke},
 };
@@ -1079,6 +1080,9 @@ pub struct Stroke {
     emboss_press: f64,
     /// Cloth: one simulation per target, started at the press (CB-3).
     cloth: Vec<Option<ClothStroke>>,
+    /// Cloth: static colliders gathered at the press from the other visible
+    /// mesh items, shared by every target's simulation (CB-5).
+    cloth_colliders: std::sync::Arc<ClothColliders>,
     /// Painting builds: tips, inks and the mask on sculpt brushes
     /// (paint_sculpt.rs, PNT-243..260), and the dabs laid so far.
     paint: Option<std::sync::Arc<crate::paint_sculpt::SculptPaint>>,
@@ -1941,6 +1945,15 @@ impl Stroke {
         } else {
             Vec::new()
         };
+        // CB-5: collision gathers every other shown mesh item, static at
+        // the press. Active targets are excluded (never self-colliders).
+        let cloth_colliders =
+            if acting == SculptBrush::Cloth && setup.settings.cloth.use_cloth_collision {
+                let ids: Vec<u64> = targets.iter().map(|t| t.item).collect();
+                std::sync::Arc::new(ClothColliders::from_scene(scene, &ids))
+            } else {
+                std::sync::Arc::new(ClothColliders::empty())
+            };
         Ok(Some(Self {
             setup,
             targets,
@@ -1953,6 +1966,7 @@ impl Stroke {
             press_plane: None,
             emboss_press: 0.,
             cloth,
+            cloth_colliders,
             paint: None,
             dabs: 0,
         }))
@@ -2082,7 +2096,7 @@ impl Stroke {
             let Ok(mirror) = ClothMirror::new(t.world_m, symmetry) else {
                 continue;
             };
-            let Ok(stroke) = ClothStroke::start(
+            let Ok(mut stroke) = ClothStroke::start(
                 &t.base,
                 mirror,
                 &settings,
@@ -2092,6 +2106,7 @@ impl Stroke {
             ) else {
                 continue;
             };
+            stroke.set_colliders(self.cloth_colliders.clone());
             self.cloth[i] = Some(stroke);
         }
     }
@@ -4101,5 +4116,103 @@ mod tests {
             );
             assert!(edit.items.iter().any(|i| i.item == id));
         }
+    }
+
+    /// Runs ten Push steps centred on the active grid's middle and returns
+    /// the flushed active mesh vertices.
+    fn cloth_push_run(scene: &mut Scene, id: u64, collision: bool) -> Vec<DVec3> {
+        let mut st = cloth_setup(false);
+        st.settings.cloth.use_cloth_collision = collision;
+        st.settings.cloth.deform_type = ClothDeform::Push;
+        let mut s = Stroke::begin(scene, &[id], st).unwrap().unwrap();
+        s.press(dab_at(0., 0.));
+        let step = ClothStep {
+            center: DVec3::ZERO,
+            last_center: DVec3::new(0.02, 0., 0.),
+            radius: 0.2,
+            strength: 1.0,
+            grab_delta: DVec3::new(-0.02, 0., 0.),
+            ..ClothStep::default()
+        };
+        for _ in 0..10 {
+            s.cloth_step(&step).unwrap();
+        }
+        s.flush(scene);
+        scene.item(id).unwrap().mesh.vertices.clone()
+    }
+
+    #[test]
+    fn cloth_collision_uses_other_scene_meshes_and_survives_undo_redo_save() {
+        let (mut e, id) = editor_with_grid(40);
+        let before = e.scene.item(id).unwrap().mesh.vertices.clone();
+        let mid = 20 * 41 + 20;
+
+        // With no other mesh, the active mesh is never its own collider.
+        let mut solo = e.scene.clone();
+        let solo_on = cloth_push_run(&mut solo, id, true);
+        let mut solo_off_scene = e.scene.clone();
+        let solo_off = cloth_push_run(&mut solo_off_scene, id, false);
+        assert_eq!(solo_on, solo_off);
+
+        // A mesh item below the active grid is a collider, static at press.
+        e.dispatch(Command::NewMesh).unwrap();
+        let collider = e.scene.active().unwrap().id;
+        {
+            let item = e.scene.item_mut(collider).unwrap();
+            item.mesh = grid(2).into();
+            item.transform.translation = DVec3::new(0.0, 0.0, -0.02);
+        }
+        e.scene.selection.item = Some(id);
+
+        let mut off_scene = e.scene.clone();
+        let off = cloth_push_run(&mut off_scene, id, false);
+        assert!(
+            off[mid].z < -0.025,
+            "collision off falls through: {:?}",
+            off[mid]
+        );
+
+        let mut scene = e.scene.clone();
+        let mut st = cloth_setup(false);
+        st.settings.cloth.use_cloth_collision = true;
+        st.settings.cloth.deform_type = ClothDeform::Push;
+        let mut s = Stroke::begin(&scene, &[id], st).unwrap().unwrap();
+        s.press(dab_at(0., 0.));
+        let step = ClothStep {
+            center: DVec3::ZERO,
+            last_center: DVec3::new(0.02, 0., 0.),
+            radius: 0.2,
+            strength: 1.0,
+            grab_delta: DVec3::new(-0.02, 0., 0.),
+            ..ClothStep::default()
+        };
+        for _ in 0..10 {
+            s.cloth_step(&step).unwrap();
+        }
+        s.flush(&mut scene);
+        let after = scene.item(id).unwrap().mesh.vertices.clone();
+        let edit = s.edit();
+        s.restore(&mut scene);
+        assert_eq!(scene.item(id).unwrap().mesh.vertices, before);
+        let stopped = after[mid];
+        assert!(
+            stopped.z > -0.02 && (stopped.z + 0.015).abs() < 0.005,
+            "collision should hold the point just above the plane: {stopped:?}"
+        );
+        assert!(after[mid].z > off[mid].z + 0.005);
+
+        // The stroke is one command: undo, redo and save/reopen agree.
+        e.dispatch(Command::SculptStroke(Box::new(edit))).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, after);
+        assert_eq!(e.history.undo.last().unwrap().label, "Cloth Stroke");
+        e.dispatch(Command::Undo).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, before);
+        e.dispatch(Command::Redo).unwrap();
+        assert_eq!(e.scene.item(id).unwrap().mesh.vertices, after);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cloth_collision.opscene");
+        crate::persistence::save(&path, &e.scene).unwrap();
+        let loaded = crate::persistence::load(&path).unwrap();
+        assert_eq!(loaded.item(id).unwrap().mesh.vertices, after);
     }
 }

@@ -41,6 +41,7 @@
 //! layer: CB-3 starts with one simulation step per 10 screen points of
 //! pointer travel, independent of the brush radius.
 
+use super::collider::ClothColliders;
 use super::force::{ClothStep, apply_brush_forces};
 use super::sim::{ClothFalloff, ClothSim};
 use super::{ClothSettings, ClothSimArea};
@@ -281,6 +282,11 @@ impl ClothStroke {
     /// The placement and symmetry mirror used by this stroke.
     pub fn mirror(&self) -> ClothMirror {
         self.mirror
+    }
+
+    /// Sets the static world-space colliders used by collision (CB-5).
+    pub fn set_colliders(&mut self, colliders: std::sync::Arc<ClothColliders>) {
+        self.sim.set_colliders(colliders);
     }
 
     /// Replaces the simulation's live world positions, e.g. with the

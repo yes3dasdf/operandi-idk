@@ -325,6 +325,7 @@ pub(crate) enum Row {
     ClothSimulationFalloff,
     ClothSoftBodyPlasticity,
     ClothPinSimulationBoundary,
+    ClothUseCollision,
     ClothGravity,
     /// Lock Borders and Lock Corners (SCT-01, SI-24): the Sculpt tab's
     /// switches, at the bottom of every sculpt brush's form.
@@ -456,6 +457,7 @@ pub(crate) fn toolbox_rows(brush: SculptBrush) -> (Vec<Row>, Vec<Row>) {
                 ClothSimulationFalloff,
                 ClothSoftBodyPlasticity,
                 ClothPinSimulationBoundary,
+                ClothUseCollision,
                 ClothGravity,
             ],
             vec![],
@@ -688,6 +690,16 @@ fn cloth_row_field(row: Row, p: &BrushSettings) -> tf::Field<BrushSettings> {
             local,
             "Pin Simulation Boundary only applies to a Local simulation area",
         ),
+        Row::ClothUseCollision => tf::check(
+            "sculpt_cloth_collision",
+            "Use Collision",
+            |p: &BrushSettings| p.cloth.use_cloth_collision,
+            |p, on| p.cloth.use_cloth_collision = on,
+        )
+        .tip(
+            "Keep the simulated cloth outside other visible mesh items; colliders stay \
+             still where they are when the stroke starts",
+        ),
         Row::ClothGravity => cloth_scalar(
             "sculpt_cloth_gravity",
             "Gravity",
@@ -769,6 +781,7 @@ fn row_field(
         | Row::ClothSimulationFalloff
         | Row::ClothSoftBodyPlasticity
         | Row::ClothPinSimulationBoundary
+        | Row::ClothUseCollision
         | Row::ClothGravity => cloth_row_field(row, p),
         Row::MoveMode => tf::choice(
             "sculpt_move_mode",

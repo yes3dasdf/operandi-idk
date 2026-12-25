@@ -43,10 +43,15 @@ command is `sculpt.cloth`.
 10. **Locks and symmetry.** Lock Borders holds open-edge points; Lock
     Corners (on by default) holds single-polygon border points.
     Symmetry X mirrors the stroke point-for-point.
-11. **Known limits (expected, not bugs):** no collision with other
-    meshes yet (no Enable Collision row); no masks, face sets or
-    textures; multiresolution untested with Cloth — use a plain mesh.
+11. **Use Collision.** With Use Collision on and another visible mesh (for
+    example a plane or grid) under the cloth, dragging the cloth into it
+    stops points on its surface with a small offset; the collider does not
+    move if it is animated/deformed; active targets ignore themselves.
+    Hidden or non-mesh items are ignored; off skips collision checks.
+12. **Known limits (expected, not bugs):** colliders are static at the
+    press; no masks, face sets or textures; multiresolution untested with
+    Cloth — use a plain mesh.
 
-Provisional items behind these gestures: CLOTH-Q01…Q10 in
+Provisional items behind these gestures: CLOTH-Q01…Q11 in
 `docs/SPECIFICATION_QUESTIONS.md` (gravity row, cursor plane, step
-spacing, row gating).
+spacing, row gating, static collision snapshot).

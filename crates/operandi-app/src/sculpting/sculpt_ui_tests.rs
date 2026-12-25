@@ -557,7 +557,7 @@ fn cloth_grab_and_snake_hook_follow_the_cursor() {
             &ctx,
             c - vec2(30., 0.),
             vec2(60., 0.),
-            6,
+            8,
             Modifiers::NONE,
         );
         let right = mid(&a).x;
@@ -574,7 +574,7 @@ fn cloth_grab_and_snake_hook_follow_the_cursor() {
             &ctx,
             c + vec2(30., 0.),
             vec2(-60., 0.),
-            6,
+            8,
             Modifiers::NONE,
         );
         let left = mid(&a).x;
@@ -1256,6 +1256,7 @@ fn cloth_form_has_the_spec_rows_and_defaults() {
             "Simulation Falloff",
             "Soft Body Plasticity",
             "Pin Simulation Boundary",
+            "Use Collision",
             "Gravity",
             "—",
             "(own)",
@@ -1331,6 +1332,10 @@ fn cloth_form_has_the_spec_rows_and_defaults() {
         panic!("Pin Simulation Boundary isn't a check");
     };
     assert!(!get(&p));
+    let Bind::Check { get, .. } = &field("Use Collision").bind else {
+        panic!("Use Collision isn't a check");
+    };
+    assert!(!get(&p));
 }
 
 /// CB-4: every Cloth row reads and writes its own Cloth setting, and the
@@ -1378,6 +1383,10 @@ fn cloth_rows_edit_their_settings_and_validate_ranges() {
         panic!("Pin Simulation Boundary isn't a check");
     };
     set(&mut q, true);
+    let Bind::Check { set, .. } = &field("Use Collision").bind else {
+        panic!("Use Collision isn't a check");
+    };
+    set(&mut q, true);
     a.form_change::<SculptFields>(move |p| *p = q);
     let c = a.sculpt.settings.cloth.cloth;
     assert_eq!(c.deform_type, ClothDeform::SnakeHook);
@@ -1389,6 +1398,7 @@ fn cloth_rows_edit_their_settings_and_validate_ranges() {
     assert_eq!(c.cloth_sim_falloff, 0.4);
     assert_eq!(c.cloth_constraint_softbody_strength, 0.3);
     assert!(c.use_cloth_pin_simulation_boundary);
+    assert!(c.use_cloth_collision);
     assert_eq!(c.gravity, 0.5);
     // Out-of-range and non-finite values are refused with `validate`'s why.
     let refusal = |label: &str, value: f64| {
@@ -1464,6 +1474,7 @@ fn cloth_rows_grey_outside_their_simulation_area() {
         "Simulation Falloff",
         "Soft Body Plasticity",
         "Pin Simulation Boundary",
+        "Use Collision",
         "Gravity",
     ] {
         live(&a, label);
@@ -1477,6 +1488,7 @@ fn cloth_rows_grey_outside_their_simulation_area() {
             "Cloth Mass",
             "Cloth Damping",
             "Soft Body Plasticity",
+            "Use Collision",
             "Gravity",
         ] {
             live(&a, label);

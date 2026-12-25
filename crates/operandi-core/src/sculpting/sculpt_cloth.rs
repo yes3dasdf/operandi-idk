@@ -30,6 +30,10 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
+/// Collision against other scene meshes (CB-5).
+pub mod collider;
+/// The Cloth Filter core (CB-6).
+pub mod filter;
 /// Step input, force rules and force falloffs (CB-2).
 pub mod force;
 /// The Cloth PBD simulation core (CB-1).
