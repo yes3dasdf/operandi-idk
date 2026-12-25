@@ -196,11 +196,23 @@ pub struct ClothSim {
     /// The points of the last finished step, kept after `active_points`
     /// is cleared so the stroke layer updates only those target points.
     step_points: Vec<u32>,
+    /// Points still waiting for lazy constraint construction; `ensure_*`
+    /// become O(1) once every point is initialized.
+    uninitialized: usize,
     // Spatial point buckets for region activation and lazy constraints.
     buckets: Vec<Vec<u32>>,
     bucket_cells: Vec<ClothCell>,
     bucket_cell_ids: FxHashMap<ClothCell, u32>,
     cell_inv: f64,
+    // Reused between region queries so a step allocates nothing.
+    sphere_points: Vec<u32>,
+    bucket_scratch: Vec<u32>,
+    /// Deterministic work counters for the region-scaling tests (CB-7):
+    /// points distance-tested and buckets inspected by sphere queries.
+    #[cfg(test)]
+    sphere_points_checked: u64,
+    #[cfg(test)]
+    sphere_buckets_checked: u64,
     // Solver settings, fixed for the life of the simulation.
     mass: f64,
     mass_inv: f64,
@@ -407,10 +419,17 @@ impl ClothSim {
             state: vec![ClothPointState::Uninitialized; n],
             active_points: Vec::new(),
             step_points: Vec::new(),
+            uninitialized: n,
             buckets,
             bucket_cells,
             bucket_cell_ids,
             cell_inv,
+            sphere_points: Vec::new(),
+            bucket_scratch: Vec::new(),
+            #[cfg(test)]
+            sphere_points_checked: 0,
+            #[cfg(test)]
+            sphere_buckets_checked: 0,
             init_pos,
             init_no,
             base_weight,
@@ -719,13 +738,22 @@ impl ClothSim {
 
     /// Builds constraints for every point not initialized yet.
     pub fn ensure_all(&mut self) {
+        if self.uninitialized == 0 {
+            return;
+        }
         for v in 0..self.state.len() {
+            if self.uninitialized == 0 {
+                break;
+            }
             self.init_point(v as u32);
         }
     }
 
     /// Builds constraints for the given points not initialized yet.
     pub fn ensure_points(&mut self, points: &[u32]) {
+        if self.uninitialized == 0 {
+            return;
+        }
         for &v in points {
             if (v as usize) < self.state.len() {
                 self.init_point(v);
@@ -735,10 +763,38 @@ impl ClothSim {
 
     /// Builds constraints for uninitialized points inside a world sphere.
     pub fn ensure_sphere(&mut self, center: DVec3, radius: f64) {
-        let points = self.points_in_sphere(center, radius);
-        for v in points {
+        if self.uninitialized == 0 {
+            return;
+        }
+        self.collect_sphere_points(center, radius);
+        self.init_sphere_points();
+    }
+
+    /// Builds constraints for and activates points inside a world sphere in
+    /// one bucket query (the per-step LOCAL/DYNAMIC hot path, CB-7).
+    pub fn ensure_and_activate_sphere(&mut self, center: DVec3, radius: f64) {
+        self.collect_sphere_points(center, radius);
+        self.init_sphere_points();
+        self.activate_sphere_points();
+    }
+
+    fn init_sphere_points(&mut self) {
+        if self.uninitialized == 0 {
+            return;
+        }
+        let points = std::mem::take(&mut self.sphere_points);
+        for &v in &points {
             self.init_point(v);
         }
+        self.sphere_points = points;
+    }
+
+    fn activate_sphere_points(&mut self) {
+        let points = std::mem::take(&mut self.sphere_points);
+        for &v in &points {
+            self.activate_one(v);
+        }
+        self.sphere_points = points;
     }
 
     /// Activates every initialized point for the next step.
@@ -759,10 +815,8 @@ impl ClothSim {
 
     /// Activates initialized points inside a world sphere for the next step.
     pub fn activate_sphere(&mut self, center: DVec3, radius: f64) {
-        let points = self.points_in_sphere(center, radius);
-        for v in points {
-            self.activate_one(v);
-        }
+        self.collect_sphere_points(center, radius);
+        self.activate_sphere_points();
     }
 
     fn activate_one(&mut self, v: u32) {
@@ -822,6 +876,7 @@ impl ClothSim {
             return;
         }
         self.state[i] = ClothPointState::Inactive;
+        self.uninitialized -= 1;
         let start = self.constraints.len() as u32;
         let len_squared = self.init_pos[i].distance_squared(self.sim_location);
         let limit = self.initial_radius * (1.0 + self.area.sim_limit);
@@ -834,7 +889,9 @@ impl ClothSim {
             if self.softbody_strength > 0.0 {
                 self.push_point_constraint(v, ClothConstraintKind::Softbody, 1.0);
             }
-            let neighbors = self.neighbors[i].clone();
+            // Take the list out instead of cloning it so initializing a
+            // point allocates nothing (CB-7); no helper here reads it.
+            let neighbors = std::mem::take(&mut self.neighbors[i]);
             for &n in &neighbors {
                 self.add_structural(v, n);
             }
@@ -845,6 +902,7 @@ impl ClothSim {
                     }
                 }
             }
+            self.neighbors[i] = neighbors;
         }
         if self.filter_mode {
             if self.filter_deform {
@@ -1035,7 +1093,7 @@ impl ClothSim {
         self.base_weight[i] * self.area.weight(self.init_pos[i])
     }
 
-    fn buckets_overlapping(&self, lo: DVec3, hi: DVec3, out: &mut Vec<u32>) {
+    fn buckets_overlapping(&mut self, lo: DVec3, hi: DVec3, out: &mut Vec<u32>) {
         out.clear();
         if self.buckets.is_empty() {
             return;
@@ -1051,44 +1109,79 @@ impl ClothSim {
         let count = span(a.0, b.0)
             .saturating_mul(span(a.1, b.1))
             .saturating_mul(span(a.2, b.2));
+        #[cfg(test)]
+        let mut checked = 0u64;
         if count > self.buckets.len() as i64 * 2 {
             for (id, cell) in self.bucket_cells.iter().enumerate() {
+                #[cfg(test)]
+                {
+                    checked += 1;
+                }
                 if inside(cell) {
                     out.push(id as u32);
                 }
             }
-            return;
-        }
-        for x in a.0..=b.0 {
-            for y in a.1..=b.1 {
-                for z in a.2..=b.2 {
-                    if let Some(&id) = self.bucket_cell_ids.get(&(x, y, z)) {
-                        out.push(id);
+        } else {
+            for x in a.0..=b.0 {
+                for y in a.1..=b.1 {
+                    for z in a.2..=b.2 {
+                        #[cfg(test)]
+                        {
+                            checked += 1;
+                        }
+                        if let Some(&id) = self.bucket_cell_ids.get(&(x, y, z)) {
+                            out.push(id);
+                        }
                     }
                 }
             }
         }
+        #[cfg(test)]
+        {
+            self.sphere_buckets_checked += checked;
+        }
     }
 
-    fn points_in_sphere(&self, center: DVec3, radius: f64) -> Vec<u32> {
+    /// Collects points inside a world sphere into the reused
+    /// `sphere_points` scratch buffer, deterministic by sorted bucket id.
+    fn collect_sphere_points(&mut self, center: DVec3, radius: f64) {
+        self.sphere_points.clear();
         if !center.is_finite() || !radius.is_finite() || radius <= 0.0 {
-            return Vec::new();
+            return;
         }
+        let mut ids = std::mem::take(&mut self.bucket_scratch);
         let reach = DVec3::splat(radius);
-        let mut ids = Vec::new();
         self.buckets_overlapping(center - reach, center + reach, &mut ids);
         // Deterministic order regardless of hash-table layout.
         ids.sort_unstable();
         let r2 = radius * radius;
-        let mut out = Vec::new();
-        for id in ids {
+        let mut points = std::mem::take(&mut self.sphere_points);
+        points.clear();
+        #[cfg(test)]
+        let mut checked = 0u64;
+        for id in ids.drain(..) {
             for &v in &self.buckets[id as usize] {
+                #[cfg(test)]
+                {
+                    checked += 1;
+                }
                 if self.init_pos[v as usize].distance_squared(center) < r2 {
-                    out.push(v);
+                    points.push(v);
                 }
             }
         }
-        out
+        #[cfg(test)]
+        {
+            self.sphere_points_checked += checked;
+        }
+        self.sphere_points = points;
+        self.bucket_scratch = ids;
+    }
+
+    /// Deterministic sphere-query work since creation (region-scaling tests).
+    #[cfg(test)]
+    pub(crate) fn sphere_work(&self) -> (u64, u64) {
+        (self.sphere_points_checked, self.sphere_buckets_checked)
     }
 }
 

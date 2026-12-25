@@ -143,8 +143,10 @@ brush tip:
   not in Operandi. Cloth respects locked and hidden points, the current
   selection, the active falloff, and the **Lock Borders** and **Lock
   Corners** switches instead.
-- Multiresolution has not been tested with Cloth yet. Until it has been
-  checked, use Cloth on a mesh without multiresolution levels.
+- Multiresolution works on the current level: Cloth sculpts the multires
+  level you are editing and keeps the detail on higher levels through level
+  changes, undo/redo and save/reopen. Add multiresolution levels before
+  sculpting with Cloth.
 - **Sculpt Mode** offers image and curve options greyed out because
   Operandi sculpts mesh points only.
 

@@ -4,7 +4,12 @@
 use glam::DVec3;
 use operandi_core::multires::STALE;
 use operandi_core::sculpt::{Dab, Stroke, StrokeSetup};
+use operandi_core::sculpt_cloth::{
+    ClothDeform, ClothFilterSettings, ClothSettings, collider::ClothColliders,
+    filter::ClothFilterView, force::ClothStep,
+};
 use operandi_core::*;
+use std::sync::Arc;
 
 fn run(e: &mut Editor, line: &str) -> Result<Option<String>> {
     command_line::run_line(e, line).expect("a headless command line")
@@ -147,6 +152,183 @@ fn detail_rides_along_when_the_base_moves() {
     );
     // The face kept facing +X, so the bump still points out along it.
     assert!(carried.normalize().dot(DVec3::X) > 0.99, "{carried}");
+}
+
+fn cloth_stroke_setup(sett: ClothSettings, radius: f64) -> StrokeSetup {
+    let mut st = setup(SculptBrush::Cloth);
+    st.radius = radius;
+    st.settings.cloth = sett;
+    st
+}
+
+/// A cube at level 2 with a 0.1 m bump at the +X-most point, then stepped
+/// down to level 1. Returns the bumped point and its bump vector.
+fn bumped_level_one(e: &mut Editor, id: u64) -> (u32, DVec3) {
+    run(e, "operandi.multires.subdivide").unwrap();
+    run(e, "operandi.multires.subdivide").unwrap();
+    let m = mesh(e, id);
+    let v = (0..m.vertices.len())
+        .max_by(|&a, &b| m.vertices[a].x.total_cmp(&m.vertices[b].x))
+        .unwrap() as u32;
+    let rest = m.vertices[v as usize];
+    nudge(e, id, v, DVec3::X * 0.1);
+    let bump = mesh(e, id).vertices[v as usize] - rest;
+    run(e, "operandi.multires.level step:down").unwrap();
+    assert_eq!(level(e, id), Some((1, 2)));
+    (v, bump)
+}
+
+/// Strips level 2's detail (keeping level 1's cloth shape) and steps up,
+/// giving the smooth level-2 surface the bump sits on.
+fn smooth_level_two_without_bump(e: &Editor, id: u64) -> Editor {
+    let mut f = Editor {
+        scene: e.scene.clone(),
+        ..Default::default()
+    };
+    {
+        let mut m = (**f.scene.item(id).unwrap().multires.as_ref().unwrap()).clone();
+        m.levels[1].detail.fill(DVec3::ZERO);
+        f.scene.item_mut(id).unwrap().multires = Some(Shared::new(m));
+    }
+    run(&mut f, "operandi.multires.level step:up").unwrap();
+    f
+}
+
+#[test]
+fn cloth_brush_on_multires_sculpts_the_level_and_keeps_detail() {
+    let (mut e, id) = cube();
+    let (v, bump) = bumped_level_one(&mut e, id);
+    let m1 = mesh(&e, id);
+    // Press on the -X face, 1 m from the bumped +X side.
+    let c_idx = (0..m1.vertices.len())
+        .min_by(|&a, &b| {
+            let d = |i: usize| m1.vertices[i].distance(DVec3::new(-0.5, 0., 0.));
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    let center = m1.vertices[c_idx];
+    let cloth = ClothSettings {
+        gravity: 0.0,
+        cloth_damping: 1.0,
+        cloth_sim_limit: 0.1,
+        deform_type: ClothDeform::Inflate,
+        ..ClothSettings::default()
+    };
+    let setup = cloth_stroke_setup(cloth, 0.12);
+    let mut scene = e.scene.clone();
+    let mut s = Stroke::begin(&scene, &[id], setup).unwrap().unwrap();
+    let dab = Dab {
+        center,
+        radius: 0.12,
+        view: DVec3::X,
+        normal: DVec3::NEG_X,
+        pressure: 1.,
+    };
+    s.press(dab);
+    s.flush(&mut scene);
+    assert_eq!(scene.item(id).unwrap().mesh.vertices, m1.vertices);
+    let step = ClothStep {
+        center,
+        last_center: center - DVec3::Y * 0.02,
+        view: DVec3::X,
+        normal: DVec3::NEG_X,
+        radius: 0.12,
+        strength: 1.0,
+        grab_delta: DVec3::Y * 0.02,
+        ..ClothStep::default()
+    };
+    for _ in 0..6 {
+        s.cloth_step(&step).unwrap();
+    }
+    s.flush(&mut scene);
+    let edit = s.edit();
+    assert_eq!(edit.label, "Cloth Stroke");
+    assert!(!edit.is_empty());
+    let after = scene.item(id).unwrap().mesh.vertices.clone();
+    assert!(
+        after[c_idx].distance(center) > 1e-5,
+        "cloth did not sculpt level 1: {center:?} -> {:?}",
+        after[c_idx]
+    );
+    e.dispatch(Command::SculptStroke(Box::new(edit))).unwrap();
+    assert_eq!(mesh(&e, id).vertices, after);
+    assert_eq!(e.history.undo.last().unwrap().label, "Cloth Stroke");
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(mesh(&e, id).vertices, m1.vertices);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(mesh(&e, id).vertices, after);
+    let back = reopen(&e);
+    assert_eq!(Mesh::clone(&back.item(id).unwrap().mesh), mesh(&e, id));
+    assert_eq!(
+        back.item(id).unwrap().multires,
+        e.scene.item(id).unwrap().multires
+    );
+    let smooth = smooth_level_two_without_bump(&e, id);
+    run(&mut e, "operandi.multires.level step:up").unwrap();
+    let top = mesh(&e, id);
+    let smooth_top = mesh(&smooth, id);
+    let carried = top.vertices[v as usize] - smooth_top.vertices[v as usize];
+    assert!(
+        (carried - bump).length() < 1e-9,
+        "cloth at level 1 lost level 2 detail: {carried:?} vs {bump:?}"
+    );
+}
+
+#[test]
+fn cloth_filter_on_multires_sculpts_the_level_and_keeps_detail() {
+    let (mut e, id) = cube();
+    let (v, bump) = bumped_level_one(&mut e, id);
+    let m1 = mesh(&e, id);
+    let settings = ClothFilterSettings {
+        mass: 1.0,
+        damping: 1.0,
+        ..ClothFilterSettings::default()
+    };
+    let setup = cloth_stroke_setup(ClothSettings::default(), 0.6);
+    let mut scene = e.scene.clone();
+    let mut s = Stroke::begin(&scene, &[id], setup).unwrap().unwrap();
+    s.set_label_override("Cloth Filter Stroke");
+    let mut filters = s
+        .start_cloth_filter(
+            &settings,
+            ClothFilterView::default(),
+            None,
+            Arc::new(ClothColliders::empty()),
+        )
+        .unwrap();
+    assert_eq!(filters.len(), 1);
+    for _ in 0..4 {
+        s.apply_cloth_filter_step(&mut filters, 0.5).unwrap();
+    }
+    s.flush(&mut scene);
+    let edit = s.edit();
+    assert_eq!(edit.label, "Cloth Filter Stroke");
+    assert!(!edit.is_empty());
+    let after = scene.item(id).unwrap().mesh.vertices.clone();
+    assert!(
+        after[0].z < m1.vertices[0].z - 1e-6,
+        "Gravity filter did not move level 1 down: {:?} -> {:?}",
+        m1.vertices[0],
+        after[0]
+    );
+    e.dispatch(Command::SculptStroke(Box::new(edit))).unwrap();
+    assert_eq!(mesh(&e, id).vertices, after);
+    assert_eq!(e.history.undo.last().unwrap().label, "Cloth Filter Stroke");
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(mesh(&e, id).vertices, m1.vertices);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(mesh(&e, id).vertices, after);
+    let back = reopen(&e);
+    assert_eq!(Mesh::clone(&back.item(id).unwrap().mesh), mesh(&e, id));
+    let smooth = smooth_level_two_without_bump(&e, id);
+    run(&mut e, "operandi.multires.level step:up").unwrap();
+    let top = mesh(&e, id);
+    let smooth_top = mesh(&smooth, id);
+    let carried = top.vertices[v as usize] - smooth_top.vertices[v as usize];
+    assert!(
+        (carried - bump).length() < 1e-9,
+        "Cloth Filter at level 1 lost level 2 detail: {carried:?} vs {bump:?}"
+    );
 }
 
 #[test]

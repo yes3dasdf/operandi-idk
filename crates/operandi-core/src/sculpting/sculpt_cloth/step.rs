@@ -383,16 +383,14 @@ impl ClothStroke {
         };
         match area_kind {
             ClothSimArea::Local => {
-                self.sim.ensure_sphere(initial_center, limit);
-                self.sim.activate_sphere(initial_center, limit);
+                self.sim.ensure_and_activate_sphere(initial_center, limit);
             }
             ClothSimArea::Global => {
                 self.sim.ensure_all();
                 self.sim.activate_all();
             }
             ClothSimArea::Dynamic => {
-                self.sim.ensure_sphere(step.center, limit);
-                self.sim.activate_sphere(step.center, limit);
+                self.sim.ensure_and_activate_sphere(step.center, limit);
             }
         }
         // Blender's gravity_direction_symm: the mirrored pass simulates
@@ -1333,6 +1331,82 @@ mod tests {
         spacing.resume(Vec2::new(50.0, 0.0));
         assert!(!spacing.needs_step(Vec2::new(55.0, 0.0)));
         assert!(spacing.needs_step(Vec2::new(60.0, 0.0)));
+    }
+
+    /// CB-7 region scaling: a 24×24 local patch at the origin plus a sparse
+    /// far-away cloud of `out_side³` isolated points. The cloud changes the
+    /// total point count but never the simulated region.
+    fn local_patch_with_far_points(out_side: usize) -> Mesh {
+        let mut mesh = grid(24);
+        for z in 0..out_side {
+            for y in 0..out_side {
+                for x in 0..out_side {
+                    mesh.vertices.push(DVec3::new(
+                        1000.0 + x as f64 * 0.01,
+                        1000.0 + y as f64 * 0.01,
+                        1000.0 + z as f64 * 0.01,
+                    ));
+                }
+            }
+        }
+        mesh
+    }
+
+    fn region_step_work(area: ClothSimArea, out_side: usize) -> (u64, u64, usize, usize, usize) {
+        let settings = area_settings(ClothDeform::Drag, ClothForceFalloff::Radial, area);
+        let mesh = local_patch_with_far_points(out_side);
+        let frozen = vec![false; mesh.vertices.len()];
+        let center = DVec3::ZERO;
+        let radius = 0.1;
+        let step = drag_step(center, radius, DVec3::new(0.1, 0.0, 0.0));
+        let mut stroke = start(
+            &mesh,
+            identity_mirror(),
+            &settings,
+            &frozen,
+            None,
+            &press_at(center, radius),
+        );
+        let (p0, b0) = stroke.simulation().sphere_work();
+        for _ in 0..4 {
+            stroke.apply_step(&step).unwrap();
+        }
+        let (p1, b1) = stroke.simulation().sphere_work();
+        (
+            (p1 - p0) / 4,
+            (b1 - b0) / 4,
+            stroke.simulation().constraints().len(),
+            stroke.simulation().step_points().len(),
+            stroke
+                .simulation()
+                .point_state(312)
+                .map_or(0, |s| s as usize),
+        )
+    }
+
+    #[test]
+    fn cloth_region_steps_scale_with_the_region_not_the_whole_mesh() {
+        // Two outside clouds of ~10k and ~104k isolated points. LOCAL and
+        // DYNAMIC must inspect the same buckets, distance-test the same
+        // points, own the same constraints and step the same points in both.
+        for area in [ClothSimArea::Local, ClothSimArea::Dynamic] {
+            let small = region_step_work(area, 22);
+            let large = region_step_work(area, 47);
+            assert_eq!(small.0, large.0, "{area:?}: sphere distance tests grew");
+            assert_eq!(small.1, large.1, "{area:?}: buckets inspected grew");
+            assert_eq!(small.2, large.2, "{area:?}: constraint count changed");
+            assert_eq!(small.3, large.3, "{area:?}: step point count changed");
+            assert_eq!(small.4, large.4, "{area:?}: point state changed");
+            assert!(
+                small.0 <= 625 && small.1 <= 8 && small.3 < 625,
+                "{area:?}: work is not local: {small:?}"
+            );
+            assert_eq!(
+                small.4, 1,
+                "{area:?}: centre should be inactive after a step"
+            );
+            assert!(small.2 > 0 && small.3 > 0, "{area:?}: nothing simulated");
+        }
     }
 
     #[test]

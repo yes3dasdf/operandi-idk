@@ -624,6 +624,123 @@ fn sculpt_strokes_stay_on_the_fast_path() {
 }
 
 #[test]
+fn cloth_filter_drags_stay_on_the_fast_path() {
+    // The Cloth Filter moves the whole mesh every horizontal step by
+    // design, but its topology never changes, so after the first frames
+    // the surface, GPU geometry and picking stay patched and topology is
+    // not recomputed (CB-7; Fast drags in AGENTS.md).
+    let n = 24u32;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(800., 600.);
+    let mut a = Operandi::empty();
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh = grid(n).into();
+    a.run(Command::ToggleSubdivision(
+        operandi_core::subdivision::Toggle::CatmullClark,
+    ));
+    a.force_resident = true;
+    a.camera.view = crate::camera::View::Front;
+    a.frame(false);
+    for _ in 0..2 {
+        crate::tests::draw(&mut a, &ctx, size, vec![]);
+    }
+    a.execute("sculpt.clothFilter");
+    let start = a
+        .camera
+        .project(DVec3::ZERO, a.viewport_rect)
+        .map(|(p, _)| p)
+        .unwrap();
+    crate::tests::draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(start),
+            crate::tests::pointer(start, true, Modifiers::NONE),
+        ],
+    );
+    for k in 1..3 {
+        crate::tests::draw(
+            &mut a,
+            &ctx,
+            size,
+            vec![Event::PointerMoved(start + vec2(k as f32 * 10., 0.))],
+        );
+    }
+    let counts = |a: &Operandi| {
+        [
+            a.subdivision_cache.full_builds(),
+            a.resident_cache.builds(),
+            a.surface_cache.builds(),
+            operandi_core::topology_cache::computed(),
+        ]
+    };
+    let before_points = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let patches_before = a.resident_cache.patches();
+    let before = counts(&a);
+    let frames = 7;
+    for k in 3..3 + frames {
+        crate::tests::draw(
+            &mut a,
+            &ctx,
+            size,
+            vec![Event::PointerMoved(start + vec2(k as f32 * 10., 0.))],
+        );
+    }
+    let after = counts(&a);
+    assert!(
+        a.resident_cache.patches() > patches_before,
+        "GPU geometry was not patched during the drag"
+    );
+    assert_ne!(
+        a.editor.scene.active().unwrap().mesh.vertices,
+        before_points,
+        "the filter drag moved nothing ({})",
+        a.status
+    );
+    // The filter moves every point of the mesh, so the subdivided surface
+    // is legitimately re-evaluated once per drag frame; it may not be
+    // evaluated more than once a frame.
+    assert!(
+        after[0] - before[0] <= frames,
+        "Cloth Filter drag: subdivision surface evaluated in full {} times in {frames} frames",
+        after[0] - before[0]
+    );
+    for (i, what) in [
+        None,
+        Some("GPU geometry rebuilt in full"),
+        Some("picking surface rebuilt"),
+        Some("topology recomputed"),
+    ]
+    .iter()
+    .enumerate()
+    .filter_map(|(i, what)| what.map(|what| (i, what)))
+    {
+        assert_eq!(
+            after[i],
+            before[i],
+            "Cloth Filter drag: {what} {} times in {frames} frames",
+            after[i] - before[i]
+        );
+    }
+    crate::tests::draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![crate::tests::pointer(
+            start + vec2(10. * (2 + frames + 1) as f32, 0.),
+            false,
+            Modifiers::NONE,
+        )],
+    );
+    assert_eq!(
+        a.editor.history.undo.last().map(|c| c.label.as_str()),
+        Some("Cloth Filter Stroke")
+    );
+}
+
+#[test]
 fn paint_selection_drags_stay_on_the_fast_path() {
     // Left-drag painting in each component mode, with fast pointer moves.
     let n = 24u32;

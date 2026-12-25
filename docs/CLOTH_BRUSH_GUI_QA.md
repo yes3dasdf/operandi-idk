@@ -48,29 +48,32 @@ command is `sculpt.cloth`.
     stops points on its surface with a small offset; the collider does not
     move if it is animated/deformed; active targets ignore themselves.
     Hidden or non-mesh items are ignored; off skips collision checks.
-12. **Known limits (expected, not bugs):** colliders are static at the
-    press; no masks, face sets or textures; multiresolution untested with
-    Cloth — use a plain mesh.
+12. **Multiresolution.** On a mesh with multiresolution levels, select
+    level 1 (with detail sculpted on level 2) and drag Cloth. The current
+    level deforms and the level 2 detail stays: step to level 2, undo,
+    redo, and save/reopen to check it. The Cloth Filter does the same.
+13. **Known limits (expected, not bugs):** colliders are static at the
+    press; no masks, face sets or textures.
 
 ## Cloth Filter (CB-6)
 
-13. **Tool selection.** Click **Cloth Filter** in the Sculpt tab (`sculpt.clothFilter`).
+14. **Tool selection.** Click **Cloth Filter** in the Sculpt tab (`sculpt.clothFilter`).
     Tool Properties reads Type, Mass, Damping, Orientation, Force Axis X/Y/Z
     and Use Collisions. Defaults: Gravity, 1, 1 %, World, On/On/On, Off.
     Force Axis X/Y/Z grey out with a reason unless Type is Scale.
-14. **Horizontal drag.** Press on a mesh and drag right: the status line
+15. **Horizontal drag.** Press on a mesh and drag right: the status line
     shows the strength percentage rising; drag left to reverse it. A press
     with no horizontal move records nothing. Vertical motion alone does not
     change strength.
-15. **Every type.** Test Gravity (Local, World, View), Inflate, Expand,
+16. **Every type.** Test Gravity (Local, World, View), Inflate, Expand,
     Pinch and Scale on a grid and a sphere. With Scale, toggle the Force
     Axis rows and check that disabled axes stay close to their press
     positions (structural bleed only).
-16. **Collisions and multiple meshes.** With Use Collisions on and a
+17. **Collisions and multiple meshes.** With Use Collisions on and a
     second visible mesh below, expanding/gravity stops on the collider;
     hidden and active target meshes do not collide. Select two meshes and
     check both filter in one drag.
-17. **Undo and cancel.** Release: one "Cloth Filter Stroke" step in the
+18. **Undo and cancel.** Release: one "Cloth Filter Stroke" step in the
     history; undo, redo and save/reopen agree. Esc mid-drag restores both
     meshes and records nothing.
 

@@ -63,8 +63,9 @@ like the sculpt brush settings.
   not in Operandi. The filter respects locked and hidden points, the
   current selection, the active falloff, and **Lock Borders** and **Lock
   Corners** instead.
-- Multiresolution has not been tested with the Cloth Filter yet. Use it on
-  a mesh without multiresolution levels.
+- Multiresolution works on the current level: the Cloth Filter modifies
+  the multires level you are editing and keeps the detail on higher levels
+  through level changes, undo/redo and save/reopen.
 
 ## Tips
 
