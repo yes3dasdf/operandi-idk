@@ -886,10 +886,10 @@ fn parse_sculpt_falloff(
     };
     // falloff.selection steps shape p0 p1 mix (registry 2026-11-13):
     // keyed arguments only, so the mix position stays the Vertex Map one.
-    if let crate::Falloff::Selection(sel) = &mut f {
-        if let Some(err) = parse_selection_falloff(sel, &|k| keyed(k, usize::MAX)) {
-            return err;
-        }
+    if let crate::Falloff::Selection(sel) = &mut f
+        && let Some(err) = parse_selection_falloff(sel, &|k| keyed(k, usize::MAX))
+    {
+        return err;
     }
     if let Err(e) = batch2_falloff_args(&mut f, &|k| keyed(k, usize::MAX)) {
         return SculptLine::Usage(e);
